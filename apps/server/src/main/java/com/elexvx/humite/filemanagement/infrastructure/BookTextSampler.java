@@ -1,6 +1,7 @@
 package com.elexvx.humite.filemanagement.infrastructure;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.filemanagement.FileInspector;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -12,6 +13,8 @@ import java.util.List;
 import java.util.zip.ZipFile;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -23,6 +26,20 @@ public class BookTextSampler {
     private static final int MAX_SECTIONS = 12;
     private static final int SECTION_CHARACTERS = 1800;
     private static final int MAX_XML_BYTES = 2 * 1024 * 1024;
+    private final HumiteMessages messages;
+
+    public BookTextSampler() {
+        this((HumiteMessages) null);
+    }
+
+    @Autowired
+    public BookTextSampler(ObjectProvider<HumiteMessages> messagesProvider) {
+        this(messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private BookTextSampler(HumiteMessages messages) {
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+    }
 
     public Sample sample(Path path, BookFormat format) throws Exception {
         return format == BookFormat.PDF ? pdf(path) : epub(path);
@@ -30,7 +47,7 @@ public class BookTextSampler {
 
     private Sample pdf(Path path) throws IOException {
         try (var document = Loader.loadPDF(path.toFile())) {
-            if (document.isEncrypted()) throw new IOException("加密 PDF 不支持知识点提取");
+            if (document.isEncrypted()) throw new IOException(messages.get("error.text_sampler.pdf_encrypted"));
             var passages = new ArrayList<Passage>();
             var stripper = new PDFTextStripper();
             int count = document.getNumberOfPages();
@@ -48,7 +65,7 @@ public class BookTextSampler {
         try (var zip = new ZipFile(path.toFile(), StandardCharsets.UTF_8)) {
             var container = xml(zip, "META-INF/container.xml");
             var rootfiles = container.getElementsByTagNameNS("*", "rootfile");
-            if (rootfiles.getLength() == 0) throw new IOException("EPUB 缺少正文声明");
+            if (rootfiles.getLength() == 0) throw new IOException(messages.get("error.text_sampler.epub_rootfile_missing"));
             String opf = entryName(((Element) rootfiles.item(0)).getAttribute("full-path"));
             var document = xml(zip, opf);
             var manifest = new LinkedHashMap<String, String>();
@@ -89,10 +106,10 @@ public class BookTextSampler {
 
     private Document xml(ZipFile zip, String name) throws Exception {
         var entry = zip.getEntry(entryName(name));
-        if (entry == null || entry.isDirectory()) throw new IOException("EPUB 正文缺失");
+        if (entry == null || entry.isDirectory()) throw new IOException(messages.get("error.text_sampler.epub_chapter_missing"));
         try (var input = zip.getInputStream(entry)) {
             byte[] bytes = input.readNBytes(MAX_XML_BYTES + 1);
-            if (bytes.length > MAX_XML_BYTES) throw new IOException("EPUB 章节超过提取安全限制");
+            if (bytes.length > MAX_XML_BYTES) throw new IOException(messages.get("error.text_sampler.epub_chapter_too_large"));
             var factory = FileInspector.secureXmlFactory();
             // EPUB 2 可能声明 XHTML 公共 DTD，但这里不加载 DTD 或展开实体。
             // EPUB 2 chapters may declare XHTML's public DTD; never load it or expand entities.
@@ -100,14 +117,18 @@ public class BookTextSampler {
             factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
             var document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
             if (document.getDoctype() != null && document.getDoctype().getInternalSubset() != null
-                    && !document.getDoctype().getInternalSubset().isBlank()) throw new IOException("EPUB 章节禁止自定义实体");
+                    && !document.getDoctype().getInternalSubset().isBlank()) {
+                throw new IOException(messages.get("error.text_sampler.epub_custom_entity_forbidden"));
+            }
             return document;
         }
     }
 
     private static String entryName(String value) throws IOException {
         Path path = Path.of(value);
-        if (path.isAbsolute() || path.normalize().startsWith("..") || value.contains("\\") || value.contains(":")) throw new IOException("EPUB 路径无效");
+        if (path.isAbsolute() || path.normalize().startsWith("..") || value.contains("\\") || value.contains(":")) {
+            throw new IOException(HumiteMessages.defaultInstance().get("error.text_sampler.epub_path_invalid"));
+        }
         return path.normalize().toString().replace('\\', '/');
     }
 

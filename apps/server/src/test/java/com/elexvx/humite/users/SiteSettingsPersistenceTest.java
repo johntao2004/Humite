@@ -22,8 +22,8 @@ class SiteSettingsPersistenceTest {
             var db=DSL.using(connection,SQLDialect.POSTGRES);
             db.execute("create temporary table site_settings (id integer primary key, settings jsonb not null, updated_at timestamptz default now())");
             var json=new ObjectMapper();
-            var enabled=new SiteSettingsService.Settings("Humite","电子图书馆","说明","","",false,true,"","","","");
-            db.execute("insert into site_settings(id,settings) values (1,?::jsonb - 'virtualLibraryEnabled')",json.writeValueAsString(enabled));
+            var enabled=new SiteSettingsService.Settings("Humite","电子图书馆","说明","","",false,true,"","","","", "zh-CN");
+            db.execute("insert into site_settings(id,settings) values (1,?::jsonb - 'virtualLibraryEnabled' - 'defaultLanguage')",json.writeValueAsString(enabled));
             var users=mock(UserRepository.class);
             var owner=mock(HumiteUser.class);
             when(owner.role()).thenReturn(UserRole.OWNER);
@@ -32,9 +32,12 @@ class SiteSettingsPersistenceTest {
             var audit=mock(AuditService.class);
             var service=new SiteSettingsService(db,json,users,audit);
             assertThat(service.current().virtualLibraryEnabled()).isTrue();
-            var disabled=new SiteSettingsService.Settings("Humite","电子图书馆","说明","","",false,false,"","","","");
+            assertThat(service.current().defaultLanguage()).isEqualTo("zh-CN");
+            var disabled=new SiteSettingsService.Settings("Humite","电子图书馆","说明","","",false,false,"","","","", "en");
             assertThat(service.save("owner",disabled).virtualLibraryEnabled()).isFalse();
+            assertThat(service.current().defaultLanguage()).isEqualTo("en");
             assertThat(new SiteSettingsService(db,json,users,audit).current().virtualLibraryEnabled()).isFalse();
+            assertThat(new SiteSettingsService(db,json,users,audit).current().defaultLanguage()).isEqualTo("en");
             assertThat(service.save("owner",enabled).virtualLibraryEnabled()).isTrue();
         }
     }

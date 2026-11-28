@@ -1,5 +1,6 @@
 package com.elexvx.humite.ai;
 
+import com.elexvx.humite.common.ApiException;
 import java.util.List;
 import java.security.Principal;
 import jakarta.validation.Valid;
@@ -43,7 +44,7 @@ public class AiController {
         long start = System.nanoTime();
         var result = ai.generateStructured("只返回 JSON：{\"text\":\"connected\"}", java.util.Map.of("task", "connection test; no user content"));
         if (!"connected".equals(result.value().path("text").asText()))
-            throw com.elexvx.humite.common.ApiException.badRequest("AI_RESULT_INVALID", "平台已响应，但未返回预期格式。");
+            throw ApiException.localizedBadRequest("AI_RESULT_INVALID", "error.ai.test_result_invalid");
         return new ConnectionResult(result.provider(), result.model(), (System.nanoTime() - start) / 1_000_000);
     }
 

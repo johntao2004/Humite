@@ -1,11 +1,14 @@
 package com.elexvx.humite.catalog;
 
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.users.HumiteUser;
 import com.elexvx.humite.users.UserRepository;
 import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,11 +19,23 @@ public class BooklistService {
     private final BooklistRepository booklists;
     private final BookRepository books;
     private final UserRepository users;
+    private final HumiteMessages messages;
 
     public BooklistService(BooklistRepository booklists, BookRepository books, UserRepository users) {
+        this(booklists, books, users, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public BooklistService(BooklistRepository booklists, BookRepository books, UserRepository users,
+                           ObjectProvider<HumiteMessages> messagesProvider) {
+        this(booklists, books, users, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    BooklistService(BooklistRepository booklists, BookRepository books, UserRepository users, HumiteMessages messages) {
         this.booklists = booklists;
         this.books = books;
         this.users = users;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
 
     public BooklistRepository.BooklistList list(String query, Principal principal) {
@@ -46,7 +61,7 @@ public class BooklistService {
                                                     String title, String description, Principal principal) {
         HumiteUser actor = requiredActor(principal);
         if (kind == BooklistKind.OFFICIAL && !actor.canManageFiles()) {
-            throw ApiException.forbidden("OFFICIAL_BOOKLIST_FORBIDDEN", "只有站点所有者或管理员可以创建官方书单。");
+            throw ApiException.localizedForbidden("OFFICIAL_BOOKLIST_FORBIDDEN", "error.booklist.official_forbidden");
         }
         BooklistRepository.RawBooklist raw = booklists.create(actor.id(), kind, visibility,
                 cleanTitle(title), cleanDescription(description));
@@ -78,10 +93,10 @@ public class BooklistService {
         BooklistRepository.RawBooklist current = editable(id, actor);
         List<UUID> distinct = bookIds.stream().distinct().toList();
         if (distinct.size() != bookIds.size()) {
-            throw ApiException.conflict("DUPLICATE_BOOKLIST_BOOK", "同一本书不能重复加入书单。");
+            throw ApiException.localizedConflict("DUPLICATE_BOOKLIST_BOOK", "error.booklist.duplicate_book");
         }
         if (!books.allExist(distinct)) {
-            throw ApiException.notFound("BOOK_NOT_FOUND", "部分书籍已不存在，请刷新后重试。");
+            throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.booklist.books_missing");
         }
         if (current.visibility() == BooklistVisibility.PUBLIC) {
             ensurePublic(booklists.nonPublicBookTitles(distinct));
@@ -113,7 +128,7 @@ public class BooklistService {
                 : raw.ownerId().equals(actor.id())
                     || raw.visibility() == BooklistVisibility.MEMBERS
                     || raw.visibility() == BooklistVisibility.PUBLIC;
-        if (!visible) throw ApiException.notFound("BOOKLIST_NOT_FOUND", "未找到这个书单。");
+        if (!visible) throw ApiException.localizedNotFound("BOOKLIST_NOT_FOUND", "error.booklist.not_found");
         return raw;
     }
 
@@ -124,13 +139,13 @@ public class BooklistService {
                 : raw.kind() == BooklistKind.OFFICIAL
                     ? actor.canManageFiles()
                     : raw.ownerId().equals(actor.id());
-        if (!editable) throw ApiException.forbidden("BOOKLIST_EDIT_FORBIDDEN", "只有书单创建者可以修改这个书单。");
+        if (!editable) throw ApiException.localizedForbidden("BOOKLIST_EDIT_FORBIDDEN", "error.booklist.edit_forbidden");
         return raw;
     }
 
     private HumiteUser requiredActor(Principal principal) {
         HumiteUser actor = optionalActor(principal);
-        if (actor == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (actor == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required");
         return actor;
     }
 
@@ -141,16 +156,21 @@ public class BooklistService {
 
     private void ensurePublic(List<String> nonPublicTitles) {
         if (nonPublicTitles.isEmpty()) return;
-        String sample = String.join("、", nonPublicTitles.stream().limit(5).toList());
-        String suffix = nonPublicTitles.size() > 5 ? "等 " + nonPublicTitles.size() + " 本" : "";
-        throw ApiException.conflict("BOOKLIST_PUBLIC_BOOKS_REQUIRED",
-                "公开书单只能包含公共书目，请先处理：" + sample + suffix + "。");
+        String separator = messages.get("catalog.list_separator");
+        String sample = String.join(separator, nonPublicTitles.stream().limit(5).toList());
+        if (nonPublicTitles.size() > 5) {
+            throw ApiException.localizedConflict("BOOKLIST_PUBLIC_BOOKS_REQUIRED",
+                    "error.booklist.public_books_required_more", sample, String.valueOf(nonPublicTitles.size()));
+        }
+        throw ApiException.localizedConflict("BOOKLIST_PUBLIC_BOOKS_REQUIRED",
+                "error.booklist.public_books_required", sample);
     }
 
     private String cleanTitle(String value) {
         String title = value == null ? "" : value.strip();
-        if (title.isEmpty()) throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
-                "BOOKLIST_TITLE_REQUIRED", "请输入书单名称。");
+        if (title.isEmpty()) {
+            throw ApiException.localizedBadRequest("BOOKLIST_TITLE_REQUIRED", "error.booklist.title_required");
+        }
         return title;
     }
 

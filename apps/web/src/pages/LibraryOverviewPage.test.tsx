@@ -79,3 +79,26 @@ it("shows three saved recent positions with real progress and no invented chapte
   expect(screen.queryByText("第 7 章")).not.toBeInTheDocument();
   expect(screen.getByRole("heading", {name: "本周暂无新书"})).toBeInTheDocument();
 });
+
+it("renders English overview headings, empty states, and recent reading positions when locale is en", async () => {
+  const recentReading: ReadingOverview["recentReading"] = [
+    { book: { ...demoBooks[0], id: "first", title: "Book One", format: "PDF", progress: 80 }, position: { bookId: "first", locator: "pdf:page=12", progress: 0.25, updatedAt: "2026-10-22T10:00:00Z" } },
+    { book: { ...demoBooks[0], id: "second", title: "Book Two", format: "EPUB" }, position: { bookId: "second", locator: "epubcfi(/6/14!/4/2)", progress: 0.42, updatedAt: "2026-10-22T09:00:00Z" } },
+  ];
+  vi.mocked(api.getReadingOverview).mockResolvedValue({ ...emptyOverview(), recentReading });
+  render(<TestProviders locale="en" initialPath="/library/overview"><LibraryOverviewPage /></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "No new books this week" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "No annotations yet" })).toBeInTheDocument();
+  const overview = screen.getByRole("region", { name: "Overview" });
+  for (const name of ["New This Week", "Annotation Review", "Weekly Reading Time", "Recent Reading"]) {
+    expect(within(overview).getByRole("heading", { name })).toBeInTheDocument();
+  }
+  expect(screen.getByRole("link", { name: "All Books" })).toHaveAttribute("href", "/library");
+  const list = screen.getByRole("list", { name: "Recently read books" });
+  const links = within(list).getAllByRole("link");
+  expect(links[0]).toHaveTextContent("25% read");
+  expect(links[0]).toHaveTextContent("Page 12");
+  expect(links[1]).toHaveTextContent("42% read");
+  expect(links[1]).toHaveTextContent("Saved position");
+});

@@ -28,10 +28,18 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent,
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import type { BookMetadataDraft, BookUpload, LibraryRoot, MetadataCandidate } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
+import { formatNumber } from "../i18n/format";
+import { translate } from "../i18n/messages";
+import type { AppLocale } from "../i18n/types";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
 import { tokens } from "../theme/tokens";
 import { usePermissions } from "../auth/permissions";
 import { useBookUploadMetadataAutosave } from "./useBookUploadMetadataAutosave";
+
+type LocalUploadError =
+  | { kind: "key"; key: "duplicateDraft" | "duplicateCatalog" | "duplicateCatalogDot" | "processFailed" | "operationFailed" }
+  | { kind: "raw"; message: string };
 
 interface LocalUpload {
   id: string;
@@ -39,13 +47,14 @@ interface LocalUpload {
   progress: number;
   state: "QUEUED" | "CHECKING" | "UPLOADING" | "UPLOADED" | "FAILED";
   uploadId?: string;
-  error?: string;
+  error?: LocalUploadError;
 }
 
 export function BookUploadDialog({ open, initialRootId, onClose }: {
   open: boolean; initialRootId?: string; publishToDisplay?: boolean;
   onClose: () => void; onCompleted: (message: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -61,9 +70,9 @@ export function BookUploadDialog({ open, initialRootId, onClose }: {
   const [local, setLocal] = useState<LocalUpload[]>([]);
   const [freshUploadIds, setFreshUploadIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const rootsQuery = useQuery({ queryKey: ["library-roots"], queryFn: () => api.listLibraryRoots(), enabled: open });
-  const pendingQuery = useQuery({ queryKey: ["book-uploads", user?.id], queryFn: api.listBookUploads, enabled: open && Boolean(user?.id) });
+  const [messageKey, setMessageKey] = useState<"" | "acceptedFormatsError" | "maxBatchError">("");
+  const rootsQuery = useQuery({ queryKey: ["library-roots", locale], queryFn: () => api.listLibraryRoots(), enabled: open });
+  const pendingQuery = useQuery({ queryKey: ["book-uploads", user?.id, locale], queryFn: api.listBookUploads, enabled: open && Boolean(user?.id) });
   const writableRoots = useMemo(() => (rootsQuery.data ?? []).filter(isWritable), [rootsQuery.data]);
   const rootId = (writableRoots.find(root => root.id === initialRootId) ?? writableRoots[0])?.id ?? "";
   const completedIds = local.filter(item => item.state === "UPLOADED" && item.uploadId).map(item => item.uploadId!);
@@ -92,28 +101,42 @@ export function BookUploadDialog({ open, initialRootId, onClose }: {
           const previous = checkedTransfers.get(fingerprint);
           const existingMatch = previous ? await previous : null;
           signal.throwIfAborted();
-          if (existingMatch) throw new Error(existingMatch === "DRAFT"
-            ? "相同文件已在待校对列表中，请继续处理已有草稿" : "相同文件已存在于书库中，请勿重复上传");
+          if (existingMatch) {
+            const key = existingMatch === "DRAFT" ? "duplicateDraft" : "duplicateCatalog";
+            setLocal(current => patchLocal(current, item.id, { state: "FAILED", error: { kind: "key", key } }));
+            continue;
+          }
           checkedTransfers.set(fingerprint, new Promise(resolve => { settle = resolve; }));
           const precheck = await api.precheckBookUpload({ fingerprint, sizeBytes: item.file.size });
           signal.throwIfAborted();
           if (precheck.match !== "NONE") {
             settle?.(precheck.match);
-            throw new Error(precheck.match === "DRAFT"
-              ? "相同文件已在待校对列表中，请继续处理已有草稿" : "相同文件已存在于书库中，请勿重复上传");
+            const key = precheck.match === "DRAFT" ? "duplicateDraft" : "duplicateCatalog";
+            setLocal(current => patchLocal(current, item.id, { state: "FAILED", error: { kind: "key", key } }));
+            continue;
           }
           setLocal(current => patchLocal(current, item.id, { state: "UPLOADING", progress: 0 }));
           const session = await api.createBookUpload({ libraryRootId: rootId, filename: item.file.name, sizeBytes: item.file.size });
           const received = await api.uploadBookContent(session.id, item.file, progress => setLocal(current => patchLocal(current, item.id, { progress })));
           if (received.status === "DUPLICATE") {
-            throw new Error(received.errorDetail || "相同文件已存在于书库中，请勿重复上传。");
+            const error: LocalUploadError = received.errorDetail
+              ? { kind: "raw", message: received.errorDetail }
+              : { kind: "key", key: "duplicateCatalogDot" };
+            setLocal(current => patchLocal(current, item.id, { state: "FAILED", error }));
+            continue;
           }
-          if (received.status === "FAILED") throw new Error(received.errorDetail || "文件处理失败。");
+          if (received.status === "FAILED") {
+            const error: LocalUploadError = received.errorDetail
+              ? { kind: "raw", message: received.errorDetail }
+              : { kind: "key", key: "processFailed" };
+            setLocal(current => patchLocal(current, item.id, { state: "FAILED", error }));
+            continue;
+          }
           settle?.("DRAFT");
           setFreshUploadIds(current => [...current, session.id]);
           setLocal(current => patchLocal(current, item.id, { uploadId: session.id, state: "UPLOADED", progress: 100 }));
         } catch (reason) {
-          setLocal(current => patchLocal(current, item.id, { state: "FAILED", error: errorMessage(reason) }));
+          setLocal(current => patchLocal(current, item.id, { state: "FAILED", error: localError(reason) }));
         } finally { settle?.(null); }
       }
     };
@@ -130,7 +153,7 @@ export function BookUploadDialog({ open, initialRootId, onClose }: {
   const addFiles = (files: FileList | File[]) => {
     if (uploading.current || !rootId) return;
     const accepted = Array.from(files).filter(file => /\.(epub|pdf)$/i.test(file.name));
-    setMessage(accepted.length !== files.length ? "只支持 EPUB 和 PDF。" : accepted.length > 20 ? "单次最多上传20本，其余文件请下一次上传。" : "");
+    setMessageKey(accepted.length !== files.length ? "acceptedFormatsError" : accepted.length > 20 ? "maxBatchError" : "");
     const queue: LocalUpload[] = accepted.slice(0, 20).map(file => ({ id: randomId(), file, progress: 0, state: "QUEUED" }));
     setLocal(current => [...current, ...queue]);
     void start(queue);
@@ -141,15 +164,15 @@ export function BookUploadDialog({ open, initialRootId, onClose }: {
     navigate(`/library/uploads/${editIds[0]}?${new URLSearchParams({ next: editIds.slice(1).join(",")})}`, { state: { freshUploadIds: completedIds.filter(id => freshUploadIds.includes(id)) } });
     setFreshUploadIds([]);
   };
-  const uploadPromptLabel = isMobile ? "点击选择 EPUB 或 PDF 文件" : "点击或拖入 EPUB 或 PDF";
+  const uploadPromptLabel = isMobile ? t("metadata.upload.promptMobile") : t("metadata.upload.promptDesktop");
   const footerActionSx = isMobile ? { minHeight: tokens.layout.touchTarget } : undefined;
   return <Dialog open={open} onClose={busy ? undefined : () => { setFreshUploadIds([]); onClose(); }} fullWidth maxWidth="sm">
-    <DialogTitle>上传书籍</DialogTitle>
+    <DialogTitle>{t("metadata.upload.dialogTitle")}</DialogTitle>
     <DialogContent>
       <Stack spacing={2}>
-        {rootId && <Typography color="text.secondary">书籍书库 · 可用 {formatBytes(writableRoots.find(root => root.id === rootId)?.freeBytes)}</Typography>}
-        {rootsQuery.isError && <Alert severity="error">无法加载书库，请关闭后重试。</Alert>}
-        {!rootsQuery.isPending && writableRoots.length === 0 && <Alert severity="warning">没有可上传的书库。</Alert>}
+        {rootId && <Typography color="text.secondary">{t("metadata.upload.rootFreeSpace", { free: formatBytes(writableRoots.find(root => root.id === rootId)?.freeBytes, locale) })}</Typography>}
+        {rootsQuery.isError && <Alert severity="error">{t("metadata.upload.rootLoadError")}</Alert>}
+        {!rootsQuery.isPending && writableRoots.length === 0 && <Alert severity="warning">{t("metadata.upload.noWritableRoot")}</Alert>}
         <Box
           role="button"
           aria-label={uploadPromptLabel}
@@ -192,7 +215,7 @@ export function BookUploadDialog({ open, initialRootId, onClose }: {
         >
           <CloudUploadOutlined color="primary" sx={{ fontSize: 42 }} />
           <Typography variant="h5">{uploadPromptLabel}</Typography>
-          <Typography color="text.secondary">单次最多20本</Typography>
+          <Typography color="text.secondary">{t("metadata.upload.maxBatchHint")}</Typography>
           <input
             ref={fileInput}
             onClick={(event) => event.stopPropagation()}
@@ -207,27 +230,38 @@ export function BookUploadDialog({ open, initialRootId, onClose }: {
           />
         </Box>
         {local.length > 0 && <LocalQueue items={local} onRemove={id => setLocal(current => current.filter(item => item.id !== id))} />}
-        {!busy && editIds.length > 0 && <Alert severity="success">已上传。你可以更改书籍信息，点击“编辑信息”继续。</Alert>}
-        {message && <Alert severity="warning">{message}</Alert>}
+        {!busy && editIds.length > 0 && <Alert severity="success">{t("metadata.upload.uploadedBanner")}</Alert>}
+        {messageKey && <Alert severity="warning">{t(`metadata.upload.${messageKey}`)}</Alert>}
       </Stack>
     </DialogContent>
     <DialogActions>
-      {!busy && editIds.length > 0 ? <Button variant="contained" fullWidth={isMobile} sx={footerActionSx} onClick={edit}>编辑信息</Button> : <Button variant="contained" fullWidth={isMobile} sx={footerActionSx} disabled={busy || !rootId} startIcon={busy ? <CircularProgress size={18} /> : undefined} onClick={() => { const failed = local.filter(item => item.state === "FAILED"); if (failed.length) void start(failed); else fileInput.current?.click(); }}>{busy ? "正在上传…" : "开始上传"}</Button>}
+      {!busy && editIds.length > 0 ? <Button variant="contained" fullWidth={isMobile} sx={footerActionSx} onClick={edit}>{t("metadata.upload.editInfo")}</Button> : <Button variant="contained" fullWidth={isMobile} sx={footerActionSx} disabled={busy || !rootId} startIcon={busy ? <CircularProgress size={18} /> : undefined} onClick={() => { const failed = local.filter(item => item.state === "FAILED"); if (failed.length) void start(failed); else fileInput.current?.click(); }}>{busy ? t("metadata.upload.uploading") : t("metadata.upload.startUpload")}</Button>}
     </DialogActions>
   </Dialog>;
 }
 
 function LocalQueue({ items, onRemove }: { items: LocalUpload[]; onRemove: (id: string) => void }) {
+  const { t, locale } = useI18n();
+  const stateLabel = (state: LocalUpload["state"]) => {
+    if (state === "FAILED") return t("metadata.upload.operationFailed");
+    return t(`metadata.upload.queueStates.${state}`);
+  };
+  const resolveError = (error?: LocalUploadError) => !error ? undefined : error.kind === "raw" ? error.message : t(`metadata.upload.${error.key}`);
   return <Stack spacing={1.25}>{items.map((item) => (
     <Stack key={item.id} direction="row" sx={{ gap: 1.5, alignItems: "center", border: 1, borderColor: "divider", borderRadius: 2, p: 1.5 }}>
       <InsertDriveFileOutlined color={item.state === "FAILED" ? "error" : "action"} />
-      <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" noWrap>{item.file.name}</Typography><Typography variant="caption" color={item.state === "FAILED" ? "error" : "text.secondary"}>{item.error ?? `${formatBytes(item.file.size)} · ${item.state === "QUEUED" ? "等待上传" : item.state === "UPLOADED" ? "已上传" : item.state === "CHECKING" ? "正在检查文件" : "正在上传"}`}</Typography>{(item.state === "UPLOADING" || item.state === "CHECKING") && <LinearProgress variant="determinate" value={item.progress} sx={{ mt: 0.75 }} />}</Box>
-      {item.state !== "UPLOADING" && item.state !== "CHECKING" && <IconButton aria-label={`移除 ${item.file.name}`} onClick={() => onRemove(item.id)}><DeleteOutlineRounded /></IconButton>}
+      <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" noWrap>{item.file.name}</Typography><Typography variant="caption" color={item.state === "FAILED" ? "error" : "text.secondary"}>{resolveError(item.error) ?? `${formatBytes(item.file.size, locale)} · ${stateLabel(item.state)}`}</Typography>{(item.state === "UPLOADING" || item.state === "CHECKING") && <LinearProgress variant="determinate" value={item.progress} sx={{ mt: 0.75 }} />}</Box>
+      {item.state !== "UPLOADING" && item.state !== "CHECKING" && <IconButton aria-label={t("metadata.upload.removeAriaLabel", { name: item.file.name })} onClick={() => onRemove(item.id)}><DeleteOutlineRounded /></IconButton>}
     </Stack>
   ))}</Stack>;
 }
 
+type CandidateFieldKey = "title" | "subtitle" | "authors" | "language" | "publisher" | "publishedDate" | "isbn" | "description" | "tags";
+type ResultMessageState = { kind: "raw"; message: string } | { kind: "unavailable" } | { kind: "code"; code: string } | null;
+type SelectionState = { kind: "none" } | { kind: "saved" } | { kind: "protected"; fields: CandidateFieldKey[] };
+
 export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancelling = false }: { upload: BookUpload; publishToDisplay?: boolean; onChanged: () => Promise<void>; onCommitted: (commitResult: BookUpload) => Promise<void>; onCancel?: () => Promise<void>; cancelling?: boolean }) {
+  const { t, locale } = useI18n();
   const { can } = usePermissions();
   const canUpload = can("library.upload");
   const { requestCrop, cropDialog } = useCoverCrop();
@@ -236,16 +270,15 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
   const [draft, setDraft] = useState<BookMetadataDraft | null>(initialDraft);
   const draftRef = useRef<BookMetadataDraft | null>(initialDraft);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<LocalUploadError | null>(null);
   const [completed, setCompleted] = useState(upload.status === "SUCCEEDED");
   const [resultDialogOpen, setResultDialogOpen] = useState(false);
   const [resultDialogBusy, setResultDialogBusy] = useState(false);
   const [resultStatus, setResultStatus] = useState<"idle" | "loading" | "results" | "empty" | "error">("idle");
   const [resultCandidates, setResultCandidates] = useState<MetadataCandidate[] | null>(null);
-  const [resultMessage, setResultMessage] = useState("");
-  const [selectionMessage, setSelectionMessage] = useState("");
+  const [resultMessageState, setResultMessageState] = useState<ResultMessageState>(null);
+  const [selectionState, setSelectionState] = useState<SelectionState>({ kind: "none" });
   const [matchInFlight, setMatchInFlight] = useState(false);
-  const [resultTitle, setResultTitle] = useState("在线匹配结果");
   const resultDialogOpenRef = useRef(false);
   const resultActionId = useRef(0);
   const matchInFlightRef = useRef(false);
@@ -269,7 +302,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     };
   }, []);
 
-  if (!draft) return <Alert severity="info">正在准备书籍信息…</Alert>;
+  if (!draft) return <Alert severity="info">{t("metadata.upload.review.preparing")}</Alert>;
 
   const editable = canUpload && upload.status === "READY_FOR_REVIEW" && !completed;
   const changeDraft = (change: BookMetadataDraft | null | ((current: BookMetadataDraft | null) => BookMetadataDraft | null)) => {
@@ -279,7 +312,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     if (next) autosave.schedule(next);
   };
   const update = <K extends keyof BookMetadataDraft>(key: K, value: BookMetadataDraft[K]) => changeDraft((current) => current ? ({ ...current, [key]: value, sources: { ...current.sources, [key]: "MANUAL" } }) : current);
-  const run = async (action: () => Promise<void>) => { setBusy(true); setError(""); try { await action(); } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); } };
+  const run = async (action: () => Promise<void>) => { setBusy(true); setErrorState(null); try { await action(); } catch (reason) { setErrorState(localError(reason)); } finally { setBusy(false); } };
   const runAfterFlush = async (action: () => Promise<void>) => run(async () => {
     autosave.pause();
     try { await autosave.flush(); await action(); }
@@ -295,9 +328,8 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
       const responseError = metadataResponseError(upload);
       setResultCandidates(upload.metadataCandidates);
       setResultStatus(responseError ? "error" : upload.metadataCandidates.length ? "results" : "empty");
-      setResultMessage(responseError);
+      setResultMessageState(responseError);
     }
-    setResultTitle("在线匹配结果");
     resultDialogOpenRef.current = true;
     setResultDialogOpen(true);
   };
@@ -306,14 +338,13 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     matchInFlightRef.current = true;
     resultDialogOpenRef.current = true;
     setResultDialogOpen(true);
-    setResultTitle("在线匹配结果");
     const previousCandidates = resultCandidates ?? upload.metadataCandidates;
     if (!previousCandidates.length) setResultStatus("loading");
-    setResultMessage("");
-    setSelectionMessage("");
+    setResultMessageState(null);
+    setSelectionState({ kind: "none" });
     setBusy(true);
     setMatchInFlight(true);
-    setError("");
+    setErrorState(null);
     autosave.pause();
     try {
       await autosave.flush();
@@ -324,14 +355,14 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
       if (!mountedRef.current) return;
       const responseError = metadataResponseError(updated);
       if (responseError) {
-        setResultMessage(responseError);
+        setResultMessageState(responseError);
         setResultStatus("error");
       } else {
         setResultStatus(updated.metadataCandidates.length ? "results" : "empty");
       }
     } catch (reason) {
       if (mountedRef.current) {
-        setResultMessage(errorMessage(reason));
+        setResultMessageState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "unavailable" });
         setResultStatus("error");
       }
     } finally {
@@ -352,7 +383,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     const actionId = ++resultActionId.current;
     setBusy(true);
     setResultDialogBusy(true);
-    setResultMessage("");
+    setResultMessageState(null);
     autosave.pause();
     try {
       await autosave.flush();
@@ -364,13 +395,15 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
       await autosave.flush();
       if (actionId !== resultActionId.current || !resultDialogOpenRef.current) return;
       if (applied.protectedFields.length) {
-        setSelectionMessage(`已使用此版本并保存；以下手工字段已保留：${applied.protectedFields.join("、")}。`);
+        setSelectionState({ kind: "protected", fields: applied.protectedFields });
       } else {
-        setSelectionMessage("已使用此版本并保存到草稿。");
+        setSelectionState({ kind: "saved" });
       }
       closeResultDialog();
     } catch (reason) {
-      if (mountedRef.current && actionId === resultActionId.current && resultDialogOpenRef.current) setResultMessage(errorMessage(reason));
+      if (mountedRef.current && actionId === resultActionId.current && resultDialogOpenRef.current) {
+        setResultMessageState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "unavailable" });
+      }
     } finally {
       autosave.resume();
       if (mountedRef.current) {
@@ -383,7 +416,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     const actionId = ++resultActionId.current;
     setBusy(true);
     setResultDialogBusy(true);
-    setResultMessage("");
+    setResultMessageState(null);
     autosave.pause();
     try {
       await autosave.flush();
@@ -392,7 +425,9 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
       await onChanged();
       if (actionId === resultActionId.current && resultDialogOpenRef.current) closeResultDialog();
     } catch (reason) {
-      if (mountedRef.current && actionId === resultActionId.current && resultDialogOpenRef.current) setResultMessage(errorMessage(reason));
+      if (mountedRef.current && actionId === resultActionId.current && resultDialogOpenRef.current) {
+        setResultMessageState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "unavailable" });
+      }
     } finally {
       autosave.resume();
       if (mountedRef.current) {
@@ -410,7 +445,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
 
   const commit = async () => {
     setBusy(true);
-    setError("");
+    setErrorState(null);
     autosave.pause();
     let committed: BookUpload;
     try {
@@ -418,7 +453,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
       committed = await api.commitBookUpload(upload.id, draftRef.current?.publiclyVisible ?? true);
     } catch (reason) {
       autosave.resume();
-      setError(errorMessage(reason));
+      setErrorState(localError(reason));
       setBusy(false);
       return;
     }
@@ -426,12 +461,12 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     setCompleted(true);
     setBusy(false);
     try { await onCommitted(committed); }
-    catch (reason) { setError(errorMessage(reason)); }
+    catch (reason) { setErrorState(localError(reason)); }
   };
   const cancel = async () => {
     if (!onCancel) return;
     setBusy(true);
-    setError("");
+    setErrorState(null);
     autosave.pause();
     try {
       await autosave.flush();
@@ -439,136 +474,191 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
       autosave.complete();
     } catch (reason) {
       autosave.resume();
-      setError(errorMessage(reason));
+      setErrorState(localError(reason));
       setBusy(false);
     }
   };
   const retrySave = () => { void autosave.flush().catch(() => undefined); };
   const savedSuccessfully = completed || upload.status === "SUCCEEDED";
-  const saveStateText = savedSuccessfully ? "已确认入库" : autosave.state === "saving" ? "正在保存草稿…" : autosave.state === "dirty" ? "草稿待保存" : autosave.state === "error" ? `草稿保存失败：${autosave.error}` : "草稿已自动保存";
+  const saveStateText = savedSuccessfully
+    ? t("metadata.upload.review.saveStateCommitted")
+    : autosave.state === "saving"
+      ? t("metadata.upload.review.saveStateSaving")
+      : autosave.state === "dirty"
+        ? t("metadata.upload.review.saveStateDirty")
+        : autosave.state === "error"
+          ? t("metadata.upload.review.saveStateError", { error: autosave.error })
+          : t("metadata.upload.review.saveStateSaved");
   const contentSource: ContentMetadataSource | undefined = upload.status === "SUCCEEDED" && upload.committedBookId
     ? { type: "BOOK", id: upload.committedBookId }
     : upload.status === "READY_FOR_REVIEW" && !completed ? { type: "UPLOAD", id: upload.id } : undefined;
 
   const visibleCandidates = resultCandidates ?? upload.metadataCandidates;
+  const error = !errorState ? "" : errorState.kind === "raw" ? errorState.message : t(`metadata.upload.${errorState.key}`);
+  const resultMessage = !resultMessageState
+    ? ""
+    : resultMessageState.kind === "raw"
+      ? resultMessageState.message
+      : resultMessageState.kind === "unavailable"
+        ? t("metadata.upload.review.matchUnavailable")
+        : t("metadata.upload.review.matchCodeError", { code: resultMessageState.code });
+  const selectionMessage = selectionState.kind === "none"
+    ? ""
+    : selectionState.kind === "saved"
+      ? t("metadata.upload.review.usedCandidateSaved")
+      : t("metadata.upload.review.usedCandidateProtected", {
+          fields: selectionState.fields.map(field => candidateFieldLabel(field, t)).join(t("catalog.listSeparator")),
+        });
+  const protectionKinds = [
+    upload.encrypted ? t("metadata.upload.review.protectedEncrypted") : "",
+    upload.drmProtected ? t("metadata.upload.review.protectedDrm") : "",
+    upload.digitallySigned ? t("metadata.upload.review.protectedSigned") : "",
+  ].filter(Boolean).join(locale === "en" ? ", " : "、");
 
   return <>
   <Stack spacing={2}>
     {cropDialog}
-    {!canUpload && <Alert severity="info">当前角色没有上传权限，仅可查看已保存的草稿。</Alert>}
-    {upload.similarBookIds.length > 0 && <Alert severity="warning" icon={<WarningAmberRounded />}>发现标题和作者相似的藏书。它不是完全重复文件，确认后仍可作为独立版本入库。</Alert>}
-    {(upload.encrypted || upload.drmProtected || upload.digitallySigned) && <Alert severity="warning">该文件包含{upload.encrypted ? "加密" : ""}{upload.drmProtected ? " DRM" : ""}{upload.digitallySigned ? "数字签名" : ""}标记；可以入库，但默认禁止元数据写回原文件。</Alert>}
+    {!canUpload && <Alert severity="info">{t("metadata.upload.review.noUploadPermission")}</Alert>}
+    {upload.similarBookIds.length > 0 && <Alert severity="warning" icon={<WarningAmberRounded />}>{t("metadata.upload.review.similarBooks")}</Alert>}
+    {(upload.encrypted || upload.drmProtected || upload.digitallySigned) && <Alert severity="warning">{t("metadata.upload.review.protectedPrefix")}{protectionKinds}{t("metadata.upload.review.protectedSuffix")}</Alert>}
     <MetadataEditorForm actions={<>
-      {onCancel && <Button color="error" disabled={!editable || busy || cancelling} onClick={() => void cancel()}>取消上传</Button>}
-      <Button variant="outlined" onClick={showOrMatch} disabled={!editable || busy}>{visibleCandidates.length ? `在线匹配（${visibleCandidates.length}）` : "在线匹配"}</Button>
-      <Button variant="contained" startIcon={busy ? <CircularProgress size={18} color="inherit" /> : undefined} onClick={() => void commit()} disabled={!editable || busy || !draft.title.trim() || draft.authors.length === 0}>{completed || upload.status === "SUCCEEDED" ? "已入库" : busy ? "正在处理…" : "确认入库"}</Button>
+      {onCancel && <Button color="error" disabled={!editable || busy || cancelling} onClick={() => void cancel()}>{t("metadata.upload.review.cancelUpload")}</Button>}
+      <Button variant="outlined" onClick={showOrMatch} disabled={!editable || busy}>{visibleCandidates.length ? t("metadata.upload.review.onlineMatchCount", { count: visibleCandidates.length }) : t("metadata.upload.review.onlineMatch")}</Button>
+      <Button variant="contained" startIcon={busy ? <CircularProgress size={18} color="inherit" /> : undefined} onClick={() => void commit()} disabled={!editable || busy || !draft.title.trim() || draft.authors.length === 0}>{completed || upload.status === "SUCCEEDED" ? t("metadata.upload.review.committedButton") : busy ? t("metadata.upload.review.committingButton") : t("metadata.upload.review.commitButton")}</Button>
     </>} aiEnabled aiContentSource={contentSource} knowledgeDraft={draft.knowledgeDraft} knowledgeTerms={draft.knowledgeTerms}
     onKnowledgeTermsChange={next => changeDraft(current => current ? { ...current, knowledgeTerms: next } : current)}
     onKnowledgeChange={next => changeDraft(current => current ? { ...current, knowledgeDraft: next } : current)} value={{
-      title: draft.title, subtitle: draft.subtitle ?? "", authors: draft.authors.join("，"), translators: draft.translators.join("，"),
+      title: draft.title, subtitle: draft.subtitle ?? "", authors: draft.authors.join(locale === "en" ? ", " : "，"), translators: draft.translators.join(locale === "en" ? ", " : "，"),
       language: draft.language ?? "", publisher: draft.publisher ?? "", publishedDate: draft.publishedDate ?? "", isbn: draft.isbn ?? "",
-      series: draft.series ?? "", seriesIndex: draft.seriesIndex?.toString() ?? "", tags: draft.tags.join("，"), description: draft.description ?? "", authorBiography: draft.authorBiography ?? "", tableOfContents: draft.tableOfContents ?? "", publiclyVisible: draft.publiclyVisible ?? true,
+      series: draft.series ?? "", seriesIndex: draft.seriesIndex?.toString() ?? "", tags: draft.tags.join(locale === "en" ? ", " : "，"), description: draft.description ?? "", authorBiography: draft.authorBiography ?? "", tableOfContents: draft.tableOfContents ?? "", publiclyVisible: draft.publiclyVisible ?? true,
     }} disabled={!editable || busy} onChange={(key, value) => {
       if (key === "publiclyVisible") changeDraft(current => current ? { ...current, publiclyVisible: Boolean(value) } : current);
       else if (key === "authors" || key === "translators" || key === "tags") update(key, split(String(value)));
       else if (key === "seriesIndex") update(key, value ? Number(value) : undefined);
       else update(key, String(value));
     }} extraFields={() => <ThemaSubjectField value={draft.subjectCodes ?? []} disabled={!editable || busy} contentSource={contentSource}
-      onChange={codes => update('subjectCodes', codes)} />} coverUrl={upload.coverUrl} coverAlt={`${draft.title}封面`} coverDetails={
-        <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}><Chip label={upload.format} variant="outlined" /><Chip label={formatBytes(upload.declaredSizeBytes)} variant="outlined" />{(draft.pageCount || draft.wordCount) && <Chip label={draft.pageCount ? `${draft.pageCount} 页` : `${draft.wordCount!.toLocaleString("zh-CN")} 字`} variant="outlined" />}</Stack>
+      onChange={codes => update('subjectCodes', codes)} />} coverUrl={upload.coverUrl} coverAlt={t("metadata.upload.review.coverAlt", { title: draft.title })} coverDetails={
+        <>
+          <Chip label={upload.format} variant="outlined" size="small" sx={{ maxWidth: "100%" }} />
+          <Chip label={formatBytes(upload.declaredSizeBytes, locale)} variant="outlined" size="small" sx={{ maxWidth: "100%" }} />
+          {(draft.pageCount || draft.wordCount) && (
+            <Chip
+              label={draft.pageCount ? t("metadata.upload.review.pageCount", { count: formatNumber(draft.pageCount, locale) }) : t("metadata.upload.review.wordCount", { count: formatNumber(draft.wordCount!, locale) })}
+              variant="outlined"
+              size="small"
+              sx={{ maxWidth: "100%" }}
+            />
+          )}
+        </>
     } coverActions={<>
-        <Button variant="outlined" disabled={!editable || busy} onClick={() => coverInput.current?.click()}>更换封面</Button>
+        <Button variant="outlined" disabled={!editable || busy} onClick={() => coverInput.current?.click()}>{t("metadata.upload.review.replaceCover")}</Button>
         <input ref={coverInput} hidden type="file" accept="image/jpeg,image/png,image/webp" disabled={!editable || busy} onChange={(event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (file) void coverChanged(file); event.target.value = ""; }} />
     </>} />
     {error && <Alert severity="error">{error}</Alert>}
     {selectionMessage && <Typography variant="body2" color="text.secondary" role="status">{selectionMessage}</Typography>}
     <Stack direction="row" sx={{ alignItems: "center", justifyContent: "flex-end", gap: 1 }}>
       <Typography variant="caption" color={!savedSuccessfully && autosave.state === "error" ? "error" : "text.secondary"} role="status" aria-live="polite">{saveStateText}</Typography>
-      {!savedSuccessfully && autosave.state === "error" && <Button size="small" variant="outlined" onClick={retrySave} disabled={busy}>重试保存</Button>}
+      {!savedSuccessfully && autosave.state === "error" && <Button size="small" variant="outlined" onClick={retrySave} disabled={busy}>{t("metadata.upload.review.retrySave")}</Button>}
     </Stack>
 
   </Stack>
   <Dialog open={resultDialogOpen} onClose={resultDialogBusy ? undefined : closeResultDialog} fullWidth maxWidth="sm">
-    <DialogTitle>{resultTitle}</DialogTitle>
+    <DialogTitle>{t("metadata.upload.review.resultDialogTitle")}</DialogTitle>
     <DialogContent>
       <Stack spacing={1.5}>
-        {(matchInFlight || resultStatus === "loading") && <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}><CircularProgress size={18} /><Typography variant="body2">正在在线匹配…</Typography></Stack>}
+        {(matchInFlight || resultStatus === "loading") && <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}><CircularProgress size={18} /><Typography variant="body2">{t("metadata.upload.review.matchingProgress")}</Typography></Stack>}
         {resultMessage && <Typography variant="body2" color="error" role="alert">{resultMessage}</Typography>}
-        {resultStatus === "empty" && <Typography variant="body2" color="text.secondary">没有找到可用的候选书目信息。</Typography>}
+        {resultStatus === "empty" && <Typography variant="body2" color="text.secondary">{t("metadata.upload.review.emptyCandidates")}</Typography>}
         {visibleCandidates.map(candidate => <CandidateCard key={`${candidate.provider}-${candidate.id}`} candidate={candidate} draft={draft} disabled={!editable || busy} onUse={() => void useCandidate(candidate)} onCover={candidate.coverUrl ? () => void useCandidateCover(candidate) : undefined} />)}
       </Stack>
     </DialogContent>
     <DialogActions>
-      <Button variant="outlined" disabled={!editable || busy} onClick={() => void lookupMetadata(true)}>{matchInFlight ? "正在匹配…" : resultMessage ? "重试匹配" : "重新匹配"}</Button>
+      <Button variant="outlined" disabled={!editable || busy} onClick={() => void lookupMetadata(true)}>{matchInFlight ? t("metadata.upload.review.matchingAction") : resultMessage ? t("metadata.upload.review.retryMatch") : t("metadata.upload.review.rematch")}</Button>
     </DialogActions>
   </Dialog>
   </>;
 }
 
 function CandidateCard({ candidate, draft, onUse, onCover, disabled = false }: { candidate: MetadataCandidate; draft: BookMetadataDraft; onUse: () => void; onCover?: () => void; disabled?: boolean }) {
+  const { t, locale } = useI18n();
   const protectedFields = candidateProtectedFields(draft, candidate);
+  const titleText = candidate.title ?? t("metadata.upload.candidates.untitled");
   const facts = [
-    ["作者", candidate.authors?.filter(Boolean).join(" / ")],
-    ["出版社", candidate.publisher],
-    ["出版日期", formatPublicationDate(candidate.publishedDate)],
-    ["ISBN", candidate.isbn],
-    ["版次", candidate.edition],
-    ["语言", formatLanguages(candidate.language)],
+    [t("metadata.edit.fields.authors"), candidate.authors?.filter(Boolean).join(" / ")],
+    [t("metadata.edit.fields.publisher"), candidate.publisher],
+    [t("metadata.edit.fields.publishedDate"), formatPublicationDate(candidate.publishedDate, locale)],
+    [t("metadata.edit.fields.isbn"), candidate.isbn],
+    [t("metadata.upload.candidates.edition"), candidate.edition],
+    [t("metadata.edit.fields.language"), formatLanguages(candidate.language, locale)],
   ] as const;
   return <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 2, alignItems: { sm: "center" }, border: 1, borderColor: "divider", borderRadius: 2, p: 2 }}>
-    {candidate.coverUrl && <BookCover src={candidate.coverUrl} alt="在线候选封面" sx={{ width: `${tokens.spacing[12]}px` }} />}
+    {candidate.coverUrl && <BookCover src={candidate.coverUrl} alt={t("metadata.upload.candidates.coverAlt")} sx={{ width: `${tokens.spacing[12]}px` }} />}
     <Box sx={{ flex: 1, minWidth: 0 }}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", mb: 0.75 }}><Typography variant="subtitle2">{candidate.title ?? "未提供书名"}</Typography></Stack>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", mb: 0.75 }}><Typography variant="subtitle2">{titleText}</Typography></Stack>
       <Stack spacing={0.25}>
-        {facts.map(([label, value]) => <Typography key={label} variant="caption" color="text.secondary">{label}：{value?.trim() || "未提供"}</Typography>)}
+        {facts.map(([label, value]) => <Typography key={label} variant="caption" color="text.secondary">{t("metadata.upload.candidates.factRow", { label, value: value?.trim() || t("metadata.upload.candidates.notProvided") })}</Typography>)}
       </Stack>
-      {protectedFields.length > 0 && <Typography variant="caption" color="warning.main" role="note">使用此版本时将保留手工字段：{protectedFields.join("、")}</Typography>}
+      {protectedFields.length > 0 && <Typography variant="caption" color="warning.main" role="note">{t("metadata.upload.candidates.protectedHint", { fields: protectedFields.map(field => candidateFieldLabel(field, t)).join(t("catalog.listSeparator")) })}</Typography>}
     </Box>
-    <Stack direction="row" spacing={1}>{onCover && <Button size="small" disabled={disabled} onClick={onCover}>采用封面</Button>}<Button size="small" variant="contained" aria-label={`使用此版本：${candidate.title ?? "未提供书名"}`} disabled={disabled} onClick={onUse}>使用此版本</Button></Stack>
+    <Stack direction="row" spacing={1}>{onCover && <Button size="small" disabled={disabled} onClick={onCover}>{t("metadata.upload.candidates.useCover")}</Button>}<Button size="small" variant="contained" aria-label={t("metadata.upload.candidates.useVersionAriaLabel", { title: titleText })} disabled={disabled} onClick={onUse}>{t("metadata.upload.candidates.useVersion")}</Button></Stack>
   </Stack>;
+}
+
+function candidateFieldLabel(field: CandidateFieldKey, t: ReturnType<typeof useI18n>["t"]) {
+  if (field === "description") return t("metadata.edit.sectionDescription");
+  if (field === "tags") return t("metadata.edit.tagsLabel");
+  return t(`metadata.edit.fields.${field}`);
 }
 
 function applyCandidate(current: BookMetadataDraft, candidate: MetadataCandidate) {
   const draft: BookMetadataDraft = { ...current, sources: { ...current.sources } };
-  const protectedFields: string[] = [];
-  const apply = <K extends keyof BookMetadataDraft>(key: K, value: BookMetadataDraft[K] | undefined, label: string) => {
+  const protectedFields: CandidateFieldKey[] = [];
+  const apply = <K extends CandidateFieldKey>(key: K, value: BookMetadataDraft[K] | undefined) => {
     const hasValue = typeof value === "string" ? Boolean(value.trim()) : Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null;
     if (!hasValue) return;
     if (current.sources[key] === "MANUAL") {
-      protectedFields.push(label);
+      protectedFields.push(key);
       return;
     }
     draft[key] = value as BookMetadataDraft[K];
     draft.sources[key] = candidate.provider;
   };
-  apply("title", candidate.title, "书名");
-  apply("subtitle", candidate.subtitle, "副标题");
-  apply("authors", candidate.authors?.length ? candidate.authors : undefined, "作者");
-  apply("language", candidate.language, "语言");
-  apply("publisher", candidate.publisher, "出版社");
-  apply("publishedDate", candidate.publishedDate, "出版日期");
-  apply("isbn", candidate.isbn, "ISBN");
-  apply("description", candidate.description, "内容简介");
-  apply("tags", candidate.tags?.length ? candidate.tags : undefined, "标签");
+  apply("title", candidate.title);
+  apply("subtitle", candidate.subtitle);
+  apply("authors", candidate.authors?.length ? candidate.authors : undefined);
+  apply("language", candidate.language);
+  apply("publisher", candidate.publisher);
+  apply("publishedDate", candidate.publishedDate);
+  apply("isbn", candidate.isbn);
+  apply("description", candidate.description);
+  apply("tags", candidate.tags?.length ? candidate.tags : undefined);
   return { draft, protectedFields };
 }
 
-function candidateProtectedFields(draft: BookMetadataDraft, candidate: MetadataCandidate) {
-  const candidates = [
-    ["title", candidate.title, "书名"], ["subtitle", candidate.subtitle, "副标题"], ["authors", candidate.authors?.length ? candidate.authors : undefined, "作者"],
-    ["language", candidate.language, "语言"], ["publisher", candidate.publisher, "出版社"], ["publishedDate", candidate.publishedDate, "出版日期"],
-    ["isbn", candidate.isbn, "ISBN"], ["description", candidate.description, "内容简介"], ["tags", candidate.tags?.length ? candidate.tags : undefined, "标签"],
-  ] as const;
-  return candidates.filter(([key, value]) => value !== undefined && draft.sources[key] === "MANUAL").map(([, , label]) => label);
+function candidateProtectedFields(draft: BookMetadataDraft, candidate: MetadataCandidate): CandidateFieldKey[] {
+  const candidates: readonly (readonly [CandidateFieldKey, unknown])[] = [
+    ["title", candidate.title], ["subtitle", candidate.subtitle], ["authors", candidate.authors?.length ? candidate.authors : undefined],
+    ["language", candidate.language], ["publisher", candidate.publisher], ["publishedDate", candidate.publishedDate],
+    ["isbn", candidate.isbn], ["description", candidate.description], ["tags", candidate.tags?.length ? candidate.tags : undefined],
+  ];
+  return candidates.filter(([key, value]) => value !== undefined && draft.sources[key] === "MANUAL").map(([key]) => key);
 }
 
 function patchLocal(items: LocalUpload[], id: string, patch: Partial<LocalUpload>) { return items.map((item) => item.id === id ? { ...item, ...patch } : item); }
 function isWritable(root: LibraryRoot) { return root.status === "ONLINE" && root.canWrite && root.canStage; }
 function split(value: string) { return value.split(/[，,;；]/).map((item) => item.trim()).filter(Boolean); }
-function metadataResponseError(upload: BookUpload) {
-  if (upload.errorDetail?.trim()) return upload.errorDetail;
-  if (upload.errorCode === "ENRICHMENT_FAILED" || upload.errorCode === "AI_MATCH_FAILED") return "在线匹配暂时不可用，本地识别结果仍可继续使用。";
-  return upload.errorCode ? `书目信息处理失败（${upload.errorCode}）。` : "";
+function metadataResponseError(upload: BookUpload): ResultMessageState {
+  if (upload.errorDetail?.trim()) return { kind: "raw", message: upload.errorDetail };
+  if (upload.errorCode === "ENRICHMENT_FAILED" || upload.errorCode === "AI_MATCH_FAILED") return { kind: "unavailable" };
+  return upload.errorCode ? { kind: "code", code: upload.errorCode } : null;
 }
-function formatBytes(value?: number | null) { if (value == null) return "未知"; if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(1)} GB`; if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)} MB`; return `${Math.max(1, Math.round(value / 1000))} KB`; }
-function errorMessage(reason: unknown) { return reason instanceof Error ? reason.message : "操作失败"; }
+function formatBytes(value: number | null | undefined, locale: AppLocale) {
+  if (value == null) return translate(locale, "metadata.upload.unknownBytes");
+  const options = { minimumFractionDigits: 1, maximumFractionDigits: 1 } as const;
+  if (value >= 1_000_000_000) return `${formatNumber(value / 1_000_000_000, locale, options)} GB`;
+  if (value >= 1_000_000) return `${formatNumber(value / 1_000_000, locale, options)} MB`;
+  return `${formatNumber(Math.max(1, Math.round(value / 1000)), locale)} KB`;
+}
+function localError(reason: unknown): LocalUploadError {
+  return reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "operationFailed" };
+}

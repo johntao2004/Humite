@@ -83,6 +83,20 @@ humite:
     max-file-size: ${HUMITE_FONT_MAX_FILE_SIZE:26214400}
   metadata-providers:
     open-library-enabled: ${HUMITE_METADATA_OPEN_LIBRARY_ENABLED:true}
+  updates:
+    github-owner: ${HUMITE_UPDATES_GITHUB_OWNER:johntao2004}
+    github-repo: ${HUMITE_UPDATES_GITHUB_REPO:Humite}
+    github-api-base-url: ${HUMITE_UPDATES_GITHUB_API_BASE_URL:https://api.github.com}
+    github-token: ${HUMITE_UPDATES_GITHUB_TOKEN:}
+    current-version: ${HUMITE_UPDATES_CURRENT_VERSION:}
+    docker-image: ${HUMITE_IMAGE:ghcr.io/johntao2004/humite}
+    request-timeout: ${HUMITE_UPDATES_REQUEST_TIMEOUT:10s}
+    auto-check-poll-delay: ${HUMITE_UPDATES_AUTO_CHECK_POLL_DELAY:15m}
+    auto-check-initial-delay: ${HUMITE_UPDATES_AUTO_CHECK_INITIAL_DELAY:30s}
+    upgrade-mode: ${HUMITE_UPDATES_UPGRADE_MODE:auto}
+    upgrade-command: ${HUMITE_UPDATES_UPGRADE_COMMAND:}
+    docker-socket-path: ${HUMITE_UPDATES_DOCKER_SOCKET_PATH:/var/run/docker.sock}
+    runtime-override: ${HUMITE_UPDATES_RUNTIME_OVERRIDE:}
   ai:
     enabled: ${HUMITE_AI_ENABLED:false}
     auto-match: ${HUMITE_AI_AUTO_MATCH:true}

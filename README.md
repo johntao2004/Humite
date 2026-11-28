@@ -5,8 +5,8 @@
 <br />
 
 [![Version: v1.0.0](https://img.shields.io/badge/Version-v1.0.0-D97706.svg?style=flat-square)](package.json)
-[![CI](https://github.com/johntao2004/Silvae/actions/workflows/ci.yml/badge.svg)](https://github.com/johntao2004/Silvae/actions/workflows/ci.yml)
-[![Docker Build](https://github.com/johntao2004/Silvae/actions/workflows/docker.yml/badge.svg)](https://github.com/johntao2004/Silvae/actions/workflows/docker.yml)
+[![CI](https://github.com/johntao2004/Humite/actions/workflows/ci.yml/badge.svg)](https://github.com/johntao2004/Humite/actions/workflows/ci.yml)
+[![Docker Build](https://github.com/johntao2004/Humite/actions/workflows/docker.yml/badge.svg)](https://github.com/johntao2004/Humite/actions/workflows/docker.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-914832.svg?style=flat-square)](LICENSE)
 [![Java 21](https://img.shields.io/badge/Java-21%20%2B%20Spring%20Boot-253B32.svg?style=flat-square)](apps/server/pom.xml)
 [![React 19](https://img.shields.io/badge/React-19%20%2B%20TypeScript-5D7D87.svg?style=flat-square)](apps/web/package.json)
@@ -33,7 +33,7 @@ Humite 已将 Web 前端、三维明式书楼、Spring Boot API 与后台 Worker
 ### 方式一：一键脚本部署（推荐）
 
 ```bash
-git clone https://github.com/johntao2004/Silvae.git humite
+git clone https://github.com/johntao2004/Humite.git humite
 cd humite
 bash docker/deploy.sh
 ```
@@ -48,7 +48,7 @@ bash docker/deploy.sh
 ### 方式二：Docker Compose 手动部署
 
 ```bash
-git clone https://github.com/johntao2004/Silvae.git humite
+git clone https://github.com/johntao2004/Humite.git humite
 cd humite
 cp .env.example .env
 ```
@@ -103,9 +103,24 @@ docker compose up -d
       <sub><b>殿堂书林 · 御座中厅与两翼书架</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/assets/screenshots/ming-library-shelf.png" width="100%" alt="循架寻书 · 真实书目 1:1 三维陈列" />
+      <img src="docs/assets/screenshots/ming-library-courtyard.png" width="100%" alt="山水御苑 · 金水玉桥与四时天色" />
       <br />
-      <sub><b>循架寻书 · 真实书目 1:1 三维陈列</b></sub>
+      <sub><b>山水御苑 · 金水玉桥与四时天色</b></sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/screenshots/ming-library-shelf.png" width="100%" alt="循架寻书 · 1:1 真实书目与一册近观" />
+      <br />
+      <sub><b>循架寻书 · 1:1 真实书目与一册近观</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/screenshots/ming-library-reading-card.png" width="100%" alt="观文拾签 · 每日读书签与四时景致" />
+      <br />
+      <sub><b>观文拾签 · 每日读书签与四时景致</b></sub>
     </td>
   </tr>
 </table>
@@ -121,6 +136,21 @@ docker compose up -d
 <p align="center">
   <img src="docs/assets/screenshots/humite-library-desktop.png" width="100%" alt="Humite 藏书楼界面预览" />
 </p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/screenshots/humite-reader.png" width="100%" alt="双栏纸感阅读器 · 多色划线与个人批注" />
+      <br />
+      <sub><b>双栏纸感阅读器 · 多色划线与个人批注</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/screenshots/humite-knowledge-graph.png" width="100%" alt="全馆知识图谱 · 跨书概念网络与原文溯源" />
+      <br />
+      <sub><b>全馆知识图谱 · 跨书概念网络与原文溯源</b></sub>
+    </td>
+  </tr>
+</table>
 
 <p align="center">
   <img src="docs/assets/screenshots/humite-articles.png" width="100%" alt="Humite 文章馆藏界面预览" />
@@ -188,4 +218,4 @@ pnpm start:preview # 后台托管全栈预览（可用 pnpm status:preview / pnp
 
 ## 📄 开源许可
 
-Humite 源代码基于 [MIT License](LICENSE) 开源。随附字体与三维场景资产署名详见 [`FONT_SOURCES.md`](apps/web/public/fonts/FONT_SOURCES.md) 与 [`THIRD_PARTY_NOTICES.md`](apps/web/public/assets/ming-library/THIRD_PARTY_NOTICES.md)。
+Humite 源代码基于 [MIT License](LICENSE) 开源。随附字体署名详见 [`FONT_SOURCES.md`](apps/web/public/fonts/FONT_SOURCES.md)。

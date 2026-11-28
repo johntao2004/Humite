@@ -1,29 +1,41 @@
 package com.elexvx.humite.catalog.terms;
 
+import com.elexvx.humite.common.HumiteMessages;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 /** Persistence gateway over shared tags/series and versioned language/knowledge vocabulary tables. */
 @Repository
 public class MetadataTermRepository {
     private final DSLContext dsl;
+    private final HumiteMessages messages;
 
-    public MetadataTermRepository(DSLContext dsl) { this.dsl = dsl; }
+    public MetadataTermRepository(DSLContext dsl) {
+        this(dsl, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public MetadataTermRepository(DSLContext dsl, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(dsl, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    MetadataTermRepository(DSLContext dsl, HumiteMessages messages) {
+        this.dsl = dsl;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
+    }
 
     public List<MetadataTerm> search(MetadataTermKind kind, String query, int limit) {
         String pattern = "%" + escapeLike(query) + "%";
         int scanLimit = Math.min(120, Math.max(limit, limit * 4));
         List<MetadataTerm> candidates = switch (kind) {
-            case LANGUAGE -> dsl.fetch("""
-                    select id, value, label from language_terms
-                     where lower(value) like lower(?) escape chr(92) or lower(label) like lower(?) escape chr(92)
-                     order by lower(label), id limit ?
-                    """, pattern, pattern, scanLimit).map(row -> languageTerm(row.get("id", UUID.class),
-                    row.get("value", String.class), row.get("label", String.class)));
+            case LANGUAGE -> searchLanguages(pattern, query, scanLimit);
             case SERIES -> dsl.fetch("""
                     select id, name as value from series
                      where lower(name) like lower(?) escape chr(92)
@@ -72,7 +84,8 @@ public class MetadataTermRepository {
                     id, value, value);
             case TAG -> dsl.execute("insert into tags(id, name) values (?, ?) on conflict do nothing", id, value);
         }
-        return findEquivalent(kind, key).orElseThrow(() -> new IllegalStateException("无法保存元数据词条。"));
+        return findEquivalent(kind, key).orElseThrow(() -> new IllegalStateException(
+                messages.get("error.metadata_term.save_failed")));
     }
 
     public void replaceBookKnowledgeTerms(UUID bookId, List<MetadataTerm> terms) {
@@ -121,8 +134,37 @@ public class MetadataTermRepository {
         };
     }
 
+    private List<MetadataTerm> searchLanguages(String pattern, String query, int scanLimit) {
+        List<String> matchedCodes = MetadataTermText.matchingLanguageValues(query);
+        if (matchedCodes.isEmpty()) {
+            return dsl.fetch("""
+                    select id, value, label from language_terms
+                     where lower(value) like lower(?) escape chr(92) or lower(label) like lower(?) escape chr(92)
+                     order by lower(label), id limit ?
+                    """, pattern, pattern, scanLimit).map(row -> languageTerm(row.get("id", UUID.class),
+                    row.get("value", String.class), row.get("label", String.class)));
+        }
+        String placeholders = String.join(", ", Collections.nCopies(matchedCodes.size(), "?"));
+        String sql = """
+                select id, value, label from language_terms
+                 where lower(value) like lower(?) escape chr(92)
+                    or lower(label) like lower(?) escape chr(92)
+                    or lower(value) in (%s)
+                 order by lower(label), id limit ?
+                """.formatted(placeholders);
+        Object[] args = new Object[matchedCodes.size() + 3];
+        args[0] = pattern;
+        args[1] = pattern;
+        for (int i = 0; i < matchedCodes.size(); i++) {
+            args[i + 2] = matchedCodes.get(i);
+        }
+        args[matchedCodes.size() + 2] = scanLimit;
+        return dsl.fetch(sql, args).map(row -> languageTerm(row.get("id", UUID.class),
+                row.get("value", String.class), row.get("label", String.class)));
+    }
+
     private MetadataTerm languageTerm(UUID id, String value, String label) {
-        MetadataTermText.LanguageValue language = MetadataTermText.language(value, label);
+        MetadataTermText.LanguageValue language = MetadataTermText.language(value, label, messages.currentLocale());
         return new MetadataTerm(id.toString(), MetadataTermKind.LANGUAGE, language.value(), language.label());
     }
 

@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { ApiRequestError } from "../../api/client";
+import { AuthProvider } from "../../auth/AuthContext";
+import { SiteLanguageMenu } from "../../components/SiteLanguageMenu";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { I18nProvider } from "../../i18n/I18nContext";
 import { TestProviders } from "../../test/TestProviders";
+import { HumiteThemeProvider } from "../../theme/HumiteThemeProvider";
 import { articles, type ArticleSummary } from "../content/api";
 import { articleCollections, type ArticleCollectionDetail, type ArticleCollectionSummary } from "./api";
 import { AddToArticleCollectionDialog } from "./AddToArticleCollectionDialog";
@@ -117,5 +124,54 @@ describe("article collection interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存顺序" }));
 
     await waitFor(() => expect(reorder).toHaveBeenLastCalledWith(initial.id, [articleB.id, articleA.id], latest.revision));
+  });
+
+  it("localizes collection organizer drawer and preview labels in English", async () => {
+    const initial = detail([articleA]);
+    vi.spyOn(articles, "list").mockResolvedValue([articleA, articleB]);
+    render(<TestProviders locale="en"><ArticleCollectionOrganizerDrawer open collection={initial} onClose={vi.fn()} onChanged={vi.fn()} /></TestProviders>);
+    expect(await screen.findByText("Manage Articles · 周末阅读")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Add" })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search title, author, or excerpt")).toBeInTheDocument();
+  });
+
+  it("scopes AddToArticleCollectionDialog picker query and detail cache sync by locale", async () => {
+    const zhCollection = summary({ title: "中文合集" });
+    const enCollection = summary({ title: "English Collection" });
+    const zhDetail = detail([articleA], { title: "中文合集" });
+    const listed = vi.spyOn(articleCollections, "list").mockImplementation(async () => ({
+      items: [getActiveLocale() === "en" ? enCollection : zhCollection],
+    }));
+    vi.spyOn(articleCollections, "get").mockResolvedValue(detail());
+    vi.spyOn(articleCollections, "addArticles").mockResolvedValue(zhDetail);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <AuthProvider>
+            <I18nProvider browserLanguagesOverride={["zh-CN"]}>
+              <HumiteThemeProvider>
+                <SiteLanguageMenu />
+                <AddToArticleCollectionDialog articleId={articleA.id} articleTitle={articleA.title} articleVisibility="PUBLIC" open onClose={vi.fn()} />
+              </HumiteThemeProvider>
+            </I18nProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("中文合集")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "加入" }));
+    await waitFor(() => expect(client.getQueryData(["article-collection", "collection-1", member.id, "zh-CN"])).toEqual(zhDetail));
+    expect(client.getQueryData(["article-collection", "collection-1", member.id, "en"])).toBeUndefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    expect(await screen.findByText("English Collection")).toBeInTheDocument();
+    expect(screen.queryByText("中文合集")).not.toBeInTheDocument();
+    expect(listed.mock.calls.length).toBeGreaterThanOrEqual(2);
+    client.clear();
   });
 });

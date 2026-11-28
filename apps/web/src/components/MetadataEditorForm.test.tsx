@@ -90,6 +90,7 @@ describe("MetadataEditorForm", () => {
     expect(screen.getByRole("textbox", { name: "作者介绍" })).toHaveValue("作者介绍内容");
     expect(screen.getByRole("region", { name: "内容简介" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "作者介绍" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "知识点" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "目录" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("同时写回原文件")).toBeInTheDocument();
     expect(extraFields).toHaveBeenCalledWith(null);
@@ -169,5 +170,40 @@ describe("MetadataEditorForm", () => {
     const classification = screen.getByRole("combobox", { name: "学科分类" });
     expect(tags.compareDocumentPosition(classification) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "出版社" }).compareDocumentPosition(screen.getByRole("combobox", { name: "语言" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("matches book-detail body typography and responsive multi-column bibliography grid without display-font override", () => {
+    const { container } = render(<TestProviders><MetadataEditorForm value={value} onChange={vi.fn()} coverAlt="封面" coverActions={null}
+      extraFields={() => <ThemaSubjectField value={[]} onChange={vi.fn()} />} /></TestProviders>);
+
+    expect(container.querySelector(".bk-metadata-editor-form")).toBeInTheDocument();
+    expect(container.querySelector(".bk-display-typography")).toBeNull();
+
+    const bibliography = screen.getByRole("region", { name: "书目资料" });
+    const grid = within(bibliography).getByRole("textbox", { name: "译者" }).closest(".bk-box") as HTMLElement | null;
+    expect(grid).not.toBeNull();
+    const gridClass = Array.from(grid!.classList).find((name) => name.startsWith("bk-sx-"));
+    expect(gridClass).toBeDefined();
+    const styles = Array.from(document.head.querySelectorAll("style[data-humite-sx]"))
+      .map((el) => el.textContent ?? "")
+      .join("\n");
+    expect(styles).toContain(`@media (min-width: 768px){.${gridClass}{grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));`);
+
+    for (const control of [
+      within(bibliography).getByRole("textbox", { name: "译者" }),
+      within(bibliography).getByRole("textbox", { name: "出版社" }),
+      within(bibliography).getByRole("textbox", { name: "出版日期" }),
+      within(bibliography).getByRole("textbox", { name: "ISBN" }),
+      within(bibliography).getByRole("combobox", { name: "语言" }),
+      within(bibliography).getByRole("combobox", { name: "系列" }),
+      within(bibliography).getByRole("spinbutton", { name: "系列序号" }),
+      within(bibliography).getByRole("switch", { name: "公开展示" }),
+      within(bibliography).getByRole("combobox", { name: "标签" }),
+      within(bibliography).getByRole("combobox", { name: "学科分类" }),
+    ]) {
+      expect(grid).toContainElement(control);
+    }
+
+    expect(screen.getByRole("region", { name: "知识点" })).toContainElement(screen.getByRole("combobox", { name: "知识点" }));
   });
 });

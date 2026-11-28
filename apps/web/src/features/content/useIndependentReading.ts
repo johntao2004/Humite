@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 import { type ReadingState } from "./api";
 // 独立阅读状态不依赖书库持久化、统计、localStorage 或会话保存队列。
 /** No dependency on book persistence, analytics, localStorage or session-save queues. */
@@ -30,7 +32,7 @@ export function useIndependentReading(
       .then(() => setError(""))
       .catch((e) => {
         dirty.current = true;
-        setError(e instanceof Error ? e.message : "保存失败");
+        setError(e instanceof Error && e.message.trim() ? e.message : translate(getActiveLocale(), "content.articles.errors.saveFailed"));
         throw e;
       })
       .finally(() => {

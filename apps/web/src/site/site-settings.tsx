@@ -1,9 +1,12 @@
 // 共享站点配置查询驱动标题、索引元信息和页脚；公开页面范围单独判断。
 // Shared site-settings queries drive title, indexing metadata and footer, with separate public-route classification.
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { api, DEFAULT_SITE_SETTINGS } from '../api/client';
+import { useI18n } from '../i18n/I18nContext';
+import { normalizeAppLocale } from '../i18n/locale-resolution';
+import { DEFAULT_LOCALE } from '../i18n/types';
 import { Box, Typography } from '../ui/primitives';
 import { tokens } from '../theme/tokens';
 
@@ -13,21 +16,32 @@ export function useSiteSettingsQuery(live = false) {
 }
 export function useSiteSettings() {
   const query=useSiteSettingsQuery();
-  return query.data??DEFAULT_SITE_SETTINGS;
+  const data = query.data ?? DEFAULT_SITE_SETTINGS;
+  return useMemo(() => ({
+    ...data,
+    defaultLanguage: normalizeAppLocale(data.defaultLanguage) ?? DEFAULT_LOCALE,
+  }), [data]);
 }
 export function SiteMetadata() {
   const site=useSiteSettings();const {pathname}=useLocation();
+  const { locale, t } = useI18n();
   useEffect(()=>{
-    document.title=site.name+(site.tagline?` · ${site.tagline}`:'');
+    const localizedTagline = locale === 'en' && site.tagline === DEFAULT_SITE_SETTINGS.tagline
+      ? t('common.defaultSiteTagline')
+      : site.tagline;
+    const localizedDescription = locale === 'en' && site.description === DEFAULT_SITE_SETTINGS.description
+      ? t('common.defaultSiteDescription')
+      : site.description;
+    document.title=site.name+(localizedTagline?` · ${localizedTagline}`:'');
     const publicPage=pathname==='/'||pathname==='/library'||/^\/(categories|booklists|articles)(\/|$)/.test(pathname);
-    for(const [name,content] of Object.entries({description:site.description,keywords:site.keywords,robots:site.allowIndexing&&publicPage?'index, follow':'noindex, nofollow'})) {
+    for(const [name,content] of Object.entries({description:localizedDescription,keywords:site.keywords,robots:site.allowIndexing&&publicPage?'index, follow':'noindex, nofollow'})) {
       let meta=document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
       if(!meta){meta=document.createElement('meta');meta.name=name;document.head.append(meta);}meta.content=content;
     }
     let canonical=document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if(site.publicUrl&&publicPage){if(!canonical){canonical=document.createElement('link');canonical.rel='canonical';document.head.append(canonical);}canonical.href=site.publicUrl+pathname;}
     else canonical?.remove();
-  },[site,pathname]);
+  },[locale,pathname,site,t]);
   return null;
 }
 export function SiteFooter() {

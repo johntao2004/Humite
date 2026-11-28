@@ -1,9 +1,20 @@
 import { request } from "../../api/client";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
+import type { AppLocale } from "../../i18n/types";
 
 export type PostKind = "BOOK" | "ARTICLE";
 export type PostFilter = PostKind | "ALL";
 export const postSections = { BOOK: "books", ARTICLE: "articles", ALL: "all" } as const;
-export const postLabels = { BOOK: "书籍", ARTICLE: "文章", ALL: "读书笔记" } as const;
+export const postLabels = { BOOK: "书籍", ARTICLE: "文章", ALL: "阅读笔记" } as const;
+
+export function getPostLabels(locale: AppLocale = getActiveLocale()): Record<PostFilter, string> {
+  return {
+    BOOK: translate(locale, "notes.posts.labels.BOOK"),
+    ARTICLE: translate(locale, "notes.posts.labels.ARTICLE"),
+    ALL: translate(locale, "notes.posts.labels.ALL"),
+  };
+}
 export interface ReadingPost {
   id: string;
   kind: PostKind;

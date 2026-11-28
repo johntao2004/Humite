@@ -27,10 +27,10 @@ public class UploadPrecheckService {
     public Match check(String fingerprint, long sizeBytes, Principal principal) {
         permissions.require(principal, "library.upload");
         var actor = permissions.actor(principal);
-        if (!actor.canManageFiles()) throw ApiException.forbidden("ACCESS_DENIED", "无权上传书籍。");
+        if (!actor.canManageFiles()) throw ApiException.localizedForbidden("ACCESS_DENIED", "error.upload.forbidden");
         if (fingerprint == null || !fingerprint.matches("sha256:[0-9a-f]{64}")
                 || sizeBytes <= 0 || sizeBytes > properties.upload().maxFileSize()) {
-            throw ApiException.badRequest("INVALID_UPLOAD_PRECHECK", "文件指纹或大小无效。");
+            throw ApiException.localizedBadRequest("INVALID_UPLOAD_PRECHECK", "error.upload.precheck_invalid");
         }
         // The regular catalog is shared by library.view users. Never probe vault or unavailable files.
         if (permissions.snapshot(principal).grants().contains("library.view")

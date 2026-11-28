@@ -33,9 +33,9 @@ public class ArticleNotesService {
 
     @Transactional(readOnly = true)
     public List<ArticleNotes> notes(Principal principal) {
-        if (principal == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (principal == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.article.auth_required");
         var user = users.findByUsername(principal.getName())
-                .orElseThrow(() -> ApiException.forbidden("AUTH_REQUIRED", "请先登录。"));
+                .orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED", "error.article.auth_required"));
 
         // One user-scoped query loads readable articles and their own reading state; parsing never falls back to another user's row.
         var rows = db.fetch("""

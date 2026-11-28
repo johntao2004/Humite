@@ -1,0 +1,41 @@
+const profile = {
+  title: "个人信息",
+  accountSection: "账户资料",
+  roleLabel: "账户角色：{role}",
+  roles: {
+    OWNER: "站点所有者",
+    ADMIN: "管理员",
+    MEMBER: "成员",
+  },
+  username: "用户名",
+  usernameHelper: "3–80 位字母、数字、点、下划线或短横线；保存后使用新用户名登录。",
+  displayName: "显示名称",
+  currentPassword: "当前密码（用于确认修改）",
+  saved: "账户资料已保存。",
+  saveError: "保存失败，请重试。",
+  language: {
+    sectionTitle: "语言偏好",
+    label: "界面语言",
+    helper: "选择你偏好的界面与接口语言；选择自动时将依据浏览器语言与网站默认语言。",
+    saved: "语言偏好已保存。",
+    saveError: "无法保存语言偏好，请重试。",
+  },
+  passwordSection: "登录密码",
+  passwordDescription: "修改密码时，需要输入当前密码。",
+  twoFactor: {
+    sectionTitle: "两步验证（2FA）",
+    description: "绑定 6 位动态验证码身份验证器后，可用于登录二次验证、加密书库及未配置邮箱时的密码重置。",
+    loading: "正在读取两步验证状态…",
+    loadError: "无法读取两步验证状态，请刷新重试。",
+    notConfigured: "身份验证器服务尚未配置（缺少 HUMITE_TWO_FACTOR_ENCRYPTION_KEY），请联系站点所有者。",
+    boundStatus: "已绑定身份验证器。",
+    unboundStatus: "尚未绑定身份验证器。",
+    loginPolicyActiveHint: "当前站点已开启登录二次验证，登录时需要输入动态验证码或备用验证码。",
+    backupIntro: "无法使用身份验证器时，可以用备用验证码完成登录或恢复操作。每个码只能用一次，只在此处显示，请妥善保存。",
+    savedBackupDone: "我已保存备用验证码",
+    reboundNotice: "旧绑定已解除，请立即扫描新二维码完成重新绑定。",
+    actionFailed: "操作失败，请重试。",
+  },
+} as const;
+
+export default profile;

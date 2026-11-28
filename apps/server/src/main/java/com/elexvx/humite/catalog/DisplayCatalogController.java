@@ -62,20 +62,20 @@ public class DisplayCatalogController {
         // Looking up the public relationship first is intentional: a private book's
         // cached cover must not become an anonymous enumeration endpoint.
         display.findPublic(id);
-        var location = books.findCover(id).orElseThrow(() -> ApiException.notFound("COVER_NOT_FOUND", "尚未生成封面。"));
+        var location = books.findCover(id).orElseThrow(() -> ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.not_generated"));
         Path root;
         Path cover;
         try {
             root = Path.of(location.canonicalRoot() == null ? location.configuredRoot() : location.canonicalRoot()).toRealPath();
             Path candidate = BookController.resolveCoverCandidate(root, location.relativePath());
             if (candidate == null) {
-                throw ApiException.notFound("COVER_NOT_FOUND", "封面缓存不存在。");
+                throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.cache_missing");
             }
             cover = candidate.toRealPath();
-            if (!cover.startsWith(root)) throw ApiException.notFound("COVER_NOT_FOUND", "封面缓存不存在。");
+            if (!cover.startsWith(root)) throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.cache_missing");
         } catch (java.io.IOException | RuntimeException exception) {
             if (exception instanceof ApiException apiException) throw apiException;
-            throw ApiException.notFound("COVER_NOT_FOUND", "封面缓存不存在。");
+            throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.cache_missing");
         }
         String lower = cover.getFileName().toString().toLowerCase(Locale.ROOT);
         MediaType type = lower.endsWith(".png") ? MediaType.IMAGE_PNG

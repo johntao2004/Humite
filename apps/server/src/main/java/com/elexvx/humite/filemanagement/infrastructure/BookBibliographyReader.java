@@ -2,6 +2,7 @@ package com.elexvx.humite.filemanagement.infrastructure;
 
 import com.elexvx.humite.catalog.BookFormat;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.filemanagement.FileInspector;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -62,8 +63,8 @@ public class BookBibliographyReader {
     }
 
     private static ApiException encryptedPdf() {
-        return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "BIBLIOGRAPHY_PDF_ENCRYPTED",
-                "PDF 已加密，无法读取补充资料。");
+        return ApiException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                "BIBLIOGRAPHY_PDF_ENCRYPTED", "error.bibliography.pdf_encrypted");
     }
 
     // 有界读取原文件目录，不推测作者生平，也不改写正文或阅读定位。
@@ -176,9 +177,11 @@ public class BookBibliographyReader {
                         && pages.get(end) != null && pages.get(end - 1) != null
                         && pages.get(end) == pages.get(end - 1) + 1)
                     end++;
-                if (end - start >= 8)
+                if (end - start >= 8) {
+                    HumiteMessages messages = HumiteMessages.defaultInstance();
                     for (int i = start; i < end; i++)
-                        labels.set(i, "第 " + labels.get(i) + " 页");
+                        labels.set(i, messages.get("bibliography.page_label", labels.get(i)));
+                }
             }
             start = end;
         }
@@ -228,7 +231,7 @@ public class BookBibliographyReader {
         try (input) {
             byte[] bytes = input.readNBytes(2 * 1024 * 1024 + 1);
             if (bytes.length > 2 * 1024 * 1024)
-                throw new java.io.IOException("书目 XML 超过安全限制");
+                throw new java.io.IOException(HumiteMessages.defaultInstance().get("error.bibliography.xml_too_large"));
             var factory = FileInspector.secureXmlFactory();
             // EPUB 2 的外部 DTD 声明可保留，但绝不加载 DTD 或接受自定义实体。
             /**
@@ -239,7 +242,8 @@ public class BookBibliographyReader {
             var document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
             if (document.getDoctype() != null && document.getDoctype().getInternalSubset() != null
                     && !document.getDoctype().getInternalSubset().isBlank())
-                throw new java.io.IOException("书目 XML 禁止自定义实体");
+                throw new java.io.IOException(
+                        HumiteMessages.defaultInstance().get("error.bibliography.xml_custom_entity_forbidden"));
             return document;
         }
     }

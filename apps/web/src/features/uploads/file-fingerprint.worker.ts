@@ -5,6 +5,6 @@ self.onmessage = async (event: MessageEvent<{ file: File }>) => {
     const fingerprint = await hashFileChunks(event.data.file, progress => self.postMessage({ progress }));
     self.postMessage({ fingerprint });
   } catch {
-    self.postMessage({ error: "无法检查文件，请重新选择后重试" });
+    self.postMessage({ errorCode: "FINGERPRINT_FAILED" });
   }
 };

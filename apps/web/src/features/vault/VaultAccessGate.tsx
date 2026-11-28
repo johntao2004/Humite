@@ -2,13 +2,17 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { PageContainer, PageHeader } from "../../components/PageHeader";
-import { _AntButton as Button, _AntAlert as Alert, _AntCard as Card, Input, QRCode, Skeleton, Form } from "../../ui/antd";
+import { _AntButton as Button, _AntAlert as Alert, _AntCard as Card, Input, Skeleton, Form } from "../../ui/antd";
 import { vaultAccessApi, type Enrollment } from "./access-api";
+import { BackupCodesPanel } from "../two-factor/BackupCodesPanel";
+import { TotpEnrollmentForm } from "../two-factor/TotpEnrollmentForm";
 import { OneTimeCodeInput, RecoveryCodeInput, VerificationDialog } from "../../ui/VerificationDialog";
+import { useI18n } from "../../i18n/I18nContext";
 import "../content/content.css";
 
 /** No vault content mounts until the server confirms the current session's second factor. */
 export function VaultAccessGate({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const checkedVisit = useRef(false);
@@ -72,7 +76,7 @@ export function VaultAccessGate({ children }: { children: ReactNode }) {
     const active = () => mounted.current && started === epoch.current;
     setBusy(true); setError("");
     try { await work(active); }
-    catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : "操作失败，请重试。"); }
+    catch (reason) { if (active()) setError(reason instanceof Error && reason.message.trim() ? reason.message : t("vault.gate.actionFailed")); }
     finally {
       if (!active()) void vaultAccessApi.lock().catch(() => undefined);
       if (mounted.current) setBusy(false);
@@ -97,54 +101,55 @@ export function VaultAccessGate({ children }: { children: ReactNode }) {
   const verificationDialog = data?.enabled && data.configured && data.bound && !codes.length;
   if (query.isFetchedAfterMount && data?.enabled && data.configured && data.verified && !closed && !codes.length && !reset && !query.isError) return children;
   return <PageContainer>
-    <PageHeader title="加密书库" />
+    <PageHeader title={t("vault.gate.title")} />
     <div className="bk-content-stack">
       {error && !verificationDialog && <Alert type="error" title={error} closable onClose={() => setError("")} />}
-      {query.isPending ? <Skeleton active /> : query.isError ? <Alert type="error" title="无法确认加密书库访问权限。" action={<Button onClick={() => void query.refetch()}>重试</Button>} />
-        : !data?.enabled ? <Alert type="info" title="加密书库尚未启用" description="请联系站点所有者，在「管理设置 → 登录与安全 → 安全策略」中开启。" />
-        : !data.configured ? <Alert type="warning" title="身份验证器服务尚未配置，请联系站点所有者。" />
-        : codes.length ? <Card title="保存备用验证码">
-          <div className="bk-content-stack">
-            <p>无法使用身份验证器时，可以用备用验证码进入加密书库。每个码只能用一次，只在此处显示，请妥善保存。</p>
-            <Input.TextArea aria-label="备用验证码" readOnly value={codes.join("\n")} autoSize={{ minRows: 10 }} />
-            <div><Button onClick={() => {
-              const url = URL.createObjectURL(new Blob([`Humite 备用验证码\n每个仅可使用一次。\n${codes.join("\n")}\n与书籍加密恢复密钥分别保存。`], { type: "text/plain" }));
-              const anchor = document.createElement("a"); anchor.href = url; anchor.download = "humite-2fa-backup-codes.txt"; anchor.click(); URL.revokeObjectURL(url); setSaved(true);
-            }}>下载备用验证码</Button></div>
-            <Button type="primary" disabled={!saved} loading={busy} onClick={() => void run(async () => { setCodes([]); setSaved(false); await refresh(); })}>已保存，继续进入</Button>
-          </div>
+      {query.isPending ? <Skeleton active /> : query.isError ? <Alert type="error" title={t("vault.gate.statusError")} action={<Button onClick={() => void query.refetch()}>{t("common.retry")}</Button>} />
+        : !data?.enabled ? <Alert type="info" title={t("vault.gate.notEnabledTitle")} description={t("vault.gate.notEnabledDesc")} />
+        : !data.configured ? <Alert type="warning" title={t("vault.gate.notConfiguredTitle")} />
+        : codes.length ? <Card title={t("vault.gate.backupCardTitle")}>
+          <BackupCodesPanel
+            codes={codes}
+            saved={saved}
+            onSavedChange={setSaved}
+            continueLabel={t("vault.gate.savedBackupContinue")}
+            busy={busy}
+            onContinue={() => void run(async () => { setCodes([]); setSaved(false); await refresh(); })}
+          />
         </Card>
-        : !data.bound ? <Card title="绑定身份验证器">
+        : !data.bound ? <Card title={t("vault.gate.bindCardTitle")}>
           <div className="bk-content-stack">
-            <p>首次进入前，请绑定能生成 6 位动态验证码的身份验证器。之后每次重新进入书库，都要验证身份。</p>
+            <p>{t("vault.gate.bindIntro")}</p>
             {!enrollment ? <Form layout="vertical" onFinish={() => void run(async active => { const value = await vaultAccessApi.begin(password); if (!active()) return; setEnrollment(value); setPassword(""); setCode(""); })}>
-              <Form.Item label="当前登录密码"><Input.Password aria-label="当前登录密码" value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} /></Form.Item>
-              <Button type="primary" htmlType="submit" disabled={!password} loading={busy}>获取绑定二维码</Button>
-            </Form> : <>
-              <QRCode value={enrollment.uri} />
-              <p>用身份验证器扫描二维码，或手动输入下方密钥。二维码 10 分钟内有效，请勿分享。</p>
-              <Input aria-label="身份验证器绑定密钥" readOnly value={enrollment.secret} />
-              <Form layout="vertical" onFinish={() => void run(async active => { const value = await vaultAccessApi.confirm(enrollment.id, code); if (!active()) return; setEnrollment(null); setCode(""); setCodes(value.recoveryCodes); setSaved(false); })}>
-                <Form.Item label="6 位动态验证码"><OneTimeCodeInput value={code} onInput={setCode} disabled={busy} invalid={Boolean(error)} /></Form.Item>
-                <Button type="primary" htmlType="submit" disabled={!/^\d{6}$/.test(code)} loading={busy}>确认绑定</Button>
-                <Button disabled={busy} onClick={() => { setEnrollment(null); setCode(""); }}>重新获取二维码</Button>
-              </Form>
-            </>}
+              <Form.Item label={t("vault.gate.currentPasswordLabel")}><Input.Password aria-label={t("vault.gate.currentPasswordLabel")} value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} /></Form.Item>
+              <Button type="primary" htmlType="submit" disabled={!password} loading={busy}>{t("vault.gate.fetchQrButton")}</Button>
+            </Form> : (
+              <TotpEnrollmentForm
+                enrollment={enrollment}
+                code={code}
+                onCodeChange={setCode}
+                onConfirm={() => void run(async active => { const value = await vaultAccessApi.confirm(enrollment.id, code); if (!active()) return; setEnrollment(null); setCode(""); setCodes(value.recoveryCodes); setSaved(false); })}
+                onSecondaryAction={() => { setEnrollment(null); setCode(""); }}
+                secondaryLabel={t("vault.gate.refetchQrButton")}
+                busy={busy}
+                invalid={Boolean(error)}
+              />
+            )}
           </div>
-        </Card> : <VerificationDialog title={reset ? "重新绑定身份验证器" : "验证身份"}
-          description={reset ? "请输入登录密码，并用动态验证码或备用验证码确认身份。" : recovery ? "请输入已保存的 32 位备用验证码，可整段粘贴" : "请输入身份验证器中的 6 位动态验证码"}
+        </Card> : <VerificationDialog title={reset ? t("vault.gate.resetTitle") : t("vault.gate.verifyTitle")}
+          description={reset ? t("vault.gate.resetDescription") : recovery ? t("vault.gate.recoveryDescription") : t("vault.gate.otpDescription")}
           error={error} onCancel={() => { close(); navigate("/library", { replace: true }); }}>
           <Form layout="vertical" onFinish={() => submitVerification()}>
-            {reset && <Form.Item label="当前登录密码"><Input.Password aria-label="当前登录密码" value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} /></Form.Item>}
+            {reset && <Form.Item label={t("vault.gate.currentPasswordLabel")}><Input.Password aria-label={t("vault.gate.currentPasswordLabel")} value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} /></Form.Item>}
             <Form.Item>{recovery
               ? <RecoveryCodeInput value={code} onInput={setCode} disabled={busy} invalid={Boolean(error)} />
               : <OneTimeCodeInput value={code} onInput={setCode} onComplete={reset ? undefined : value => submitVerification(value)} disabled={busy} invalid={Boolean(error)} />}
             </Form.Item>
-            {!reset && !recovery && busy && <p className="bk-verification-status" role="status">正在验证…</p>}
+            {!reset && !recovery && busy && <p className="bk-verification-status" role="status">{t("vault.gate.verifying")}</p>}
             <div className="bk-verification-actions">
-              {(reset || recovery) && <Button type="primary" block intent={reset ? "danger" : "normal"} htmlType="submit" disabled={!(recovery ? /^[0-9A-F]{32}$/.test(code) : /^\d{6}$/.test(code)) || (reset && !password)} loading={busy}>{reset ? "验证并重新绑定" : "验证并进入"}</Button>}
-              <Button type="default" intent={recovery ? "normal" : "warning"} block disabled={busy} onClick={() => { setRecovery(!recovery); setCode(""); setError(""); }}>{recovery ? "使用动态验证码" : "改用备用验证码"}</Button>
-              <Button type="default" block disabled={busy} onClick={() => { setReset(!reset); setPassword(""); setCode(""); setError(""); }}>{reset ? "返回验证" : "重新绑定身份验证器"}</Button>
+              {(reset || recovery) && <Button type="primary" block intent={reset ? "danger" : "normal"} htmlType="submit" disabled={!(recovery ? /^[0-9A-F]{32}$/.test(code) : /^\d{6}$/.test(code)) || (reset && !password)} loading={busy}>{reset ? t("vault.gate.verifyAndRebind") : t("vault.gate.verifyAndEnter")}</Button>}
+              <Button type="default" intent={recovery ? "normal" : "warning"} block disabled={busy} onClick={() => { setRecovery(!recovery); setCode(""); setError(""); }}>{recovery ? t("vault.gate.useOtpButton") : t("vault.gate.useRecoveryButton")}</Button>
+              <Button type="default" block disabled={busy} onClick={() => { setReset(!reset); setPassword(""); setCode(""); setError(""); }}>{reset ? t("vault.gate.backToVerifyButton") : t("vault.gate.rebindButton")}</Button>
             </div>
           </Form>
         </VerificationDialog>}

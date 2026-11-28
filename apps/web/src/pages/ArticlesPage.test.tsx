@@ -6,6 +6,8 @@ import { ArticlesPage } from "./ArticlesPage";
 import * as imageImport from "../features/content/imageImport";
 import * as themeModule from "../theme/theme";
 import { ApiRequestError } from "../api/client";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
+import { getActiveLocale } from "../i18n/active-locale";
 
 vi.mock("../features/content/MarkdownEditor", async () => {
   const React = await import("react");
@@ -471,5 +473,103 @@ describe("ArticlesPage shared catalog", () => {
       });
     });
     expect(await screen.findByRole("heading", { name: "导入文章" })).toBeInTheDocument();
+  });
+
+  it("localizes articles catalog, visibility badges, filters, and sort options in English", async () => {
+    vi.spyOn(articles, "list").mockResolvedValue([
+      article,
+      { ...article, id: "article-two", title: "Private Note", visibility: "PRIVATE" },
+    ]);
+    render(<TestProviders locale="en"><ArticlesPage /></TestProviders>);
+
+    expect(await screen.findByRole("heading", { name: "Articles" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "All Articles" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Article" })).toBeInTheDocument();
+    expect(await screen.findByText("Visible to Library Members")).toBeInTheDocument();
+    expect(screen.getByText("Private Article")).toBeInTheDocument();
+  });
+
+  it("refetches localized list errors on live locale switch while preserving open article drafts when list is loaded", async () => {
+    vi.mocked(articles.list).mockImplementation(async () => {
+      throw new ApiRequestError(
+        getActiveLocale() === "en" ? "Failed to load articles." : "加载文章列表失败。",
+        500,
+        "INTERNAL_ERROR",
+      );
+    });
+
+    const errorView = render(
+      <TestProviders locale="zh-CN">
+        <SiteLanguageMenu />
+        <ArticlesPage />
+      </TestProviders>,
+    );
+
+    expect(await screen.findByText(/加载文章列表失败。/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    expect(await screen.findByText(/Failed to load articles\./)).toBeInTheDocument();
+    expect(screen.queryByText(/加载文章列表失败/)).not.toBeInTheDocument();
+    errorView.unmount();
+
+    // Reset demo session language back to zh-CN before mounting the draft-preservation check
+    sessionStorage.setItem("humite-demo-session", JSON.stringify({
+      id: "user-owner", username: "owner", displayName: "林", role: "OWNER", mustChangePassword: false,
+    }));
+    vi.mocked(articles.list).mockResolvedValue([article]);
+    vi.spyOn(articles, "get").mockResolvedValue({ ...article, html: "<p>正文</p>" });
+
+    render(
+      <TestProviders locale="zh-CN">
+        <SiteLanguageMenu />
+        <ArticlesPage />
+      </TestProviders>,
+    );
+
+    const list = await screen.findByRole("region", { name: "文章列表" });
+    fireEvent.click(within(list).getByRole("button", { name: "秋日书信更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "编辑文章" }));
+
+    const titleInput = await screen.findByRole("textbox", { name: "文章标题" });
+    fireEvent.change(titleInput, { target: { value: "未保存草稿标题" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    expect(await screen.findByRole("textbox", { name: "Article Title" })).toHaveValue("未保存草稿标题");
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  it("unmounts cancelled delete confirmation portal without motion:false and live-translates capture errors", async () => {
+    render(
+      <TestProviders locale="zh-CN">
+        <SiteLanguageMenu />
+        <ArticlesPage />
+      </TestProviders>,
+    );
+
+    const list = await screen.findByRole("region", { name: "文章列表" });
+    fireEvent.click(within(list).getByRole("button", { name: "秋日书信更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除文章" }));
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /取\s*消/ }));
+
+    await waitFor(() => expect(document.body.querySelectorAll(".ant-modal-root")).toHaveLength(0));
+
+    // Trigger capture validation error in zh-CN, then switch live to en
+    fireEvent.click(screen.getByRole("button", { name: "添加文章" }));
+    const drawer = await screen.findByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: "读取网页并预览" }));
+    expect(await within(drawer).findByText("请输入至少一个以 https:// 开头的网页链接")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    await waitFor(() => {
+      expect(within(drawer).getByText("Please enter at least one URL starting with https://")).toBeInTheDocument();
+      expect(screen.queryByText("请输入至少一个以 https:// 开头的网页链接")).not.toBeInTheDocument();
+      expect(document.body.querySelectorAll(".ant-modal-root")).toHaveLength(0);
+    });
   });
 });

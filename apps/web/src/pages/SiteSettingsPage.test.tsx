@@ -63,3 +63,49 @@ it("skips auto-saving when site name is blank and saves on blur once valid", asy
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ name: "清风书屋" })));
   expect(await screen.findByRole("status")).toHaveTextContent("已自动保存");
 });
+
+it("auto-saves site defaultLanguage and updates UI fallback for unsupported browser locales", async () => {
+  sessionStorage.setItem("humite-demo-session", JSON.stringify({
+    id: "owner", username: "owner", displayName: "站点所有者", role: "OWNER", mustChangePassword: false, preferredLanguage: null,
+  }));
+  vi.spyOn(api, "siteSettings").mockResolvedValue({ ...DEFAULT_SITE_SETTINGS, defaultLanguage: "zh-CN" });
+  const save = vi.spyOn(api, "saveSiteSettings").mockImplementation(async (input) => ({ ...input }));
+  const originalLanguages = navigator.languages;
+  Object.defineProperty(navigator, "languages", { value: ["fr-FR"], configurable: true });
+  try {
+    render(<TestProviders locale="auto"><SiteSettingsPage /></TestProviders>);
+    const select = await screen.findByRole("combobox", { name: "默认语言" });
+    fireEvent.mouseDown(select);
+    fireEvent.click((await screen.findAllByText("English")).at(-1)!);
+
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultLanguage: "en" })));
+    expect(await screen.findByRole("heading", { name: "Basic Information" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Site Name" })).toBeInTheDocument();
+  } finally {
+    Object.defineProperty(navigator, "languages", { value: originalLanguages, configurable: true });
+  }
+});
+
+it("disables defaultLanguage selector for non-OWNER users", async () => {
+  sessionStorage.setItem("humite-demo-session", JSON.stringify({
+    id: "admin", username: "admin", displayName: "管理员", role: "ADMIN", mustChangePassword: false,
+  }));
+  vi.spyOn(api, "siteSettings").mockResolvedValue({ ...DEFAULT_SITE_SETTINGS, defaultLanguage: "zh-CN" });
+  render(<TestProviders><SiteSettingsPage /></TestProviders>);
+  const select = await screen.findByRole("combobox", { name: "默认语言" });
+  expect(select).toBeDisabled();
+});
+
+it("uses localized errorFallback when saving fails with a non-Error rejection in en locale", async () => {
+  sessionStorage.setItem("humite-demo-session", JSON.stringify({
+    id: "owner", username: "owner", displayName: "Owner", role: "OWNER", mustChangePassword: false, preferredLanguage: "en",
+  }));
+  vi.spyOn(api, "siteSettings").mockResolvedValue({ ...DEFAULT_SITE_SETTINGS, defaultLanguage: "en" });
+  vi.spyOn(api, "saveSiteSettings").mockRejectedValue("unexpected failure");
+  render(<TestProviders locale="en"><SiteSettingsPage /></TestProviders>);
+
+  const switchEl = await screen.findByRole("switch", { name: "Enable 3D Virtual Library" });
+  fireEvent.click(switchEl);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to save. Please try again.");
+});

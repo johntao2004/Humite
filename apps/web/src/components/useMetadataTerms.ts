@@ -2,15 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { MetadataTerm, MetadataTermInput, MetadataTermKind } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
+
+type SaveErrorState = { kind: "raw"; message: string } | { kind: "fallback" } | null;
 
 /** Shared server-backed options; creating an option is independent of committing a book. */
 export function useMetadataTerms(kind: MetadataTermKind, { enabled = true }: { enabled?: boolean } = {}) {
+  const { t, locale } = useI18n();
   const client = useQueryClient();
   const { mutateAsync: ensureTerms } = useMutation({ mutationKey: ["metadata-term-save"], mutationFn: (items: MetadataTermInput[]) => api.ensureMetadataTerms(kind, items) });
   const [searchText, search] = useState("");
   const [query, setQuery] = useState("");
   const [isSaving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState("");
+  const [saveErrorState, setSaveErrorState] = useState<SaveErrorState>(null);
   const operation = useRef(0);
   const mounted = useRef(true);
   const lastRetry = useRef<(() => Promise<void>) | undefined>(undefined);
@@ -23,7 +27,7 @@ export function useMetadataTerms(kind: MetadataTermKind, { enabled = true }: { e
     return () => { mounted.current = false; operation.current += 1; };
   }, []);
   const result = useQuery({
-    queryKey: ["metadata-terms", kind, query],
+    queryKey: ["metadata-terms", kind, query, locale],
     queryFn: ({ signal }) => api.listMetadataTerms(kind, query, signal),
     enabled, staleTime: 30_000, retry: false,
   });
@@ -31,7 +35,7 @@ export function useMetadataTerms(kind: MetadataTermKind, { enabled = true }: { e
     const values = items.map(item => ({ value: item.value.trim(), label: item.label.trim() })).filter(item => item.value && item.label);
     const run = async () => {
       const version = ++operation.current;
-      if (mounted.current) { setSaving(true); setSaveError(""); }
+      if (mounted.current) { setSaving(true); setSaveErrorState(null); }
       try {
         const terms: MetadataTerm[] = [];
         for (let offset = 0; offset < values.length; offset += 50) {
@@ -46,7 +50,9 @@ export function useMetadataTerms(kind: MetadataTermKind, { enabled = true }: { e
       } catch (failure) {
         if (mounted.current && version === operation.current) {
           lastRetry.current = run;
-          setSaveError(failure instanceof Error ? failure.message : "选项保存失败，请重试。");
+          setSaveErrorState(failure instanceof Error && failure.message
+            ? { kind: "raw", message: failure.message }
+            : { kind: "fallback" });
         }
       } finally {
         if (mounted.current && version === operation.current) setSaving(false);
@@ -55,6 +61,11 @@ export function useMetadataTerms(kind: MetadataTermKind, { enabled = true }: { e
     await run();
   }, [client, kind, ensureTerms]);
   const retry = () => { if (lastRetry.current) void lastRetry.current(); else void result.refetch(); };
+  const saveError = saveErrorState?.kind === "raw"
+    ? saveErrorState.message
+    : saveErrorState?.kind === "fallback"
+      ? t("metadata.terms.saveFailed")
+      : "";
   return { options: result.data?.items ?? [], search, commit, isLoading: enabled && result.isPending,
-    isSaving, error: saveError || (result.isError ? "共享选项暂时无法读取。" : ""), retry };
+    isSaving, error: saveError || (result.isError ? t("metadata.terms.loadFailed") : ""), retry };
 }

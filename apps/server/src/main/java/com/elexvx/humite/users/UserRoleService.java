@@ -12,9 +12,14 @@ public class UserRoleService {
     public UserRoleService(UserRepository users, AuditService audit) { this.users = users; this.audit = audit; }
     @Transactional public HumiteUser change(UUID id, UserRole expectedRole, UserRole role, Principal principal) {
         var actor = users.findByUsername(principal.getName()).orElseThrow();
-        var target = users.findById(id).orElseThrow(() -> ApiException.notFound("USER_NOT_FOUND", "用户不存在。"));
-        if (actor.role() != UserRole.OWNER || actor.status() != UserStatus.ACTIVE) throw ApiException.forbidden("OWNER_REQUIRED", "只有站点所有者可以调整用户角色。");
-        if (target.role() == UserRole.OWNER || role == UserRole.OWNER || actor.id().equals(id)) throw ApiException.forbidden("OWNER_ROLE_FIXED", "站点所有者角色不能通过此入口更改。");
+        var target = users.findById(id)
+                .orElseThrow(() -> ApiException.localizedNotFound("USER_NOT_FOUND", "error.user.not_found"));
+        if (actor.role() != UserRole.OWNER || actor.status() != UserStatus.ACTIVE) {
+            throw ApiException.localizedForbidden("OWNER_REQUIRED", "error.user.owner_required_role_change");
+        }
+        if (target.role() == UserRole.OWNER || role == UserRole.OWNER || actor.id().equals(id)) {
+            throw ApiException.localizedForbidden("OWNER_ROLE_FIXED", "error.user.owner_role_fixed_entry");
+        }
         var updated = users.changeRole(id, expectedRole, role);
         audit.record(actor.id(), "USER_ROLE_CHANGED", "USER", id.toString(), null, null, null, null, "SUCCEEDED", "{\"from\":\"" + expectedRole.name() + "\",\"to\":\"" + role.name() + "\"}");
         return updated;

@@ -93,4 +93,134 @@ describe('real authentication transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     vi.restoreAllMocks();
   });
+
+  it('sends X-Humite-Locale header and formats fallback/network errors in English when active locale is en', async () => {
+    const { setActiveLocale } = await import('../i18n/active-locale');
+    setActiveLocale('en');
+    fetchMock.mockResolvedValueOnce(json({ token: 'csrf-en' }))
+      .mockResolvedValueOnce(new Response('Bad gateway', { status: 502 }));
+    await expect(api.login('owner', 'example')).rejects.toThrow(
+      'The library service is temporarily unavailable. Please try again later.',
+    );
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ 'X-Humite-Locale': 'en' });
+    expect(fetchMock.mock.calls[1][1].headers).toMatchObject({ 'X-Humite-Locale': 'en' });
+
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(api.getSession()).rejects.toThrow('Unable to connect to the library service');
+    setActiveLocale('zh-CN');
+  });
+
+  it('fetches recovery options and submits 2FA password reset without triggering session-expired on 401/429', async () => {
+    const dispatch = vi.spyOn(window, 'dispatchEvent');
+    fetchMock
+      .mockResolvedValueOnce(json({ mailEnabled: false, twoFactorConfigured: true }))
+      .mockResolvedValueOnce(json({ token: 'recovery-csrf' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ detail: '验证码无效。', code: 'TWO_FACTOR_INVALID' }, 401))
+      .mockResolvedValueOnce(json({ detail: '尝试过于频繁。', code: 'TWO_FACTOR_RATE_LIMITED' }, 429));
+
+    await expect(api.recoveryOptions()).resolves.toEqual({ mailEnabled: false, twoFactorConfigured: true });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/auth/recovery/options');
+
+    await expect(
+      api.resetPasswordWithTwoFactor({
+        username: 'member',
+        code: '123456',
+        recovery: false,
+        newPassword: 'NewStrongPassword!1',
+      }),
+    ).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/auth/recovery/two-factor/reset');
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
+      method: 'POST',
+      headers: expect.objectContaining({ 'X-XSRF-TOKEN': 'recovery-csrf', 'X-Humite-Locale': 'zh-CN' }),
+    });
+
+    await expect(
+      api.resetPasswordWithTwoFactor({
+        username: 'member',
+        code: '000000',
+        recovery: false,
+        newPassword: 'NewStrongPassword!1',
+      }),
+    ).rejects.toMatchObject({ status: 401, code: 'TWO_FACTOR_INVALID' });
+
+    await expect(
+      api.resetPasswordWithTwoFactor({
+        username: 'member',
+        code: '000000',
+        recovery: false,
+        newPassword: 'NewStrongPassword!1',
+      }),
+    ).rejects.toMatchObject({ status: 429, code: 'TWO_FACTOR_RATE_LIMITED' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('handles two-step login 2FA challenge, CSRF rotation, enrollment, cancel, and 401 isolation', async () => {
+    const dispatch = vi.spyOn(window, 'dispatchEvent');
+    fetchMock
+      .mockResolvedValueOnce(json({ token: 'csrf-login' }))
+      .mockResolvedValueOnce(json({ requiresTwoFactor: true, bound: true, enrollmentRequired: false }))
+      .mockResolvedValueOnce(json({ token: 'csrf-pending-verify' }))
+      .mockResolvedValueOnce(json(session))
+      .mockResolvedValueOnce(json({ token: 'csrf-enroll' }))
+      .mockResolvedValueOnce(json({ id: 'enr-1', secret: 'SECRETKEY', uri: 'otpauth://totp/Humite', expiresAt: 999999 }))
+      .mockResolvedValueOnce(json({ recoveryCodes: ['CODE-1'], user: session }))
+      .mockResolvedValueOnce(json({ token: 'csrf-after-confirm' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ token: 'csrf-expired-verify' }))
+      .mockResolvedValueOnce(json({ detail: '登录验证已过期，请重新登录。', code: 'TWO_FACTOR_LOGIN_EXPIRED' }, 401));
+
+    await expect(api.login('owner', 'pw')).resolves.toEqual({
+      requiresTwoFactor: true,
+      bound: true,
+      enrollmentRequired: false,
+    });
+
+    await expect(api.verifyLoginTwoFactor('123456', false)).resolves.toEqual(session);
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/auth/csrf');
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/v1/auth/login/two-factor/verify');
+    expect(fetchMock.mock.calls[3][1].headers['X-XSRF-TOKEN']).toBe('csrf-pending-verify');
+
+    await expect(api.beginLoginTwoFactorEnrollment()).resolves.toMatchObject({ id: 'enr-1', secret: 'SECRETKEY' });
+    expect(fetchMock.mock.calls[4][0]).toBe('/api/v1/auth/csrf');
+    expect(fetchMock.mock.calls[5][0]).toBe('/api/v1/auth/login/two-factor/enrollment');
+
+    await expect(api.confirmLoginTwoFactorEnrollment('enr-1', '654321')).resolves.toEqual({
+      recoveryCodes: ['CODE-1'],
+      user: session,
+    });
+    expect(fetchMock.mock.calls[6][0]).toBe('/api/v1/auth/login/two-factor/confirm');
+    expect(fetchMock.mock.calls[6][1].headers['X-XSRF-TOKEN']).toBe('csrf-enroll');
+
+    await expect(api.cancelLoginTwoFactor()).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[7][0]).toBe('/api/v1/auth/csrf');
+    expect(fetchMock.mock.calls[8][0]).toBe('/api/v1/auth/login/two-factor/cancel');
+
+    await expect(api.verifyLoginTwoFactor('111111', false)).rejects.toMatchObject({
+      status: 401,
+      code: 'TWO_FACTOR_LOGIN_EXPIRED',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(11);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('fetches and updates admin login two-factor policy', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ enabled: false, configured: true, revision: 0 }))
+      .mockResolvedValueOnce(json({ token: 'csrf-policy' }))
+      .mockResolvedValueOnce(json({ enabled: true, configured: true, revision: 1 }));
+
+    await expect(api.loginTwoFactorPolicy()).resolves.toEqual({ enabled: false, configured: true, revision: 0 });
+    await expect(api.saveLoginTwoFactorPolicy(true, 0)).resolves.toEqual({ enabled: true, configured: true, revision: 1 });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/users/login-two-factor-policy');
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/users/login-two-factor-policy');
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
+      method: 'PUT',
+      headers: expect.objectContaining({ 'X-XSRF-TOKEN': 'csrf-policy' }),
+      body: JSON.stringify({ enabled: true, revision: 0 }),
+    });
+  });
 });

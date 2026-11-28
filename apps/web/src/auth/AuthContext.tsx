@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildr
 import { Navigate, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import type { SessionUser, UserRole } from "../domain/types";
+import { isTwoFactorLoginChallenge, type SessionUser, type UserRole } from "../domain/types";
 import { AccessDeniedPage } from "../pages/AccessDeniedPage";
 import { HttpErrorPage, pageFailure, type PageFailure } from "../pages/HttpErrorPage";
 import { AppLoading } from "../components/AppLoading";
 import { setupStatusQueryKey } from "./setup-status";
 import { AuthContext, useAuth, type AuthContextValue } from "./use-auth";
+import { normalizeAppLocale } from "../i18n/locale-resolution";
+import { useI18n } from "../i18n/I18nContext";
 
 export { useAuth } from "./use-auth";
 
@@ -18,7 +20,12 @@ const storageKey = "humite-demo-session";
 function readStoredUser(): SessionUser | null {
   try {
     const value = sessionStorage.getItem(storageKey);
-    return value ? JSON.parse(value) as SessionUser : null;
+    if (!value) return null;
+    const parsed = JSON.parse(value) as SessionUser;
+    return {
+      ...parsed,
+      preferredLanguage: normalizeAppLocale(parsed.preferredLanguage),
+    };
   } catch {
     return null;
   }
@@ -27,7 +34,12 @@ function readStoredUser(): SessionUser | null {
 export function AuthProvider({ children }: PropsWithChildren) {
   const [user, setUser] = useState<SessionUser | null>(() => api.isDemo ? readStoredUser() : null);
   const [ready, setReady] = useState(api.isDemo);
-  const [sessionFailure, setSessionFailure] = useState<PageFailure | null>(null);
+  const [hasSessionError, setHasSessionError] = useState(false);
+  const [sessionErrorCause, setSessionErrorCause] = useState<unknown>(null);
+  const sessionFailure = useMemo<PageFailure | null>(
+    () => (hasSessionError ? pageFailure(sessionErrorCause) : null),
+    [hasSessionError, sessionErrorCause],
+  );
   const sessionError = sessionFailure?.reason ?? null;
   const [sessionAttempt, setSessionAttempt] = useState(0);
   const authRevision = useRef(0);
@@ -50,7 +62,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setPersistenceUser(next?.id ?? null);
     setUser(next);
     if(next) void api.replayReadingProgress().catch(() => undefined);
-    setSessionFailure(null);
+    setHasSessionError(false);
+    setSessionErrorCause(null);
     if (api.isDemo) {
       try {
         if (next) sessionStorage.setItem(storageKey, JSON.stringify(next));
@@ -66,13 +79,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
     // A late session probe must not overwrite a later login/logout; check both mount state and auth revision.
     const revision = authRevision.current;
     setReady(false);
-    setSessionFailure(null);
+    setHasSessionError(false);
+    setSessionErrorCause(null);
     api.getSession().then((session) => {
       if (active && revision === authRevision.current) persist(session);
     }).catch((reason) => {
       if (active && revision === authRevision.current) {
         setUser(null);
-        setSessionFailure(pageFailure(reason));
+        setHasSessionError(true);
+        setSessionErrorCause(reason);
       }
     }).finally(() => {
       if (active && revision === authRevision.current) setReady(true);
@@ -113,8 +128,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
         const state=await api.sessionStatus();
         const current=await api.getSession();
         if (stopped || exiting || revision !== authRevision.current) return;
-        if (current && (current.role !== user.role || current.mustChangePassword !== user.mustChangePassword
-          || current.canChangePasswordWithoutCurrent !== user.canChangePasswordWithoutCurrent)) {
+        if (current && (
+          current.role !== user.role
+          || current.mustChangePassword !== user.mustChangePassword
+          || current.canChangePasswordWithoutCurrent !== user.canChangePasswordWithoutCurrent
+          || (current.preferredLanguage ?? null) !== (user.preferredLanguage ?? null)
+          || current.username !== user.username
+          || current.displayName !== user.displayName
+        )) {
           persist(current);
         }
         window.clearTimeout(timer);
@@ -133,13 +154,29 @@ export function AuthProvider({ children }: PropsWithChildren) {
     ready,
     sessionError,
     sessionFailure,
+    sessionErrorCause: hasSessionError ? sessionErrorCause : undefined,
     retrySession: () => setSessionAttempt((attempt) => attempt + 1),
     login: async (username, password) => {
       const next = await api.login(username, password);
+      if (isTwoFactorLoginChallenge(next)) {
+        return next;
+      }
       authRevision.current += 1;
       persist(next);
       setReady(true);
       return next;
+    },
+    verifyLoginTwoFactor: async (code, recovery) => {
+      const next = await api.verifyLoginTwoFactor(code, recovery);
+      authRevision.current += 1;
+      persist(next);
+      setReady(true);
+      return next;
+    },
+    completeTwoFactorLogin: (next) => {
+      authRevision.current += 1;
+      persist(next);
+      setReady(true);
     },
     setupOwner: async (input) => {
       const next = await api.setupOwner(input);
@@ -155,7 +192,19 @@ export function AuthProvider({ children }: PropsWithChildren) {
       persist(null);
       setReady(true);
     },
-    updateProfile: async (input) => { persist(await api.updateProfile(input)); },
+    updateProfile: async (input) => {
+      const revision = ++authRevision.current;
+      const next = await api.updateProfile(input);
+      if (revision !== authRevision.current) return;
+      persist(next);
+    },
+    updateLanguagePreference: async (preferredLanguage) => {
+      const revision = ++authRevision.current;
+      const next = await api.updateLanguagePreference(preferredLanguage);
+      if (revision !== authRevision.current) return next;
+      persist(next);
+      return next;
+    },
     changePassword: async (input) => {
       const revision = authRevision.current;
       const next = await api.changePassword(input);
@@ -163,7 +212,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       authRevision.current += 1;
       persist(next);
     },
-  }), [persist, ready, sessionError, sessionFailure, user]);
+  }), [hasSessionError, persist, ready, sessionError, sessionErrorCause, sessionFailure, user]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -174,11 +223,17 @@ export function RequireAuth({ children, roles, passwordChangeOnly = false }: Pro
   roles?: UserRole[];
   passwordChangeOnly?: boolean;
 }>) {
-  const { user, ready, sessionError, sessionFailure, retrySession } = useAuth();
+  const { user, ready, sessionError, sessionFailure, sessionErrorCause, retrySession } = useAuth();
+  const { locale, t } = useI18n();
   const location = useLocation();
-  if (!ready) return <AppLoading label="正在确认登录状态…" />;
-  if (sessionError) return <HttpErrorPage fullHeight failure={sessionFailure ?? { code: "SESSION_CHECK_FAILED", reason: sessionError }}
-    actions={<Button onClick={retrySession}>重试</Button>} />;
+  if (!ready) return <AppLoading label={t("auth.sessionChecking")} />;
+  if (sessionError) {
+    const resolvedFailure = sessionErrorCause !== undefined
+      ? pageFailure(sessionErrorCause, locale)
+      : (sessionFailure ?? { code: "SESSION_CHECK_FAILED", reason: sessionError });
+    return <HttpErrorPage fullHeight failure={resolvedFailure}
+      actions={<Button onClick={retrySession}>{t("common.retry")}</Button>} />;
+  }
   const returnTo = `${location.pathname}${location.search}${location.hash}`;
   if (!user) return <AccessDeniedPage reason="AUTHENTICATION_REQUIRED" returnTo={returnTo} />;
   if (user.mustChangePassword && !passwordChangeOnly) return <Navigate to="/change-password" replace />;

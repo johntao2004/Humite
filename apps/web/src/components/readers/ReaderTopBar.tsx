@@ -19,6 +19,7 @@ import { Typography } from "@/ui/primitives";
 import { useState, type MouseEvent, type MouseEventHandler, type ReactNode } from "react";
 import type { BookFormat } from "../../domain/types";
 import { useDesktopViewport } from "../../hooks/useIsMobileViewport";
+import { useI18n } from "../../i18n/I18nContext";
 import { tokens } from "../../theme/tokens";
 import { readerWidthSx, topNavigationSurfaceSx } from "../PageHeader";
 import { READER_PROGRESS_HEIGHT } from "./reader-layout";
@@ -51,21 +52,25 @@ export function ReaderTopBar({
   format,
   progressPercent,
   tableOfContentsAvailable,
-  tableOfContentsLabel = "目录",
+  tableOfContentsLabel,
   bookmarked,
   bookmarkBusy,
   onBack,
-  backLabel = "返回书库",
+  backLabel,
   onOpenTableOfContents,
   onToggleBookmark,
   onOpenSettings,
   onOpenNotes,
   privateActions = true,
-  notesLabel = "本书笔记",
+  notesLabel,
   notesAvailable = privateActions,
   assistant,
   collapsed = false,
 }: ReaderTopBarProps) {
+  const { t } = useI18n();
+  const resolvedTocLabel = tableOfContentsLabel ?? t("reader.toc.title");
+  const resolvedBackLabel = backLabel ?? t("reader.back.library");
+  const resolvedNotesLabel = notesLabel ?? t("reader.notes.bookTitle");
   const safeProgress = Math.max(0, Math.min(100, progressPercent));
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const compactChrome = !useDesktopViewport();
@@ -96,14 +101,14 @@ export function ReaderTopBar({
       ) : (
         <Toolbar
           component="nav"
-          aria-label="阅读器顶部导航"
+          aria-label={t("reader.topBar.navAriaLabel")}
           sx={{
             ...readerWidthSx,
             minHeight: `${tokens.layout.navHeight}px !important`,
           }}
         >
-          <Tooltip title={backLabel}>
-            <IconButton onClick={onBack} color="inherit" aria-label={backLabel} sx={touchIconSx}><ArrowBackRounded /></IconButton>
+          <Tooltip title={resolvedBackLabel}>
+            <IconButton onClick={onBack} color="inherit" aria-label={resolvedBackLabel} sx={touchIconSx}><ArrowBackRounded /></IconButton>
           </Tooltip>
           <Box sx={{ minWidth: 0, ml: 1, flex: 1 }}>
             <Typography variant="body2" noWrap sx={{ fontWeight: tokens.typography.fontWeight.semibold }}>{title}</Typography>
@@ -111,15 +116,15 @@ export function ReaderTopBar({
           </Box>
           {assistant}
           {compactChrome ? <Stack direction="row" sx={{ alignItems: "center", flexShrink: 0 }}>
-            <Tooltip title="阅读设置">
-              <IconButton onClick={onOpenSettings} color="inherit" aria-label="阅读设置" sx={touchIconSx}><SettingsBrightnessOutlined /></IconButton>
+            <Tooltip title={t("reader.topBar.settings")}>
+              <IconButton onClick={onOpenSettings} color="inherit" aria-label={t("reader.topBar.settings")} sx={touchIconSx}><SettingsBrightnessOutlined /></IconButton>
             </Tooltip>
             {hasSecondaryActions && (
-              <Tooltip title="更多阅读操作">
+              <Tooltip title={t("reader.topBar.moreActions")}>
                 <IconButton
                   onClick={(event: MouseEvent<HTMLButtonElement>) => setMoreAnchor(event.currentTarget)}
                   color="inherit"
-                  aria-label="更多阅读操作"
+                  aria-label={t("reader.topBar.moreActions")}
                   aria-haspopup="menu"
                   aria-expanded={Boolean(moreAnchor)}
                   sx={touchIconSx}
@@ -130,22 +135,22 @@ export function ReaderTopBar({
             )}
           </Stack> : <Stack direction="row" sx={{ alignItems: "center", flexShrink: 0 }}>
             {tableOfContentsAvailable && (
-              <Tooltip title={tableOfContentsLabel}>
-                <IconButton onClick={onOpenTableOfContents} color="inherit" aria-label={`打开${tableOfContentsLabel}`} sx={touchIconSx}><FormatListBulletedRounded /></IconButton>
+              <Tooltip title={resolvedTocLabel}>
+                <IconButton onClick={onOpenTableOfContents} color="inherit" aria-label={t("reader.topBar.openToc", { label: resolvedTocLabel })} sx={touchIconSx}><FormatListBulletedRounded /></IconButton>
               </Tooltip>
             )}
-            {privateActions && <Tooltip title={bookmarked ? "移除书签" : "添加书签"}>
+            {privateActions && <Tooltip title={bookmarked ? t("reader.bookmarks.remove") : t("reader.bookmarks.add")}>
               <span>
-                <IconButton disabled={bookmarkBusy} onClick={onToggleBookmark} color="inherit" aria-label="切换书签" aria-pressed={bookmarked} sx={touchIconSx}>
+                <IconButton disabled={bookmarkBusy} onClick={onToggleBookmark} color="inherit" aria-label={t("reader.topBar.toggleBookmark")} aria-pressed={bookmarked} sx={touchIconSx}>
                   {bookmarked ? <BookmarkRounded color="primary" /> : <BookmarkBorderRounded />}
                 </IconButton>
               </span>
             </Tooltip>}
-            <Tooltip title="阅读设置">
-              <IconButton onClick={onOpenSettings} color="inherit" aria-label="阅读设置" sx={touchIconSx}><SettingsBrightnessOutlined /></IconButton>
+            <Tooltip title={t("reader.topBar.settings")}>
+              <IconButton onClick={onOpenSettings} color="inherit" aria-label={t("reader.topBar.settings")} sx={touchIconSx}><SettingsBrightnessOutlined /></IconButton>
             </Tooltip>
-            {notesAvailable && <Tooltip title={notesLabel}>
-              <IconButton onClick={onOpenNotes} color="inherit" aria-label="打开笔记" sx={touchIconSx}><NotesOutlined /></IconButton>
+            {notesAvailable && <Tooltip title={resolvedNotesLabel}>
+              <IconButton onClick={onOpenNotes} color="inherit" aria-label={t("reader.topBar.openNotes")} sx={touchIconSx}><NotesOutlined /></IconButton>
             </Tooltip>}
           </Stack>}
         </Toolbar>
@@ -159,11 +164,11 @@ export function ReaderTopBar({
         onClose={closeMore}
         slotProps={{ paper: { sx: { minWidth: `calc(100vw - ${tokens.spacing[8]}px)`, maxWidth: `calc(100vw - ${tokens.spacing[8]}px)`, maxHeight: `calc(100dvh - ${tokens.spacing[8]}px)`, overflowY: "auto", overscrollBehavior: "contain" } } }}
       >
-        {tableOfContentsAvailable && <MenuItem onClick={() => { closeMore(); onOpenTableOfContents(); }}>{tableOfContentsLabel}</MenuItem>}
+        {tableOfContentsAvailable && <MenuItem onClick={() => { closeMore(); onOpenTableOfContents(); }}>{resolvedTocLabel}</MenuItem>}
         {privateActions && (
-          <MenuItem disabled={bookmarkBusy} onClick={() => { closeMore(); onToggleBookmark(); }}>{bookmarked ? "移除书签" : "添加书签"}</MenuItem>
+          <MenuItem disabled={bookmarkBusy} onClick={() => { closeMore(); onToggleBookmark(); }}>{bookmarked ? t("reader.bookmarks.remove") : t("reader.bookmarks.add")}</MenuItem>
         )}
-        {notesAvailable && <MenuItem onClick={() => { closeMore(); onOpenNotes(); }}>{notesLabel}</MenuItem>}
+        {notesAvailable && <MenuItem onClick={() => { closeMore(); onOpenNotes(); }}>{resolvedNotesLabel}</MenuItem>}
       </Menu>
     </AppBar>
   );

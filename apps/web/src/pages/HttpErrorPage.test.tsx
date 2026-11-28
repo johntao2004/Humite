@@ -1,8 +1,10 @@
-import { render, screen } from "@testing-library/react";
-import { it, expect } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { TestProviders } from "../test/TestProviders";
-import { ApiRequestError } from "../api/client";
-import { HttpErrorPage, pageFailure } from "./HttpErrorPage";
+import { api, ApiRequestError } from "../api/client";
+import { HttpErrorPage, pageFailure, RequestErrorPage } from "./HttpErrorPage";
+
+afterEach(() => vi.restoreAllMocks());
 
 it.each([400, 401, 403, 404, 405, 408, 409, 413, 415, 422, 429, 500, 502, 503, 504])("retains HTTP %s diagnostics in a full-page surface", status => {
   render(<TestProviders><HttpErrorPage failure={pageFailure(new ApiRequestError("可供排查的原因", status, "TEST_ERROR", "test-trace-12345678"))} /></TestProviders>);
@@ -39,4 +41,54 @@ it.each([400, 500, 502])("orders prominent HTTP %s status before reason and diag
   expect(heading.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(reason.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(code.compareDocumentPosition(trace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("localizes HTTP error diagnostics, PASSWORD_CHANGE_REQUIRED action, and RequestErrorPage in English", () => {
+  const first = render(
+    <TestProviders locale="en">
+      <HttpErrorPage failure={pageFailure(new ApiRequestError("Forbidden resource", 403, "FORBIDDEN", "trace-en-1"), "en")} />
+    </TestProviders>,
+  );
+  const page = screen.getByRole("alert", { name: "Error page" });
+  expect(screen.getByRole("heading", { level: 2, name: "Access denied" })).toBeInTheDocument();
+  expect(page).toHaveTextContent("Reason: Forbidden resource");
+  expect(page).toHaveTextContent("Error code: FORBIDDEN");
+  expect(page).toHaveTextContent("Request ID: trace-en-1");
+  first.unmount();
+
+  const second = render(
+    <TestProviders locale="en">
+      <HttpErrorPage failure={{ status: 401, code: "PASSWORD_CHANGE_REQUIRED", reason: "Password update needed" }} />
+    </TestProviders>,
+  );
+  expect(screen.getByRole("heading", { level: 2, name: "Sign in again required" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Return to sign in" })).toBeInTheDocument();
+  second.unmount();
+
+  render(
+    <TestProviders locale="en">
+      <RequestErrorPage error="unknown" onRetry={() => undefined} retrying />
+    </TestProviders>,
+  );
+  expect(screen.getByText("Reason: Temporarily unable to connect to the library service. Please try again later.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+});
+
+it("falls back to localized logoutFailed when ReturnToLogin receives an empty-message Error", async () => {
+  vi.spyOn(api, "logout").mockRejectedValueOnce(new Error(""));
+  render(
+    <TestProviders locale="en">
+      <HttpErrorPage failure={{ status: 401, code: "PASSWORD_CHANGE_REQUIRED", reason: "Password update needed" }} />
+    </TestProviders>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Return to sign in" }));
+  expect(await screen.findByText("Failed to end current session. Please try again.")).toBeInTheDocument();
+});
+
+it("falls back to localized connection reason when pageFailure receives a whitespace-only Error", async () => {
+  const { pageFailure } = await import("./HttpErrorPage");
+  expect(pageFailure(new Error("   "), "en")).toEqual({
+    code: "CONNECTION_ERROR",
+    reason: "Temporarily unable to connect to the library service. Please try again later.",
+  });
 });

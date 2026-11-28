@@ -6,7 +6,7 @@ import { UserRoleControl } from "../components/UserRoleControl";
 // Account management submits creation/status/credential actions; temporary credentials are not ordinary persisted preferences.
 import { EmptyState } from "../ui/empty-state";
 import { RevokeSessionsDialog } from "../components/RevokeSessionsDialog";
-import { DataTable, TableAction } from "@/ui/antd";
+import { DataTable, Form, Input, Select, TableAction } from "@/ui/antd";
 import { IconButton } from "@/ui/buttons";
 import { ContentCopyRounded } from "@/ui/icons";
 import { Alert } from "@/ui/feedback";
@@ -20,98 +20,154 @@ import { DialogActions } from "@/ui/overlays";
 import { DialogContent } from "@/ui/overlays";
 import { DialogTitle } from "@/ui/overlays";
 import { Divider } from "@/ui/feedback";
-import { FormControl } from "@/ui/primitives";
-import { InputLabel } from "@/ui/primitives";
-import { MenuItem } from "@/ui/primitives";
-import { Select } from "@/ui/forms";
 import { Snackbar } from "@/ui/primitives";
 import { Stack } from "@/ui/primitives";
 import { Switch } from "@/ui/forms";
-import { TextField } from "@/ui/forms";
 import { Typography } from "@/ui/primitives";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, useContext, useEffect, type ChangeEvent, type FormEvent } from "react";
+import { useState, useContext, useEffect } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { ActionToolbar, EmbeddedSettingsContext, PageContainer, PageHeader } from "../components/PageHeader";
 import type { ManagedUser, SessionUser, UserRole } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
+import type { MessageKey } from "../i18n/messages";
+import type { TranslationParams } from "../i18n/types";
 import { tokens } from "../theme/tokens";
 
-const roleLabels: Record<UserRole, string> = { OWNER: "站点所有者", ADMIN: "管理员", MEMBER: "成员" };
+type UsersNotice =
+  | { kind: "key"; key: MessageKey; params?: TranslationParams }
+  | { kind: "raw"; message: string }
+  | null;
+
+type DialogErrorState =
+  | { kind: "key"; key: MessageKey }
+  | { kind: "raw"; message: string }
+  | null;
+
 const dialogViewportMaxHeight = `calc(100dvh - ${tokens.spacing[6]}px)`;
 
 export function UsersPage() {
+  const { t, locale, formatDateTime } = useI18n();
   const embedded = useContext(EmbeddedSettingsContext);
   const { user: sessionUser } = useAuth();
   const { can } = usePermissions();
   const client = useQueryClient();
-  const usersQuery = useQuery({ queryKey: ["users"], queryFn: api.listUsers });
+  const usersQuery = useQuery({ queryKey: ["users", locale], queryFn: api.listUsers });
   const { pagination, offset, pageSize } = useTablePagination(usersQuery.data?.length ?? 0);
   const mobilePagination = paginationControlProps(pagination);
   const [createOpen, setCreateOpen] = useState(false);
   const [credentials, setCredentials] = useState<{ username: string; temporaryPassword: string } | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<UsersNotice>(null);
   const [revokeTarget, setRevokeTarget] = useState<ManagedUser | null>(null);
 
   const toggle = async (user: ManagedUser) => {
     try {
       const updated = await api.toggleUser(user.id);
-      client.setQueryData<ManagedUser[]>(["users"], (current = []) => current.map((item) => item.id === updated.id ? updated : item));
-      setNotice(`${updated.displayName}已${updated.status === "ACTIVE" ? "启用" : "停用"}`);
+      client.setQueryData<ManagedUser[]>(["users", locale], (current = []) => current.map((item) => item.id === updated.id ? updated : item));
+      client.removeQueries({ queryKey: ["users"], predicate: (item) => item.queryKey[1] !== locale });
+      setNotice({
+        kind: "key",
+        key: updated.status === "ACTIVE" ? "settings.users.notices.enabled" : "settings.users.notices.disabled",
+        params: { name: updated.displayName },
+      });
     } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : "操作失败");
+      setNotice(
+        reason instanceof Error && reason.message
+          ? { kind: "raw", message: reason.message }
+          : { kind: "key", key: "settings.users.notices.actionFailed" },
+      );
     }
   };
 
   const resetPassword = async (user: ManagedUser) => {
     try {
       const result = await api.resetTemporaryPassword(user.id);
-      client.setQueryData<ManagedUser[]>(["users"], (current = []) => current.map((item) => item.id === user.id ? { ...item, mustChangePassword: true } : item));
+      client.setQueryData<ManagedUser[]>(["users", locale], (current = []) => current.map((item) => item.id === user.id ? { ...item, mustChangePassword: true } : item));
+      client.removeQueries({ queryKey: ["users"], predicate: (item) => item.queryKey[1] !== locale });
       setCredentials(result);
-    } catch (reason) { setNotice(reason instanceof Error ? reason.message : "重置失败"); }
+    } catch (reason) {
+      setNotice(
+        reason instanceof Error && reason.message
+          ? { kind: "raw", message: reason.message }
+          : { kind: "key", key: "settings.users.notices.resetFailed" },
+      );
+    }
   };
 
+  const formatLastLogin = (value?: string) =>
+    value
+      ? formatDateTime(value, { dateStyle: "medium", timeStyle: "short" })
+      : t("settings.users.neverSignedIn");
+
+  const noticeMessage =
+    notice === null ? "" : notice.kind === "raw" ? notice.message : t(notice.key, notice.params);
 
   return (
     <PageContainer>
-      {embedded ? <Stack sx={{ mb: 2 }}><ActionToolbar><Button variant="contained" disabled={!can("settings.users.create")} onClick={() => setCreateOpen(true)}>创建用户</Button></ActionToolbar></Stack> : <PageHeader
-        title="用户管理"
-        action={<Button variant="contained" disabled={!can("settings.users.create")} onClick={() => setCreateOpen(true)}>创建用户</Button>}
-      />}
+      {embedded ? (
+        <Stack sx={{ mb: 2 }}>
+          <ActionToolbar>
+            <Button variant="contained" disabled={!can("settings.users.create")} onClick={() => setCreateOpen(true)}>
+              {t("settings.users.createButton")}
+            </Button>
+          </ActionToolbar>
+        </Stack>
+      ) : (
+        <PageHeader
+          title={t("settings.users.title")}
+          action={
+            <Button variant="contained" disabled={!can("settings.users.create")} onClick={() => setCreateOpen(true)}>
+              {t("settings.users.createButton")}
+            </Button>
+          }
+        />
+      )}
 
       {usersQuery.isPending ? <Stack sx={{ alignItems: "center", py: 10 }}><CircularProgress /></Stack> : (
         <>
           <Box sx={{ display: { xs: "none", sm: "block" } }}>
             <DataTable<ManagedUser>
-              aria-label="用户列表"
-              locale={{ emptyText: <EmptyState compact title="暂无用户" /> }}
+              aria-label={t("settings.users.tableAriaLabel")}
+              locale={{ emptyText: <EmptyState compact title={t("settings.users.empty")} /> }}
               rowKey="id"
               size="middle"
               pagination={pagination}
               dataSource={usersQuery.data ?? []}
               scroll={{ x: tokens.spacing[24] * 8 }}
               columns={[
-                { title: "用户", key: "identity", render: (_, user) => <UserIdentity user={user} sessionUser={sessionUser} /> },
-                { title: "角色", key: "role", render: (_, user) => <UserRoleChip user={user} /> },
-                { title: "状态", key: "status", render: (_, user) => <UserStatus user={user} /> },
-                { title: "最后登录", dataIndex: "lastLoginAt", render: (value) => <Box component="span" sx={{ whiteSpace: "nowrap" }}>{formatLastLogin(value)}</Box> },
-                { title: "启用", key: "enabled", width: tokens.spacing[16], render: (_, user) => (
-                  <Switch checked={user.status === "ACTIVE"} disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser)} onChange={() => void toggle(user)} slotProps={{ input: { "aria-label": `${user.status === "ACTIVE" ? "停用" : "启用"}${user.displayName}` } }} />
+                { title: t("settings.users.columns.user"), key: "identity", render: (_, user) => <UserIdentity user={user} sessionUser={sessionUser} /> },
+                { title: t("settings.users.columns.role"), key: "role", render: (_, user) => <UserRoleChip user={user} /> },
+                { title: t("settings.users.columns.status"), key: "status", render: (_, user) => <UserStatus user={user} /> },
+                { title: t("settings.users.columns.lastLogin"), dataIndex: "lastLoginAt", render: (value) => <Box component="span" sx={{ whiteSpace: "nowrap" }}>{formatLastLogin(value)}</Box> },
+                { title: t("settings.users.columns.enabled"), key: "enabled", width: tokens.spacing[16], render: (_, user) => (
+                  <Switch
+                    checked={user.status === "ACTIVE"}
+                    disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser)}
+                    onChange={() => void toggle(user)}
+                    slotProps={{
+                      input: {
+                        "aria-label": user.status === "ACTIVE"
+                          ? t("settings.users.actions.disableAriaLabel", { name: user.displayName })
+                          : t("settings.users.actions.enableAriaLabel", { name: user.displayName }),
+                      },
+                    }}
+                  />
                 ) },
-                { title: "账户操作", key: "actions", width: "25%", render: (_, user) => (can("roles.manage") && user.role !== "OWNER") || (can("settings.users.manage") && canManageAccountActions(user, sessionUser)) ? (
+                { title: t("settings.users.columns.actions"), key: "actions", width: "25%", render: (_, user) => (can("roles.manage") && user.role !== "OWNER") || (can("settings.users.manage") && canManageAccountActions(user, sessionUser)) ? (
                   <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
                     <UserRoleControl user={user} />
                     {can("settings.users.manage") && canManageAccountActions(user, sessionUser) && <>
-                      <TableAction onClick={() => void resetPassword(user)}>临时密码</TableAction>
-                      <TableAction onClick={() => setRevokeTarget(user)}>退出全部会话</TableAction>
+                      <TableAction onClick={() => void resetPassword(user)}>{t("settings.users.actions.temporaryPassword")}</TableAction>
+                      <TableAction onClick={() => setRevokeTarget(user)}>{t("settings.users.actions.revokeSessions")}</TableAction>
                     </>}
                   </Stack>
                 ) : "—" },
               ]}
             />
           </Box>
-          <Stack component="section" aria-label="移动端用户列表" spacing={2} sx={{ display: { xs: "flex", sm: "none" } }}>
-            {usersQuery.isSuccess && usersQuery.data.length === 0 && <EmptyState compact title="暂无用户" />}
+          <Stack component="section" aria-label={t("settings.users.mobileListAriaLabel")} spacing={2} sx={{ display: { xs: "flex", sm: "none" } }}>
+            {usersQuery.isSuccess && usersQuery.data.length === 0 && <EmptyState compact title={t("settings.users.empty")} />}
             {(usersQuery.data ?? []).slice(offset, offset + pageSize).map((user) => (
               <UserCard
                 key={user.id}
@@ -132,14 +188,22 @@ export function UsersPage() {
         allowAdmin={sessionUser?.role === "OWNER"}
         onClose={() => setCreateOpen(false)}
         onCreated={(result) => {
-          client.setQueryData<ManagedUser[]>(["users"], (current = []) => [result.user, ...current]);
+          client.setQueryData<ManagedUser[]>(["users", locale], (current = []) => [result.user, ...current]);
+          client.removeQueries({ queryKey: ["users"], predicate: (item) => item.queryKey[1] !== locale });
           setCredentials({ username: result.user.username, temporaryPassword: result.temporaryPassword });
           setCreateOpen(false);
         }}
       />
-      <RevokeSessionsDialog target={revokeTarget} onClose={() => setRevokeTarget(null)} onRevoked={() => {setNotice("已通知在线设备保存阅读数据并退出全部会话");void client.invalidateQueries({queryKey:["active-sessions"]});}} />
+      <RevokeSessionsDialog
+        target={revokeTarget}
+        onClose={() => setRevokeTarget(null)}
+        onRevoked={() => {
+          setNotice({ kind: "key", key: "settings.users.notices.sessionsRevoked" });
+          void client.invalidateQueries({ queryKey: ["active-sessions"] });
+        }}
+      />
       <CredentialsDialog value={credentials} onClose={() => setCredentials(null)} />
-      <Snackbar open={Boolean(notice)} autoHideDuration={4000} onClose={() => setNotice("")} message={notice} />
+      <Snackbar open={Boolean(noticeMessage)} autoHideDuration={4000} onClose={() => setNotice(null)} message={noticeMessage} />
     </PageContainer>
   );
 }
@@ -151,7 +215,11 @@ function UserCard({ user, sessionUser, onResetPassword, onRevokeSessions, onTogg
   onRevokeSessions: (user: ManagedUser) => Promise<void>;
   onToggle: (user: ManagedUser) => Promise<void>;
 }) {
+  const { t, formatDateTime } = useI18n();
   const { can } = usePermissions();
+  const lastLoginText = user.lastLoginAt
+    ? formatDateTime(user.lastLoginAt, { dateStyle: "medium", timeStyle: "short" })
+    : t("settings.users.neverSignedIn");
   return (
     <Box component="article" sx={{ p: { xs: `${tokens.spacing[4]}px`, sm: `${tokens.spacing[5]}px` }, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: `${tokens.radius.xl}px` }}>
       <Stack direction="row" spacing={2} sx={{ alignItems: "flex-start", justifyContent: "space-between", minWidth: 0 }}>
@@ -160,26 +228,37 @@ function UserCard({ user, sessionUser, onResetPassword, onRevokeSessions, onTogg
       </Stack>
       <Stack spacing={1.5} sx={{ mt: `${tokens.spacing[4]}px` }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "space-between" }}>
-          <Typography variant="caption" color="text.secondary">状态</Typography>
+          <Typography variant="caption" color="text.secondary">{t("settings.users.columns.status")}</Typography>
           <UserStatus user={user} />
         </Stack>
         <Divider flexItem />
         <Stack direction="row" spacing={2} sx={{ alignItems: "flex-start", justifyContent: "space-between" }}>
-          <Typography variant="caption" color="text.secondary">最后登录</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ textAlign: "right" }}>{formatLastLogin(user.lastLoginAt)}</Typography>
+          <Typography variant="caption" color="text.secondary">{t("settings.users.columns.lastLogin")}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ textAlign: "right" }}>{lastLoginText}</Typography>
         </Stack>
       </Stack>
       <Stack spacing={1.25} sx={{ mt: `${tokens.spacing[4]}px` }}>
         <UserRoleControl user={user} />
         {can("settings.users.manage") && canManageAccountActions(user, sessionUser) && (
           <Stack direction="row" spacing={1} sx={{ width: "100%" }}>
-            <Button size="medium" variant="outlined" onClick={() => void onResetPassword(user)} sx={{ flex: 1, minWidth: 0 }}>临时密码</Button>
-            <Button size="medium" variant="outlined" onClick={() => void onRevokeSessions(user)} sx={{ flex: 1, minWidth: 0 }}>退出全部会话</Button>
+            <Button size="medium" variant="outlined" onClick={() => void onResetPassword(user)} sx={{ flex: 1, minWidth: 0 }}>{t("settings.users.actions.temporaryPassword")}</Button>
+            <Button size="medium" variant="outlined" onClick={() => void onRevokeSessions(user)} sx={{ flex: 1, minWidth: 0 }}>{t("settings.users.actions.revokeSessions")}</Button>
           </Stack>
         )}
         <Stack direction="row" spacing={1} sx={{ alignItems: "center", justifyContent: "space-between" }}>
-          <Typography variant="body2" color="text.secondary">账户状态</Typography>
-          <Switch checked={user.status === "ACTIVE"} disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser)} onChange={() => void onToggle(user)} slotProps={{ input: { "aria-label": `${user.status === "ACTIVE" ? "停用" : "启用"}${user.displayName}` } }} />
+          <Typography variant="body2" color="text.secondary">{t("settings.users.accountStatus")}</Typography>
+          <Switch
+            checked={user.status === "ACTIVE"}
+            disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser)}
+            onChange={() => void onToggle(user)}
+            slotProps={{
+              input: {
+                "aria-label": user.status === "ACTIVE"
+                  ? t("settings.users.actions.disableAriaLabel", { name: user.displayName })
+                  : t("settings.users.actions.enableAriaLabel", { name: user.displayName }),
+              },
+            }}
+          />
         </Stack>
       </Stack>
     </Box>
@@ -187,24 +266,38 @@ function UserCard({ user, sessionUser, onResetPassword, onRevokeSessions, onTogg
 }
 
 function UserIdentity({ user, sessionUser }: { user: ManagedUser; sessionUser: SessionUser | null }) {
+  const { t } = useI18n();
   return (
     <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", minWidth: 0 }}>
       <Avatar sx={{ flexShrink: 0, bgcolor: user.role === "OWNER" ? "primary.main" : "secondary.main" }}>{user.displayName.slice(0, 1)}</Avatar>
-      <Box sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{user.displayName}{user.id === sessionUser?.id && "（你）"}</Typography></Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>
+          {user.id === sessionUser?.id
+            ? t("settings.users.identityWithSelf", { name: user.displayName })
+            : user.displayName}
+        </Typography>
+      </Box>
     </Stack>
   );
 }
 
 function UserRoleChip({ user }: { user: ManagedUser }) {
-  return <Chip label={roleLabels[user.role]} color={user.role === "OWNER" ? "primary" : "default"} variant={user.role === "MEMBER" ? "outlined" : "filled"} size="small" />;
+  const { t } = useI18n();
+  return <Chip label={t(`profile.roles.${user.role}`)} color={user.role === "OWNER" ? "primary" : "default"} variant={user.role === "MEMBER" ? "outlined" : "filled"} size="small" />;
 }
 
 function UserStatus({ user }: { user: ManagedUser }) {
-  return <Stack direction="row" spacing={1} sx={{ alignItems: "center", whiteSpace: "nowrap" }}><Box sx={{ width: 8, height: 8, flexShrink: 0, borderRadius: "50%", bgcolor: user.status === "ACTIVE" ? "success.main" : "text.disabled" }} /><Typography variant="body2">{user.status === "ACTIVE" ? (user.mustChangePassword ? "等待首次改密" : "正常") : "已停用"}</Typography></Stack>;
-}
-
-function formatLastLogin(value?: string) {
-  return value ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "尚未登录";
+  const { t } = useI18n();
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: "center", whiteSpace: "nowrap" }}>
+      <Box sx={{ width: 8, height: 8, flexShrink: 0, borderRadius: "50%", bgcolor: user.status === "ACTIVE" ? "success.main" : "text.disabled" }} />
+      <Typography variant="body2">
+        {user.status === "ACTIVE"
+          ? (user.mustChangePassword ? t("settings.users.statuses.mustChangePassword") : t("settings.users.statuses.active"))
+          : t("settings.users.statuses.disabled")}
+      </Typography>
+    </Stack>
+  );
 }
 
 function canManageAccountActions(user: ManagedUser, sessionUser: SessionUser | null) {
@@ -221,59 +314,148 @@ function CreateUserDialog({ open, allowAdmin, onClose, onCreated }: {
   onClose: () => void;
   onCreated: (value: { user: ManagedUser; temporaryPassword: string }) => void;
 }) {
-  const [form, setForm] = useState<{ username: string; displayName: string; role: Exclude<UserRole, "OWNER"> }>({ username: "", displayName: "", role: "MEMBER" });
+  const { t } = useI18n();
+  const [form] = Form.useForm<{ username: string; displayName: string; role: Exclude<UserRole, "OWNER"> }>();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const [error, setError] = useState<DialogErrorState>(null);
+
+  useEffect(() => {
+    setError(null);
+    if (open) {
+      form.resetFields();
+    }
+  }, [form, open]);
+
+  const submit = async (values: { username: string; displayName: string; role: Exclude<UserRole, "OWNER"> }) => {
+    const trimmedDisplayName = (values.displayName ?? "").trim();
+    const trimmedUsername = (values.username ?? "").trim();
+    if (!trimmedDisplayName) {
+      setError({ kind: "key", key: "settings.users.createDialog.validation.displayNameRequired" });
+      return;
+    }
+    if (trimmedDisplayName.length > 120) {
+      setError({ kind: "key", key: "settings.users.createDialog.validation.displayNameMax" });
+      return;
+    }
+    if (!/^[a-z0-9._-]{3,80}$/.test(trimmedUsername)) {
+      setError({ kind: "key", key: "settings.users.createDialog.validation.usernamePattern" });
+      return;
+    }
     setLoading(true);
-    setError("");
+    setError(null);
     try {
-      onCreated(await api.createUser(form));
-      setForm({ username: "", displayName: "", role: "MEMBER" });
+      onCreated(await api.createUser({ role: values.role ?? "MEMBER", username: trimmedUsername, displayName: trimmedDisplayName }));
+      form.resetFields();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "创建失败");
+      setError(
+        reason instanceof Error && reason.message
+          ? { kind: "raw", message: reason.message }
+          : { kind: "key", key: "settings.users.createDialog.failed" },
+      );
     } finally {
       setLoading(false);
     }
   };
+  const errorMessage = error === null ? "" : error.kind === "raw" ? error.message : t(error.key);
   return (
     <Dialog open={open} onClose={loading ? undefined : onClose} fullWidth maxWidth="sm">
-      <Stack component="form" onSubmit={submit} sx={{ maxHeight: dialogViewportMaxHeight, minHeight: 0 }}>
-        <DialogTitle sx={{ flexShrink: 0 }}><Typography variant="h4" component="span">创建家庭账户</Typography></DialogTitle>
-        <DialogContent sx={{ minHeight: 0, overflowY: "auto" }}><Stack spacing={2.5} sx={{ pt: 1 }}>
-          <TextField label="显示名称" value={form.displayName} onChange={(event: ChangeEvent<HTMLInputElement>) => setForm({ ...form, displayName: event.target.value })} required autoFocus />
-          <TextField label="用户名" value={form.username} onChange={(event: ChangeEvent<HTMLInputElement>) => setForm({ ...form, username: event.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, "") })} helperText="仅使用小写字母、数字、点、下划线或短横线。" required />
-          <FormControl><InputLabel id="new-user-role">角色</InputLabel><Select labelId="new-user-role" label="角色" value={form.role} onChange={(event: { target: { value: string } }) => setForm({ ...form, role: event.target.value as "ADMIN" | "MEMBER" })}><MenuItem value="MEMBER">成员 · 只读藏书</MenuItem>{allowAdmin && <MenuItem value="ADMIN">管理员 · 可管理书库</MenuItem>}</Select></FormControl>
-          {error && <Alert severity="error">{error}</Alert>}
-        </Stack></DialogContent>
-        <DialogActions sx={{ flexShrink: 0, flexWrap: "wrap", p: { xs: 2, sm: 3 } }}><Button onClick={onClose} color="inherit" sx={{ width: { xs: "100%", sm: "auto" } }}>取消</Button><Button type="submit" variant="contained" disabled={loading} sx={{ width: { xs: "100%", sm: "auto" } }}>{loading ? "正在创建…" : "创建账户"}</Button></DialogActions>
-      </Stack>
+      <Form
+        form={form}
+        layout="vertical"
+        noValidate
+        initialValues={{ username: "", displayName: "", role: "MEMBER" }}
+        onFinish={(values) => void submit(values)}
+        style={{ display: "flex", flexDirection: "column", maxHeight: dialogViewportMaxHeight, minHeight: 0 }}
+      >
+        <DialogTitle sx={{ flexShrink: 0 }}><Typography variant="h4" component="span">{t("settings.users.createDialog.title")}</Typography></DialogTitle>
+        <DialogContent sx={{ minHeight: 0, overflowY: "auto" }}>
+          <Stack spacing={1} sx={{ pt: 1 }}>
+            <Form.Item name="displayName" label={t("profile.displayName")} required>
+              <Input autoFocus />
+            </Form.Item>
+            <Form.Item
+              name="username"
+              label={t("profile.username")}
+              extra={t("settings.users.createDialog.usernameHelper")}
+              required
+              normalize={(value: string) => value.toLowerCase().replace(/[^a-z0-9._-]/g, "")}
+            >
+              <Input />
+            </Form.Item>
+            <Form.Item name="role" label={t("settings.users.columns.role")}>
+              <Select
+                aria-label={t("settings.users.columns.role")}
+                options={[
+                  { value: "MEMBER", label: t("settings.users.createDialog.roleMemberOption") },
+                  ...(allowAdmin ? [{ value: "ADMIN", label: t("settings.users.createDialog.roleAdminOption") }] : []),
+                ]}
+              />
+            </Form.Item>
+            {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ flexShrink: 0, flexWrap: "wrap", p: { xs: 2, sm: 3 } }}>
+          <Button onClick={onClose} color="inherit" sx={{ width: { xs: "100%", sm: "auto" } }}>{t("common.cancel")}</Button>
+          <Button type="submit" variant="contained" disabled={loading} sx={{ width: { xs: "100%", sm: "auto" } }}>
+            {loading ? t("settings.users.createDialog.creating") : t("settings.users.createDialog.submit")}
+          </Button>
+        </DialogActions>
+      </Form>
     </Dialog>
   );
 }
 
 export function CredentialsDialog({ value, onClose }: { value: { username: string; temporaryPassword: string } | null; onClose: () => void }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState("");
-  useEffect(() => { setCopied(false); setCopyError(""); }, [value]);
+  const [copyError, setCopyError] = useState(false);
+  useEffect(() => { setCopied(false); setCopyError(false); }, [value]);
   const copy = async () => {
     if (!value) return;
-    setCopyError("");
+    setCopyError(false);
     try {
       if (!navigator.clipboard?.writeText) throw new Error("CLIPBOARD_UNAVAILABLE");
       await navigator.clipboard.writeText(value.temporaryPassword);
       setCopied(true);
     } catch {
-      setCopyError("当前浏览器无法自动复制，请选中临时密码手动复制。");
+      setCopyError(true);
     }
   };
   return (
     <Dialog open={Boolean(value)} onClose={onClose} fullWidth maxWidth="sm">
       <Stack sx={{ maxHeight: dialogViewportMaxHeight, minHeight: 0 }}>
-        <DialogTitle sx={{ flexShrink: 0 }}><Typography variant="h4" component="span">只显示这一次</Typography></DialogTitle>
-        <DialogContent sx={{ minHeight: 0, overflowY: "auto" }}><Alert severity="warning" sx={{ mb: 3 }}>临时密码不会再次显示。请通过可信渠道交给该成员。</Alert><Stack spacing={2}><Box><Typography variant="body2" color="text.secondary">用户名</Typography><Typography sx={{ mt: 1, overflowWrap: "anywhere" }}>{value?.username}</Typography></Box><TextField label="临时密码" value={value?.temporaryPassword ?? ""} slotProps={{ input: { readOnly: true, endAdornment: <IconButton aria-label={copied ? "已复制临时密码" : "复制临时密码"} onClick={() => void copy()}><ContentCopyRounded /></IconButton> } }} /></Stack>{copyError && <Alert severity="info" sx={{ mt: 3 }}>{copyError}</Alert>}</DialogContent>
-        <DialogActions sx={{ flexShrink: 0, flexWrap: "wrap", p: { xs: 2, sm: 3 } }}><Button variant="contained" onClick={onClose} sx={{ width: { xs: "100%", sm: "auto" } }}>完成</Button></DialogActions>
+        <DialogTitle sx={{ flexShrink: 0 }}><Typography variant="h4" component="span">{t("settings.users.credentialsDialog.title")}</Typography></DialogTitle>
+        <DialogContent sx={{ minHeight: 0, overflowY: "auto" }}>
+          <Alert severity="warning" sx={{ mb: 3 }}>{t("settings.users.credentialsDialog.warning")}</Alert>
+          <Stack spacing={2}>
+            <Box>
+              <Typography variant="body2" color="text.secondary">{t("profile.username")}</Typography>
+              <Typography sx={{ mt: 1, overflowWrap: "anywhere" }}>{value?.username}</Typography>
+            </Box>
+            <Form layout="vertical">
+              <Form.Item label={t("settings.users.actions.temporaryPassword")} htmlFor="credentials-temp-password" style={{ marginBottom: 0 }}>
+                <Input
+                  id="credentials-temp-password"
+                  className="bk-field-control"
+                  value={value?.temporaryPassword ?? ""}
+                  readOnly
+                  suffix={
+                    <IconButton
+                      aria-label={copied ? t("settings.users.credentialsDialog.copiedAriaLabel") : t("settings.users.credentialsDialog.copyAriaLabel")}
+                      onClick={() => void copy()}
+                    >
+                      <ContentCopyRounded />
+                    </IconButton>
+                  }
+                />
+              </Form.Item>
+            </Form>
+          </Stack>
+          {copyError && <Alert severity="info" sx={{ mt: 3 }}>{t("settings.users.credentialsDialog.copyUnavailable")}</Alert>}
+        </DialogContent>
+        <DialogActions sx={{ flexShrink: 0, flexWrap: "wrap", p: { xs: 2, sm: 3 } }}>
+          <Button variant="contained" onClick={onClose} sx={{ width: { xs: "100%", sm: "auto" } }}>{t("settings.users.credentialsDialog.done")}</Button>
+        </DialogActions>
       </Stack>
     </Dialog>
   );

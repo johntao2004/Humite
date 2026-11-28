@@ -5,6 +5,7 @@ import static com.elexvx.humite.ingestion.upload.BookUploadModels.MetadataSource
 import com.elexvx.humite.audit.AuditService;
 import com.elexvx.humite.auth.RolePermissionService;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.users.HumiteUser;
 import com.elexvx.humite.users.UserRole;
@@ -14,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,21 +24,45 @@ import org.springframework.transaction.annotation.Transactional;
 // Combines fixed source definitions, deployment availability and persisted enablement.
 public class MetadataProviderSettingsService {
     private static final List<ProviderDefinition> PROVIDERS = List.of(
-            new ProviderDefinition("OPEN_LIBRARY", "Open Library", "公开书目服务，无需部署密钥。", "https://openlibrary.org/"),
-            new ProviderDefinition("WIKIDATA", "Wikidata", "官方书目数据，可补充版本、作者、出版社、ISBN 与语言信息。", "https://www.wikidata.org/"));
+            new ProviderDefinition(
+                    "OPEN_LIBRARY",
+                    "Open Library",
+                    "ingestion.metadata_provider.open_library.description",
+                    "https://openlibrary.org/"),
+            new ProviderDefinition(
+                    "WIKIDATA",
+                    "Wikidata",
+                    "ingestion.metadata_provider.wikidata.description",
+                    "https://www.wikidata.org/"));
     private static final Set<String> PROVIDER_IDS = PROVIDERS.stream().map(ProviderDefinition::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private final HumiteProperties properties;
     private final MetadataProviderSettingsRepository repository;
     private final RolePermissionService permissions;
     private final AuditService audit;
+    private final HumiteMessages messages;
 
     public MetadataProviderSettingsService(HumiteProperties properties, MetadataProviderSettingsRepository repository,
                                            RolePermissionService permissions, AuditService audit) {
+        this(properties, repository, permissions, audit, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public MetadataProviderSettingsService(HumiteProperties properties, MetadataProviderSettingsRepository repository,
+                                           RolePermissionService permissions, AuditService audit,
+                                           ObjectProvider<HumiteMessages> messagesProvider) {
+        this(properties, repository, permissions, audit,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private MetadataProviderSettingsService(HumiteProperties properties, MetadataProviderSettingsRepository repository,
+                                            RolePermissionService permissions, AuditService audit,
+                                            HumiteMessages messages) {
         this.properties = properties;
         this.repository = repository;
         this.permissions = permissions;
         this.audit = audit;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
     }
 
     public MetadataProviderSettingsView view(Principal principal) {
@@ -48,7 +75,8 @@ public class MetadataProviderSettingsService {
     public MetadataProviderSettingsView update(List<ProviderSettingInput> requested, Principal principal) {
         HumiteUser actor = authorize(principal, "settings.metadata.edit");
         if (requested == null || requested.isEmpty() || requested.size() > PROVIDERS.size()) {
-            throw ApiException.badRequest("METADATA_PROVIDER_SETTINGS_INVALID", "至少选择一个有效的元数据来源。");
+            throw ApiException.localizedBadRequest(
+                    "METADATA_PROVIDER_SETTINGS_INVALID", "error.metadata_provider.settings_invalid");
         }
 
         Map<String, Boolean> seen = new LinkedHashMap<>();
@@ -56,10 +84,12 @@ public class MetadataProviderSettingsService {
         for (ProviderSettingInput setting : requested) {
             String id = setting == null || setting.id() == null ? "" : setting.id().strip();
             if (!PROVIDER_IDS.contains(id)) {
-                throw ApiException.badRequest("METADATA_PROVIDER_UNKNOWN", "元数据来源标识无效。");
+                throw ApiException.localizedBadRequest(
+                        "METADATA_PROVIDER_UNKNOWN", "error.metadata_provider.unknown");
             }
             if (setting.enabled() == null || seen.putIfAbsent(id, setting.enabled()) != null) {
-                throw ApiException.badRequest("METADATA_PROVIDER_DUPLICATE", "元数据来源必须唯一且包含启用状态。");
+                throw ApiException.localizedBadRequest(
+                        "METADATA_PROVIDER_DUPLICATE", "error.metadata_provider.duplicate");
             }
             changes.add(new MetadataProviderSettingsRepository.ProviderSetting(id, setting.enabled()));
         }
@@ -85,7 +115,8 @@ public class MetadataProviderSettingsService {
     private HumiteUser authorize(Principal principal, String permission) {
         HumiteUser actor = permissions.actor(principal);
         if (actor.role() != UserRole.OWNER && actor.role() != UserRole.ADMIN) {
-            throw ApiException.forbidden("ACCESS_DENIED", "只有站点所有者或管理员可以管理书目信息来源。");
+            throw ApiException.localizedForbidden(
+                    "ACCESS_DENIED", "error.metadata_provider.admin_required");
         }
         permissions.require(principal, permission);
         return actor;
@@ -97,7 +128,7 @@ public class MetadataProviderSettingsService {
                 provider.label(),
                 enabled(stored, provider.id()),
                 true,
-                provider.description(),
+                messages.get(provider.descriptionKey()),
                 provider.homepage())).toList();
         return new MetadataProviderSettingsView(result);
     }
@@ -122,5 +153,5 @@ public class MetadataProviderSettingsService {
                                        String description, String homepage) {}
     public record MetadataProviderSettingsView(List<MetadataProviderView> providers) {}
 
-    private record ProviderDefinition(String id, String label, String description, String homepage) {}
+    private record ProviderDefinition(String id, String label, String descriptionKey, String homepage) {}
 }

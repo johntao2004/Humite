@@ -1,7 +1,11 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import JSZip from "jszip";
-export function safeHtml(html: string) {
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
+import type { AppLocale } from "../../i18n/types";
+
+export function safeHtml(html: string, locale: AppLocale = getActiveLocale()) {
   const sanitized=DOMPurify.sanitize(html, {
     FORBID_TAGS:["style","iframe","form","input","button","textarea","select","option","video","audio","svg","object","embed","link","meta","base","picture","source"],
     FORBID_ATTR:["srcset"],ADD_ATTR:["style","data-src"],ALLOW_DATA_ATTR:false,
@@ -14,18 +18,18 @@ export function safeHtml(html: string) {
   for(const image of doc.querySelectorAll('img')){
     const source=image.getAttribute('data-src')||image.getAttribute('src')||'';
     if(!/^\/api\/v1\/articles\/assets\/[0-9a-f-]{36}$/i.test(source)&&!/^data:image\/(?:png|jpeg|webp);base64,/i.test(source)){
-      image.setAttribute('data-src',source);image.removeAttribute('src');if(!image.getAttribute('alt'))image.setAttribute('alt','图片将自动导入');
+      image.setAttribute('data-src',source);image.removeAttribute('src');if(!image.getAttribute('alt'))image.setAttribute('alt', translate(locale, "content.import.pendingImageAlt"));
     }
   }
   return doc.body.innerHTML;
 }
 
-export async function importArticle(file: File): Promise<string> {
-  if (file.size > 25 * 1024 * 1024) throw new Error("导入文件不能超过 25 MB。");
+export async function importArticle(file: File, locale: AppLocale = getActiveLocale()): Promise<string> {
+  if (file.size > 25 * 1024 * 1024) throw new Error(translate(locale, "content.import.fileTooLarge"));
   if (/\.zip$/i.test(file.name)) {
     const zip = await JSZip.loadAsync(file);
     const entries = Object.values(zip.files).filter((x) => !x.dir);
-    if (entries.length > 100) throw new Error("ZIP 文件数量不能超过 100 个。");
+    if (entries.length > 100) throw new Error(translate(locale, "content.import.zipTooManyFiles"));
     // JSZip 提供其路径清理之前的原始名称，便于自行检查。
     // JSZip exposes original names before its own path cleanup.
     for (const entry of entries) {
@@ -33,13 +37,13 @@ export async function importArticle(file: File): Promise<string> {
         (entry as typeof entry & { unsafeOriginalName?: string })
           .unsafeOriginalName ?? entry.name;
       if (original.startsWith("/") || original.split(/[\\/]/).includes(".."))
-        throw new Error("ZIP 含不安全路径。");
+        throw new Error(translate(locale, "content.import.zipUnsafePath"));
     }
     const sources = entries.filter((x) =>
       /\.(html?|md|markdown)$/i.test(x.name),
     );
     if (sources.length !== 1)
-      throw new Error("ZIP 中需要且只能有一份 HTML 或 Markdown 正文。");
+      throw new Error(translate(locale, "content.import.zipSingleBodyRequired"));
     let total = 0;
     const data = new Map<string, Uint8Array>();
     for (const entry of entries) {
@@ -51,7 +55,7 @@ export async function importArticle(file: File): Promise<string> {
         size > 25 * 1024 * 1024 ||
         total + size > 40 * 1024 * 1024
       )
-        throw new Error("ZIP 解压大小超过限制。");
+        throw new Error(translate(locale, "content.import.zipSizeExceeded"));
       total += size;
       data.set(entry.name, await entry.async("uint8array"));
     }
@@ -60,7 +64,7 @@ export async function importArticle(file: File): Promise<string> {
     const html = /\.html?$/i.test(source.name)
       ? text
       : await marked.parse(text);
-    const doc = new DOMParser().parseFromString(safeHtml(html), "text/html");
+    const doc = new DOMParser().parseFromString(safeHtml(html, locale), "text/html");
     for (const image of doc.querySelectorAll("img")) {
       const path = new URL(
         image.getAttribute("src") || image.getAttribute("data-src") || "",
@@ -69,7 +73,7 @@ export async function importArticle(file: File): Promise<string> {
       const bytes = data.get(decodeURIComponent(path));
       if (!bytes) continue;
       if (!/\.(png|jpe?g|webp)$/i.test(path))
-        throw new Error("配套图片仅支持 PNG、JPEG、WebP。");
+        throw new Error(translate(locale, "content.import.zipUnsupportedImage"));
       const chunks: string[] = [];
       for (let i = 0; i < bytes.length; i += 0x8000) {
         chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
@@ -77,12 +81,13 @@ export async function importArticle(file: File): Promise<string> {
       image.removeAttribute("data-src");
       image.src = `data:image/${/\.png$/i.test(path) ? "png" : /\.webp$/i.test(path) ? "webp" : "jpeg"};base64,${btoa(chunks.join(""))}`;
     }
-    return safeHtml(doc.body.innerHTML);
+    return safeHtml(doc.body.innerHTML, locale);
   }
   if (!/\.(html?|md|markdown)$/i.test(file.name))
-    throw new Error("请选择 HTML、Markdown 或 ZIP 文件。");
+    throw new Error(translate(locale, "content.import.unsupportedFormat"));
   const text = await file.text();
   return safeHtml(
     /\.html?$/i.test(file.name) ? text : await marked.parse(text),
+    locale,
   );
 }

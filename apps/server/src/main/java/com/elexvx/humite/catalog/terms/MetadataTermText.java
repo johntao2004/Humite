@@ -1,12 +1,16 @@
 package com.elexvx.humite.catalog.terms;
 
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.RequestLocaleResolver;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
-import java.text.Normalizer;
 
 /** Shared validation and normalization rules for searchable metadata terms. */
 public final class MetadataTermText {
@@ -15,7 +19,8 @@ public final class MetadataTermText {
     private static final Pattern WHITESPACE = Pattern.compile("(?U)\\s+");
     private static final Pattern LANGUAGE_CODE = Pattern.compile("(?i)^([a-z]{2,3})(?:[-_][a-z0-9]{1,8})*$");
     private static final Map<String, String> LANGUAGE_CODES = languageCodes();
-    private static final Map<String, String> KNOWN_LANGUAGE_LABELS = languageLabels();
+    private static final Map<String, String> KNOWN_LANGUAGE_LABELS_ZH = languageLabels(RequestLocaleResolver.ZH_CN);
+    private static final Map<String, String> KNOWN_LANGUAGE_LABELS_EN = languageLabels(RequestLocaleResolver.EN);
     private static final Map<String, String> LANGUAGE_ALIASES = languageAliases();
 
     private MetadataTermText() {}
@@ -41,6 +46,10 @@ public final class MetadataTermText {
     }
 
     public static LanguageValue language(String rawValue, String rawLabel) {
+        return language(rawValue, rawLabel, HumiteMessages.defaultInstance().currentLocale());
+    }
+
+    public static LanguageValue language(String rawValue, String rawLabel, Locale locale) {
         String label = clean(rawLabel == null || rawLabel.isBlank() ? rawValue : rawLabel, MetadataTermKind.LANGUAGE);
         String candidate = rawValue == null || rawValue.isBlank() ? label : rawValue.strip();
         String code = canonicalLanguageCode(candidate);
@@ -48,10 +57,15 @@ public final class MetadataTermText {
         if (code == null) code = LANGUAGE_ALIASES.get(normalizedKey(label));
         if (code == null) return new LanguageValue(label, label);
 
-        String defaultLabel = KNOWN_LANGUAGE_LABELS.getOrDefault(code, code);
-        String selectedLabel = label.equalsIgnoreCase(candidate) || label.equalsIgnoreCase(code) || label.equalsIgnoreCase(defaultLabel)
-                ? defaultLabel : label;
-        if (code.equals("und")) selectedLabel = defaultLabel;
+        Locale targetLocale = normalizeLocale(locale);
+        String defaultLabel = defaultLanguageLabel(code, targetLocale);
+        String zhDefault = defaultLanguageLabel(code, RequestLocaleResolver.ZH_CN);
+        String enDefault = defaultLanguageLabel(code, RequestLocaleResolver.EN);
+        boolean isCanonicalDefault = label.equalsIgnoreCase(candidate)
+                || label.equalsIgnoreCase(code)
+                || label.equalsIgnoreCase(zhDefault)
+                || label.equalsIgnoreCase(enDefault);
+        String selectedLabel = (code.equals("und") || isCanonicalDefault) ? defaultLabel : label;
         return new LanguageValue(code, selectedLabel);
     }
 
@@ -59,11 +73,55 @@ public final class MetadataTermText {
         return language(value, value).value();
     }
 
+    public static List<String> matchingLanguageValues(String query) {
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        String needle = normalizedKey(query);
+        if (needle.isEmpty()) {
+            return List.of();
+        }
+        Set<String> matched = new LinkedHashSet<>();
+        Set<String> canonicalCodes = new LinkedHashSet<>(LANGUAGE_CODES.values());
+        canonicalCodes.add("und");
+        for (String code : canonicalCodes) {
+            if (normalizedKey(code).contains(needle)
+                    || normalizedKey(defaultLanguageLabel(code, RequestLocaleResolver.ZH_CN)).contains(needle)
+                    || normalizedKey(defaultLanguageLabel(code, RequestLocaleResolver.EN)).contains(needle)) {
+                matched.add(code);
+            }
+        }
+        for (Map.Entry<String, String> entry : LANGUAGE_ALIASES.entrySet()) {
+            if (entry.getKey().contains(needle)) {
+                matched.add(entry.getValue());
+            }
+        }
+        for (Map.Entry<String, String> entry : LANGUAGE_CODES.entrySet()) {
+            if (entry.getKey().contains(needle)) {
+                matched.add(entry.getValue());
+            }
+        }
+        return List.copyOf(matched);
+    }
+
     public static String displayLanguageLabel(String value, String storedLabel) {
+        return displayLanguageLabel(value, storedLabel, HumiteMessages.defaultInstance().currentLocale());
+    }
+
+    public static String displayLanguageLabel(String value, String storedLabel, Locale locale) {
         String canonical = canonicalLanguageCode(value);
         if (canonical == null) return storedLabel == null || storedLabel.isBlank() ? value : storedLabel;
-        if (storedLabel == null || storedLabel.isBlank() || normalizedKey(storedLabel).equals(normalizedKey(value))) {
-            return KNOWN_LANGUAGE_LABELS.getOrDefault(canonical, value);
+        Locale targetLocale = normalizeLocale(locale);
+        String defaultLabel = defaultLanguageLabel(canonical, targetLocale);
+        if ("und".equals(canonical)) return defaultLabel;
+        String zhDefault = defaultLanguageLabel(canonical, RequestLocaleResolver.ZH_CN);
+        String enDefault = defaultLanguageLabel(canonical, RequestLocaleResolver.EN);
+        if (storedLabel == null || storedLabel.isBlank()
+                || normalizedKey(storedLabel).equals(normalizedKey(value))
+                || normalizedKey(storedLabel).equals(normalizedKey(canonical))
+                || normalizedKey(storedLabel).equals(normalizedKey(zhDefault))
+                || normalizedKey(storedLabel).equals(normalizedKey(enDefault))) {
+            return defaultLabel;
         }
         return storedLabel;
     }
@@ -94,7 +152,38 @@ public final class MetadataTermText {
     }
 
     private static IllegalArgumentException invalid(MetadataTermKind kind) {
-        return new IllegalArgumentException("词条内容无效或超过" + limitDescription(kind) + "字符。");
+        return new IllegalArgumentException(HumiteMessages.defaultInstance().get(
+                "error.metadata_term.invalid_with_limit", String.valueOf(limitDescription(kind))));
+    }
+
+    private static Locale normalizeLocale(Locale locale) {
+        if (locale != null && RequestLocaleResolver.EN.getLanguage().equalsIgnoreCase(locale.getLanguage())) {
+            return RequestLocaleResolver.EN;
+        }
+        return RequestLocaleResolver.ZH_CN;
+    }
+
+    private static String defaultLanguageLabel(String code, Locale targetLocale) {
+        if ("zh".equals(code)) {
+            return HumiteMessages.defaultInstance().get(targetLocale, "catalog.language.zh");
+        }
+        if ("en".equals(code)) {
+            return HumiteMessages.defaultInstance().get(targetLocale, "catalog.language.en");
+        }
+        if ("und".equals(code)) {
+            return HumiteMessages.defaultInstance().get(targetLocale, "catalog.language.und");
+        }
+        Map<String, String> labels = RequestLocaleResolver.EN.equals(targetLocale)
+                ? KNOWN_LANGUAGE_LABELS_EN : KNOWN_LANGUAGE_LABELS_ZH;
+        String mapped = labels.get(code);
+        if (mapped != null && !mapped.isBlank()) {
+            return mapped;
+        }
+        String dynamic = Locale.forLanguageTag(code).getDisplayLanguage(targetLocale);
+        if (dynamic != null && !dynamic.isBlank() && !dynamic.equalsIgnoreCase(code)) {
+            return dynamic;
+        }
+        return code;
     }
 
     private static int limitDescription(MetadataTermKind kind) {
@@ -136,18 +225,15 @@ public final class MetadataTermText {
         return Map.copyOf(result);
     }
 
-    private static Map<String, String> languageLabels() {
+    private static Map<String, String> languageLabels(Locale targetLocale) {
         Map<String, String> result = new HashMap<>();
         for (String code : Locale.getISOLanguages()) {
             Locale locale = Locale.forLanguageTag(code);
-            String label = locale.getDisplayLanguage(Locale.SIMPLIFIED_CHINESE);
+            String label = locale.getDisplayLanguage(targetLocale);
             if (label != null && !label.isBlank() && !label.equalsIgnoreCase(code)) {
                 result.put(code.toLowerCase(Locale.ROOT), label);
             }
         }
-        result.put("zh", "中文");
-        result.put("en", "英文");
-        result.put("und", "未指定语言");
         return Map.copyOf(result);
     }
 

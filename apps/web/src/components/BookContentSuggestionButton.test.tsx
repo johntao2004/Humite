@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { api, request } from "../api/client";
+import { I18nProvider } from "../i18n/I18nContext";
 import { HumiteThemeProvider } from "../theme/HumiteThemeProvider";
 import type { BookKnowledgeDraft } from "../domain/types";
 import { BookContentSuggestionButton, type ContentMetadataSource } from "./BookContentSuggestionButton";
@@ -290,4 +291,24 @@ it('uses the shared canonical spelling returned when adopting an existing tag', 
   await screen.findByRole('checkbox', { name: 'java' });
   fireEvent.click(screen.getByRole('button', { name: '确认选择' }));
   await waitFor(() => expect(apply).toHaveBeenCalledWith(['Java']));
+});
+
+it('renders English suggestions and resolves canonical ISO language names in English despite Chinese server labels', async () => {
+  vi.mocked(request).mockResolvedValue({ items: [{ value: 'no', label: '挪威语' }] });
+  render(
+    <MemoryRouter>
+      <I18nProvider browserLanguagesOverride={['en']}>
+        <HumiteThemeProvider>
+          <BookContentSuggestionButton mode="languages" source={source} value={[]} onApply={vi.fn()} />
+        </HumiteThemeProvider>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'AI detect languages' }));
+  expect(await screen.findByRole('dialog', { name: 'AI Language Suggestions' })).toBeInTheDocument();
+  expect(await screen.findByRole('checkbox', { name: 'Norwegian' })).toBeChecked();
+  expect(screen.queryByRole('checkbox', { name: '挪威语' })).not.toBeInTheDocument();
+  const regenerate = screen.getByRole('button', { name: 'Regenerate' });
+  const confirm = screen.getByRole('button', { name: 'Confirm Selection' });
+  expect(regenerate.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

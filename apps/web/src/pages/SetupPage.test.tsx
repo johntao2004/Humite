@@ -8,7 +8,10 @@ import { TestProviders } from "../test/TestProviders";
 import { SetupPage } from "./SetupPage";
 
 describe("SetupPage", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
 
   it("redirects an initialized library back to login", async () => {
     vi.spyOn(api, "getSetupStatus").mockResolvedValue({ initialized: true });
@@ -67,6 +70,34 @@ describe("SetupPage", () => {
     expect(await screen.findByText("请满足密码要求")).toBeInTheDocument();
     expect(await screen.findByText("两次输入的密码不一致")).toBeInTheDocument();
     expect(setup).not.toHaveBeenCalled();
+  });
+
+  it("renders English setup errors/validation and re-validates errored fields on live language switch", async () => {
+    vi.spyOn(api, "getSetupStatus").mockRejectedValueOnce(new Error("offline"));
+    const errorView = render(<TestProviders initialPath="/setup" locale="en"><SetupPage /></TestProviders>);
+    expect(await screen.findByText("To avoid duplicate initialization, please retry the status check first.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(document.querySelector('a[href="/login"]')).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/library"]')).not.toBeInTheDocument();
+    errorView.unmount();
+
+    vi.spyOn(api, "getSetupStatus").mockResolvedValue({ initialized: false });
+    vi.spyOn(api, "passwordPolicy").mockResolvedValue({ minLength: 12, requireUppercase: false, requireLowercase: false, requireDigit: false, requireSpecial: false });
+    render(<TestProviders initialPath="/setup" locale="zh-CN"><SetupPage /></TestProviders>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "创建站点所有者账户" }));
+    expect(await screen.findByText("请输入昵称")).toBeInTheDocument();
+    expect(await screen.findByText("请输入用户名")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    expect(await screen.findByText("Please enter a nickname", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText("Please enter a username", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Initial Setup" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Site Owner Account" })).toBeInTheDocument();
+    expect(document.querySelector('a[href="/login"]')).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/library"]')).not.toBeInTheDocument();
   });
 
 });

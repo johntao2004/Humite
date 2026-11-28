@@ -51,4 +51,16 @@ class RolePermissionServiceCompatibilityTest {
         assertThat(v4.grants().get(UserRole.ADMIN)).doesNotContain("articles.annotate", "vault.read", "vault.upload", "vault.delete");
         assertThat(v4.grants().get(UserRole.ADMIN)).contains("reader.annotate");
     }
+
+    @Test void v4MigratesSystemUpdatesToAdminOnlyAndV5KeepsExplicitRevocations() {
+        var v4 = serviceFor("{\"_permissionModelVersion\":4,\"grants\":{\"ADMIN\":[\"library.view\",\"settings.site.view\"],\"MEMBER\":[\"library.view\",\"settings.updates.view\",\"settings.updates.manage\"]}}").policy();
+        assertThat(v4.grants().get(UserRole.ADMIN)).contains("settings.updates.view", "settings.updates.manage");
+        assertThat(v4.grants().get(UserRole.MEMBER)).doesNotContain("settings.updates.view", "settings.updates.manage");
+
+        var v5Revoked = serviceFor("{\"_permissionModelVersion\":5,\"grants\":{\"ADMIN\":[\"library.view\"]}}").policy();
+        assertThat(v5Revoked.grants().get(UserRole.ADMIN)).doesNotContain("settings.updates.view", "settings.updates.manage");
+
+        var v5MissingPrerequisite = serviceFor("{\"_permissionModelVersion\":5,\"grants\":{\"ADMIN\":[\"library.view\",\"settings.updates.manage\"]}}").policy();
+        assertThat(v5MissingPrerequisite.grants().get(UserRole.ADMIN)).doesNotContain("settings.updates.view", "settings.updates.manage");
+    }
 }

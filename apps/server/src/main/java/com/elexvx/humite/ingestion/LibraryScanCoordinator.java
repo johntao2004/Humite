@@ -1,6 +1,7 @@
 package com.elexvx.humite.ingestion;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.filemanagement.infrastructure.PrivateContentStore;
 import com.elexvx.humite.filemanagement.FileFingerprints;
@@ -19,6 +20,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 // 扫描读取 EPUB/PDF 并更新目录；内部暂存、回收及资源目录不进入常规扫描。
@@ -34,10 +37,27 @@ public class LibraryScanCoordinator {
     private final BookMetadataExtractor metadataExtractor;
     private final HumiteProperties properties;
     private final PrivateContentStore content;
+    private final HumiteMessages messages;
 
     public LibraryScanCoordinator(LibraryRootRepository roots, CatalogIngestionRepository catalog,
                                   FileFingerprints fingerprints, FileInspector inspector,
                                   BookMetadataExtractor metadataExtractor, HumiteProperties properties, PrivateContentStore content) {
+        this(roots, catalog, fingerprints, inspector, metadataExtractor, properties, content, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public LibraryScanCoordinator(LibraryRootRepository roots, CatalogIngestionRepository catalog,
+                                  FileFingerprints fingerprints, FileInspector inspector,
+                                  BookMetadataExtractor metadataExtractor, HumiteProperties properties,
+                                  PrivateContentStore content, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(roots, catalog, fingerprints, inspector, metadataExtractor, properties, content,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    LibraryScanCoordinator(LibraryRootRepository roots, CatalogIngestionRepository catalog,
+                           FileFingerprints fingerprints, FileInspector inspector,
+                           BookMetadataExtractor metadataExtractor, HumiteProperties properties,
+                           PrivateContentStore content, HumiteMessages messages) {
         this.roots = roots;
         this.catalog = catalog;
         this.fingerprints = fingerprints;
@@ -45,6 +65,7 @@ public class LibraryScanCoordinator {
         this.metadataExtractor = metadataExtractor;
         this.properties = properties;
         this.content = content;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
 
     public ScanSummary scanAll() {
@@ -107,7 +128,9 @@ public class LibraryScanCoordinator {
                         BookFormat format = relative.toLowerCase(Locale.ROOT).endsWith(".epub") ? BookFormat.EPUB : BookFormat.PDF;
                         String fingerprint = fingerprints.sha256(path);
                         var inspection = inspector.inspect(path, format);
-                        if (!inspection.parseable()) throw new IllegalArgumentException("文件无法解析");
+                        if (!inspection.parseable()) {
+                            throw new IllegalArgumentException(messages.get("error.inspector.unparseable"));
+                        }
                         var metadata = metadataExtractor.extract(path, format, rootPath, fingerprint);
                         var result = catalog.upsert(root.id(), relative, normalized, format, attributes, quick, fingerprint, inspection, metadata, scanId);
                         if (!result.imported()) {

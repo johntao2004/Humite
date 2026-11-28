@@ -6,11 +6,14 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { api } from "../api/client";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
 import { defaultGrants } from "../auth/permissions";
-import { demoBooks } from "../data/demo";
+import { demoBooks, getDemoBooks } from "../data/demo";
 import type { Annotation } from "../domain/types";
+import { getActiveLocale } from "../i18n/active-locale";
 import { TestProviders } from "../test/TestProviders";
 import { articles } from "../features/content/api";
+import { BookNotesContent } from "../features/notes/BookNotesContent";
 import { articleNotesApi, type ArticleNoteGroup } from "../features/notes/api";
 import { readingPosts } from "../features/notes/posts-api";
 import { ReadingNotesPage } from "./ReadingNotesPage";
@@ -202,5 +205,78 @@ describe("ReadingNotesPage", () => {
     expect(screen.getByRole("tab", { name: "笔记与摘录" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "阅读随笔" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "写随笔" })).not.toBeInTheDocument();
+  });
+
+  it("localizes reading-notes tabs and headings in English without legacy Chinese titles", async () => {
+    const view = render(<TestProviders initialPath="/annotations/all" locale="en"><NotesRoutes /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "Reading Notes" })).toBeInTheDocument();
+    expect(screen.queryByText("读书笔记")).not.toBeInTheDocument();
+    view.unmount();
+
+    render(<TestProviders initialPath="/annotations/books?view=annotations" locale="en"><NotesRoutes /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "Book Notes" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Notes & Excerpts" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Reading Posts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Write Post" })).toBeInTheDocument();
+  });
+
+  it("refetches BookNotesContent list and selected book title on live locale switch", async () => {
+    vi.mocked(api.listAnnotationBooks).mockImplementation(async () => {
+      const book = getDemoBooks(getActiveLocale())[0];
+      return {
+        items: [{
+          bookId: book.id,
+          bookTitle: book.title,
+          bookAuthor: book.author,
+          coverUrl: book.coverUrl,
+          annotationCount: 1,
+          noteCount: 1,
+          highlightCount: 1,
+          underlineCount: 0,
+          boldCount: 0,
+          latestAt: "2026-08-21T03:00:00Z",
+        }],
+      };
+    });
+    vi.mocked(api.getBook).mockImplementation(async () => getDemoBooks(getActiveLocale())[0]);
+    vi.mocked(api.listAnnotations).mockImplementation(async () => {
+      const book = getDemoBooks(getActiveLocale())[0];
+      return [{ ...entries[0], bookTitle: book.title, bookAuthor: book.author }];
+    });
+
+    const pageView = render(
+      <TestProviders initialPath={`/annotations/books?bookId=${bookId}&view=annotations`} locale="zh-CN">
+        <SiteLanguageMenu />
+        <NotesRoutes />
+      </TestProviders>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "山川与灯火" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "导出 Word" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    expect(await screen.findByRole("heading", { name: "Mountains and Lanterns" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export Word" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "山川与灯火" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Book Notes" }));
+    expect(await screen.findByRole("button", { name: "View reading notes for Mountains and Lanterns" })).toBeInTheDocument();
+    pageView.unmount();
+
+    // Also verify BookNotesContent directly in list mode (AnnotationBooks queryKey includes locale)
+    sessionStorage.setItem("humite-demo-session", JSON.stringify({ id: "user-owner", username: "owner", displayName: "林", role: "OWNER", mustChangePassword: false }));
+    const listView = render(
+      <TestProviders initialPath="/annotations/books" locale="zh-CN">
+        <SiteLanguageMenu />
+        <BookNotesContent />
+      </TestProviders>,
+    );
+    expect(await screen.findByRole("button", { name: "查看《山川与灯火》的阅读笔记" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    expect(await screen.findByRole("button", { name: "View reading notes for Mountains and Lanterns" })).toBeInTheDocument();
+    listView.unmount();
   });
 });

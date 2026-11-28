@@ -21,13 +21,13 @@ final class BookContentResponse {
     private BookContentResponse() {}
 
     static ByteRange select(HttpServletResponse response, String header, long size) {
-        if (size <= 0) throw ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件为空。");
+        if (size <= 0) throw ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.reading.book_file_empty");
         if (header == null || header.isBlank()) return new ByteRange(0, size - 1, false);
         String normalized = header.trim();
         int separator = normalized.indexOf('=');
         if (separator < 0 || !normalized.substring(0, separator).equalsIgnoreCase("bytes")
                 || normalized.contains(",")) {
-            throw invalidRange(response, size, "仅支持单段 HTTP Range。");
+            throw invalidRange(response, size, "error.reading.single_range_only");
         }
         String[] parts = normalized.substring(separator + 1).split("-", -1);
         try {
@@ -45,7 +45,7 @@ final class BookContentResponse {
             if (start < 0 || start > end || start >= size) throw new NumberFormatException();
             return new ByteRange(start, end, true);
         } catch (NumberFormatException exception) {
-            throw invalidRange(response, size, "请求的字节范围无效。");
+            throw invalidRange(response, size, "error.reading.invalid_range");
         }
     }
 
@@ -81,9 +81,9 @@ final class BookContentResponse {
         }
     }
 
-    private static ApiException invalidRange(HttpServletResponse response, long size, String message) {
+    private static ApiException invalidRange(HttpServletResponse response, long size, String messageKey) {
         response.setHeader(HttpHeaders.CONTENT_RANGE, "bytes */" + size);
-        return new ApiException(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "INVALID_RANGE", message);
+        return ApiException.localized(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "INVALID_RANGE", messageKey);
     }
 
     record ByteRange(long start, long end, boolean partial) {

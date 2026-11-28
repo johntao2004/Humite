@@ -1,6 +1,7 @@
 // 统一设置表单的防抖自动保存、失焦与离页刷新、版本合并及空闲服务端同步逻辑。
 // Centralizes debounced auto-save, blur/unload flushing, version-coalesced in-flight saves, and idle server resync.
 import { createElement, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useI18n } from "../i18n/I18nContext";
 import { Typography } from "../ui/primitives";
 
 export type AutoSaveState = "idle" | "saving" | "saved" | "error";
@@ -21,6 +22,7 @@ export interface UseAutoSaveFormBaseOptions<TForm, TSaved> {
   debounceMs?: number;
   errorFallback?: string;
   resyncOnInitialChange?: boolean;
+  resyncKey?: unknown;
   flushOnPageHide?: boolean;
 }
 
@@ -42,8 +44,13 @@ export interface UseAutoSaveFormResult<TForm, TCurrentForm = TForm> {
   handleBlur: () => void;
 }
 
+type AutoSaveErrorState =
+  | { kind: "none" }
+  | { kind: "validation"; message: string }
+  | { kind: "fallback" }
+  | { kind: "raw"; message: string };
+
 const DEFAULT_DEBOUNCE_MS = 500;
-const DEFAULT_ERROR_FALLBACK = "保存失败，请重试。";
 
 function areValuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
@@ -67,6 +74,7 @@ function areValuesEqual(left: unknown, right: unknown): boolean {
 }
 
 export function AutoSaveStatus({ state }: { state: AutoSaveState }): ReactElement | null {
+  const { t } = useI18n();
   if (state !== "saving" && state !== "saved") return null;
   return createElement(
     Typography,
@@ -76,7 +84,7 @@ export function AutoSaveStatus({ state }: { state: AutoSaveState }): ReactElemen
       color: "text.secondary",
       className: "bk-settings-save-status",
     },
-    state === "saving" ? "正在自动保存…" : "已自动保存",
+    state === "saving" ? t("settings.autoSave.saving") : t("settings.autoSave.saved"),
   );
 }
 
@@ -109,6 +117,7 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
 export function useAutoSaveForm<TForm, TSaved = TForm>(
   options: UseAutoSaveFormOptions<TForm, TSaved>,
 ): UseAutoSaveFormResult<TForm, TForm | null> {
+  const { t } = useI18n();
   const {
     initial,
     canEdit,
@@ -118,8 +127,9 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
     mapSaved,
     onEdit,
     debounceMs = DEFAULT_DEBOUNCE_MS,
-    errorFallback = DEFAULT_ERROR_FALLBACK,
+    errorFallback,
     resyncOnInitialChange = true,
+    resyncKey,
     flushOnPageHide = true,
   } = options;
 
@@ -127,11 +137,14 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
 
   const [form, setForm] = useState<TForm | null>(initialValue);
   const [saveState, setSaveState] = useState<AutoSaveState>("idle");
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<AutoSaveErrorState>({ kind: "none" });
   const [dirty, setDirty] = useState(false);
+  const [saveSettledSeq, setSaveSettledSeq] = useState(0);
 
   const formRef = useRef<TForm | null>(initialValue);
   const lastInitialRef = useRef<TForm | null | undefined>(initial);
+  const lastResyncKeyRef = useRef<unknown>(resyncKey);
+  const pendingResyncRef = useRef(false);
   const validRef = useRef(initialValue !== null ? !(validate?.(initialValue)) : true);
   const versionRef = useRef(0);
   const savedVersionRef = useRef(0);
@@ -143,6 +156,10 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
 
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
+  const resyncKeyRef = useRef(resyncKey);
+  resyncKeyRef.current = resyncKey;
   const validateRef = useRef(validate);
   validateRef.current = validate;
   const saveRef = useRef(save);
@@ -155,8 +172,6 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
   onEditRef.current = onEdit;
   const debounceMsRef = useRef(debounceMs);
   debounceMsRef.current = debounceMs;
-  const errorFallbackRef = useRef(errorFallback);
-  errorFallbackRef.current = errorFallback;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== undefined) {
@@ -169,19 +184,34 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
     if (initial == null) return;
     if (formRef.current === null) {
       lastInitialRef.current = initial;
+      lastResyncKeyRef.current = resyncKey;
+      pendingResyncRef.current = false;
       formRef.current = initial;
       validRef.current = !(validateRef.current?.(initial));
       setForm(initial);
       return;
     }
-    if (!resyncOnInitialChange || areValuesEqual(lastInitialRef.current, initial)) {
+    const resyncKeyChanged = !Object.is(lastResyncKeyRef.current, resyncKey);
+    if (resyncKeyChanged) {
+      lastResyncKeyRef.current = resyncKey;
+    }
+    const initialChanged = !areValuesEqual(lastInitialRef.current, initial);
+    lastInitialRef.current = initial;
+
+    const shouldResync = resyncKeyChanged || (resyncOnInitialChange && initialChanged);
+    if (activeSaveRef.current !== null) {
+      if (shouldResync) {
+        pendingResyncRef.current = true;
+      }
       return;
     }
-    lastInitialRef.current = initial;
+    if (!shouldResync && !pendingResyncRef.current) {
+      return;
+    }
+    pendingResyncRef.current = false;
     if (
       savedVersionRef.current === versionRef.current
       && savedDraftSeqRef.current === draftSeqRef.current
-      && activeSaveRef.current === null
     ) {
       validRef.current = !(validateRef.current?.(initial));
       if (!areValuesEqual(formRef.current, initial)) {
@@ -189,7 +219,7 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
         setForm(initial);
       }
     }
-  }, [initial, resyncOnInitialChange]);
+  }, [initial, resyncKey, resyncOnInitialChange, saveSettledSeq]);
 
   const flush = useCallback(async () => {
     clearTimer();
@@ -208,20 +238,27 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
             }
             if (mountedRef.current) {
               setSaveState("saving");
-              setError("");
+              setErrorState({ kind: "none" });
             }
+            const saveOnSaved = onSavedRef.current;
+            const saveResyncKey = resyncKeyRef.current;
             try {
               const saved = await saveRef.current(snapshot);
               savedVersionRef.current = targetVersion;
               savedDraftSeqRef.current = targetDraftSeq;
-              onSavedRef.current?.(saved);
+              saveOnSaved?.(saved);
               if (mountedRef.current && targetDraftSeq === draftSeqRef.current) {
-                const currentForm = formRef.current ?? snapshot;
-                const mapped = mapSavedRef.current
-                  ? mapSavedRef.current(saved, currentForm, snapshot)
-                  : (saved as unknown as TForm);
-                formRef.current = mapped;
-                setForm(mapped);
+                const resyncPending = pendingResyncRef.current || !Object.is(saveResyncKey, resyncKeyRef.current);
+                if (resyncPending && initialRef.current != null) {
+                  pendingResyncRef.current = true;
+                } else {
+                  const currentForm = formRef.current ?? snapshot;
+                  const mapped = mapSavedRef.current
+                    ? mapSavedRef.current(saved, currentForm, snapshot)
+                    : (saved as unknown as TForm);
+                  formRef.current = mapped;
+                  setForm(mapped);
+                }
                 setDirty(false);
                 setSaveState("saved");
               }
@@ -229,10 +266,10 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
               if (targetVersion < versionRef.current) continue;
               if (mountedRef.current && targetDraftSeq === draftSeqRef.current) {
                 setSaveState("error");
-                setError(
+                setErrorState(
                   reason instanceof Error && reason.message
-                    ? reason.message
-                    : errorFallbackRef.current,
+                    ? { kind: "raw", message: reason.message }
+                    : { kind: "fallback" },
                 );
               }
               throw reason;
@@ -243,6 +280,9 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
         const clearActive = () => {
           if (activeSaveRef.current === task) {
             activeSaveRef.current = null;
+            if (mountedRef.current) {
+              setSaveSettledSeq((seq) => seq + 1);
+            }
           }
         };
         void task.then(clearActive, clearActive);
@@ -283,6 +323,7 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
     formRef.current = next;
     setForm(next);
     draftSeqRef.current += 1;
+    pendingResyncRef.current = false;
     setDirty(true);
     onEditRef.current?.(next);
     clearTimer();
@@ -291,12 +332,12 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
     if (validationError) {
       validRef.current = false;
       setSaveState("error");
-      setError(validationError);
+      setErrorState({ kind: "validation", message: validationError });
       return;
     }
 
     validRef.current = true;
-    setError("");
+    setErrorState({ kind: "none" });
     setSaveState((prev) => (prev === "error" ? "idle" : prev));
     versionRef.current += 1;
     if (!canEditRef.current) return;
@@ -317,6 +358,16 @@ export function useAutoSaveForm<TForm, TSaved = TForm>(
       void flush().catch(() => undefined);
     }
   }, [flush]);
+
+  const resolvedFallback = errorFallback !== undefined ? errorFallback : t("settings.autoSave.saveError");
+  const error =
+    errorState.kind === "none"
+      ? ""
+      : errorState.kind === "fallback"
+        ? resolvedFallback
+        : errorState.kind === "validation"
+          ? (form !== null ? (validate?.(form) ?? "") : "") || errorState.message
+          : errorState.message;
 
   const statusNode = saveState === "saving" || saveState === "saved"
     ? createElement(AutoSaveStatus, { state: saveState })

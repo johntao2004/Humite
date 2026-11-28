@@ -4,10 +4,16 @@ import com.elexvx.humite.audit.AuditService;
 import com.elexvx.humite.catalog.BookFile;
 import com.elexvx.humite.catalog.BookFileStatus;
 import com.elexvx.humite.catalog.BookRepository;
+import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteLocaleFilter;
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.RequestLocaleResolver;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.filemanagement.FileOperationRepository.ExecutionRecord;
 import com.elexvx.humite.ingestion.LibraryRoot;
 import com.elexvx.humite.ingestion.LibraryRootRepository;
+import com.elexvx.humite.users.SiteSettingsService;
+import com.elexvx.humite.users.UserRepository;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -18,10 +24,17 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Locale;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.i18n.LocaleContext;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 // 文件与数据库无法共享事务；各操作显式恢复路径并记录失败或回滚状态。
 // Files and database rows cannot share a transaction; operations explicitly compensate paths and record failure/rollback status.
@@ -40,12 +53,40 @@ public class FileTransactionExecutor {
     private final AuditService audit;
     private final HumiteProperties properties;
     private final PathPolicy pathPolicy;
+    private final HumiteMessages messages;
+    private final UserRepository users;
+    private final SiteSettingsService siteSettings;
 
     public FileTransactionExecutor(FileOperationRepository operations, BookRepository books, LibraryRootRepository roots,
                                    RecycleBinRepository recycleBin, FileVersionRepository versions,
                                    FileLeaseRepository leases, FileFingerprints fingerprints, FileInspector inspector,
                                    MetadataWriteService metadataWriter, AuditService audit, HumiteProperties properties,
                                    PathPolicy pathPolicy) {
+        this(operations, books, roots, recycleBin, versions, leases, fingerprints, inspector, metadataWriter, audit,
+                properties, pathPolicy, (HumiteMessages) null, null, null);
+    }
+
+    @Autowired
+    public FileTransactionExecutor(FileOperationRepository operations, BookRepository books, LibraryRootRepository roots,
+                                   RecycleBinRepository recycleBin, FileVersionRepository versions,
+                                   FileLeaseRepository leases, FileFingerprints fingerprints, FileInspector inspector,
+                                   MetadataWriteService metadataWriter, AuditService audit, HumiteProperties properties,
+                                   PathPolicy pathPolicy, ObjectProvider<HumiteMessages> messagesProvider,
+                                   ObjectProvider<UserRepository> usersProvider,
+                                   ObjectProvider<SiteSettingsService> siteSettingsProvider) {
+        this(operations, books, roots, recycleBin, versions, leases, fingerprints, inspector, metadataWriter, audit,
+                properties, pathPolicy,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable(),
+                usersProvider == null ? null : usersProvider.getIfAvailable(),
+                siteSettingsProvider == null ? null : siteSettingsProvider.getIfAvailable());
+    }
+
+    private FileTransactionExecutor(FileOperationRepository operations, BookRepository books, LibraryRootRepository roots,
+                                    RecycleBinRepository recycleBin, FileVersionRepository versions,
+                                    FileLeaseRepository leases, FileFingerprints fingerprints, FileInspector inspector,
+                                    MetadataWriteService metadataWriter, AuditService audit, HumiteProperties properties,
+                                    PathPolicy pathPolicy, HumiteMessages messages,
+                                    UserRepository users, SiteSettingsService siteSettings) {
         this.operations = operations;
         this.books = books;
         this.roots = roots;
@@ -58,14 +99,24 @@ public class FileTransactionExecutor {
         this.audit = audit;
         this.properties = properties;
         this.pathPolicy = pathPolicy;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+        this.users = users;
+        this.siteSettings = siteSettings;
     }
 
     public void execute(ExecutionRecord operation) {
-        BookFile file = books.findFile(operation.bookFileId()).orElse(null);
+        Locale targetLocale = resolveExecutionLocale(operation);
+        LocaleContext previousContext = LocaleContextHolder.getLocaleContext();
+        boolean shouldBindLocale = previousContext == null || previousContext.getLocale() == null;
+        BookFile file = null;
         FileLeaseRepository.Lease lease = null;
-        log.info("Starting file operation operationId={} type={}", operation.id(), operation.type());
         try {
-            if (file == null) throw new OperationFailure("BOOK_FILE_MISSING", "数据库中的文件记录不存在");
+            if (shouldBindLocale) {
+                LocaleContextHolder.setLocale(targetLocale);
+            }
+            file = books.findFile(operation.bookFileId()).orElse(null);
+            log.info("Starting file operation operationId={} type={}", operation.id(), operation.type());
+            if (file == null) throw new OperationFailure("BOOK_FILE_MISSING", "file_op.error.book_file_missing");
             lease = waitForWriteLease(file.id(), operation.id());
             String result = switch (operation.type()) {
                 case RENAME, MOVE -> move(operation, file);
@@ -84,8 +135,9 @@ public class FileTransactionExecutor {
             }
             String code = exception instanceof OperationFailure failure ? failure.code : "FILE_OPERATION_FAILED";
             boolean rolledBack = code.endsWith("_ROLLED_BACK") || code.equals("SOURCE_TRASH_FAILED");
-            if (rolledBack) operations.rolledBack(operation.id(), code, safeMessage(exception));
-            else operations.fail(operation.id(), code, safeMessage(exception));
+            String detail = safeMessage(exception, targetLocale);
+            if (rolledBack) operations.rolledBack(operation.id(), code, detail);
+            else operations.fail(operation.id(), code, detail);
             if (file != null && file.status() == BookFileStatus.OPERATING) {
                 BookFileStatus fallback = operation.type() == FileOperationType.PURGE
                         || (operation.type() == FileOperationType.RESTORE && operation.recycleBinEntryId() != null)
@@ -114,7 +166,19 @@ public class FileTransactionExecutor {
             log.warn("File operation ended unsuccessfully operationId={} type={} status={} code={}",
                     operation.id(), operation.type(), rolledBack ? "ROLLED_BACK" : "FAILED", code, exception);
         } finally {
-            if (lease != null) leases.release(lease);
+            try {
+                if (lease != null) {
+                    leases.release(lease);
+                }
+            } finally {
+                if (shouldBindLocale) {
+                    if (previousContext != null) {
+                        LocaleContextHolder.setLocaleContext(previousContext);
+                    } else {
+                        LocaleContextHolder.resetLocaleContext();
+                    }
+                }
+            }
         }
     }
 
@@ -127,7 +191,7 @@ public class FileTransactionExecutor {
         String targetRelative = relativeDisplay(operation.targetPath(), targetRoot.name());
         Path target = pathPolicy.resolveTarget(rootPath(targetRoot), targetRelative);
         if (pathPolicy.targetConflict(source, target)) {
-            throw new OperationFailure("TARGET_EXISTS", "目标路径已存在");
+            throw new OperationFailure("TARGET_EXISTS", "file_op.error.target_exists");
         }
         Files.createDirectories(target.getParent());
 
@@ -143,7 +207,7 @@ public class FileTransactionExecutor {
                 return fingerprint;
             } catch (Exception exception) {
                 moveWithoutOverwrite(target, source);
-                throw new OperationFailure("MOVE_ROLLED_BACK", "目录更新失败，文件已恢复到原路径", exception);
+                throw new OperationFailure("MOVE_ROLLED_BACK", "file_op.error.move_rolled_back", exception);
             }
         } else {
             return crossRootMove(operation, file, sourceRoot, targetRoot, source, target, targetRelative);
@@ -165,7 +229,7 @@ public class FileTransactionExecutor {
                             Path to = pathPolicy.resolveTarget(rootPath(root), original);
                             verifyFingerprint(from, fingerprint);
                             if (pathPolicy.targetConflict(from, to)) {
-                                throw new IOException("原路径已被其他文件占用，无法恢复文件名");
+                                throw new IOException("Original path is occupied by another file");
                             }
                             moveWithoutOverwrite(from, to);
                         } catch (Exception exception) {
@@ -190,7 +254,7 @@ public class FileTransactionExecutor {
         operations.updateStage(operation.id(), "CHECKING_SPACE");
         long required = Files.size(source) + 64L * 1024 * 1024;
         if (Files.getFileStore(rootPath(targetRoot)).getUsableSpace() < required) {
-            throw new OperationFailure("INSUFFICIENT_SPACE", "目标书库空间不足");
+            throw new OperationFailure("INSUFFICIENT_SPACE", "file_op.error.insufficient_space");
         }
         Path staging = internal(rootPath(targetRoot), ".humite-staging/" + operation.id() + "/" + target.getFileName() + ".part");
         Files.createDirectories(staging.getParent());
@@ -203,10 +267,10 @@ public class FileTransactionExecutor {
             sourceFingerprint = fingerprints.sha256(source);
             stagedFingerprint = fingerprints.sha256(staging);
             if (!sourceFingerprint.equals(operation.expectedFingerprint())) {
-                throw new OperationFailure("SOURCE_CHANGED", "复制期间源文件发生变化，源文件保持不变");
+                throw new OperationFailure("SOURCE_CHANGED", "file_op.error.source_changed_copy");
             }
             if (!sourceFingerprint.equals(stagedFingerprint)) {
-                throw new OperationFailure("CHECKSUM_FAILED", "暂存文件校验失败，源文件保持不变");
+                throw new OperationFailure("CHECKSUM_FAILED", "file_op.error.checksum_failed");
             }
             inspector.assertReadable(staging, file.format());
             operations.updateStage(operation.id(), "FINALIZING_TARGET");
@@ -236,7 +300,7 @@ public class FileTransactionExecutor {
             }
             Files.deleteIfExists(target);
             if (entry != null) recycleBin.delete(entry.id());
-            throw new OperationFailure("SOURCE_TRASH_FAILED", "目标副本已回滚，源文件保持在原位置", exception);
+            throw new OperationFailure("SOURCE_TRASH_FAILED", "file_op.error.source_trash_failed", exception);
         }
     }
 
@@ -261,19 +325,22 @@ public class FileTransactionExecutor {
             }
             if (entry != null) recycleBin.delete(entry.id());
             books.updateFileStatus(file.id(), BookFileStatus.AVAILABLE);
-            throw new OperationFailure("TRASH_ROLLED_BACK", "回收记录未能提交，文件已恢复到原路径", exception);
+            throw new OperationFailure("TRASH_ROLLED_BACK", "file_op.error.trash_rolled_back", exception);
         }
     }
 
     private String restore(ExecutionRecord operation, BookFile file) throws IOException {
         if (operation.fileVersionId() != null) return restoreVersion(operation, file);
-        var entry = recycleBin.find(operation.recycleBinEntryId()).orElseThrow(() -> new OperationFailure("RECYCLE_ENTRY_MISSING", "回收记录不存在"));
-        if (!entry.active()) throw new OperationFailure("RECYCLE_ENTRY_INACTIVE", "回收记录已经恢复或清理");
+        var entry = recycleBin.find(operation.recycleBinEntryId())
+                .orElseThrow(() -> new OperationFailure("RECYCLE_ENTRY_MISSING", "file_op.error.recycle_entry_missing"));
+        if (!entry.active()) throw new OperationFailure("RECYCLE_ENTRY_INACTIVE", "file_op.error.recycle_entry_inactive");
         LibraryRoot root = root(entry.libraryRootId());
         Path source = internal(rootPath(root), entry.trashPath());
         Path target = pathPolicy.resolveTarget(rootPath(root), entry.originalPath());
         verifyFingerprint(source, entry.fingerprint());
-        if (Files.exists(target) || pathPolicy.hasCaseInsensitiveConflict(target)) throw new OperationFailure("TARGET_EXISTS", "原路径已有新文件，不能覆盖");
+        if (Files.exists(target) || pathPolicy.hasCaseInsensitiveConflict(target)) {
+            throw new OperationFailure("TARGET_EXISTS", "file_op.error.restore_target_exists");
+        }
         Files.createDirectories(target.getParent());
         moveWithoutOverwrite(source, target);
         try {
@@ -287,16 +354,17 @@ public class FileTransactionExecutor {
                 moveWithoutOverwrite(target, source);
             }
             books.updateFileStatus(file.id(), BookFileStatus.TRASHED);
-            throw new OperationFailure("RESTORE_ROLLED_BACK", "恢复记录未能提交，文件已移回回收站", exception);
+            throw new OperationFailure("RESTORE_ROLLED_BACK", "file_op.error.restore_rolled_back", exception);
         }
     }
 
     private String restoreVersion(ExecutionRecord operation, BookFile file) throws IOException {
-        var version = versions.find(operation.fileVersionId()).orElseThrow(() -> new OperationFailure("VERSION_MISSING", "文件版本不存在"));
+        var version = versions.find(operation.fileVersionId())
+                .orElseThrow(() -> new OperationFailure("VERSION_MISSING", "file_op.error.version_missing"));
         String expectedVersionPrefix = ".humite-versions/" + file.id() + "/";
         if (!version.bookFileId().equals(file.id()) || !version.libraryRootId().equals(file.libraryRootId())
                 || !InternalPaths.startsWith(version.versionPath(), expectedVersionPrefix)) {
-            throw new OperationFailure("VERSION_MISMATCH", "文件版本与当前书籍文件不匹配");
+            throw new OperationFailure("VERSION_MISMATCH", "file_op.error.version_mismatch");
         }
         LibraryRoot root = root(version.libraryRootId());
         pathPolicy.requireNoSymbolicLinks(rootPath(root), file.relativePath());
@@ -339,13 +407,14 @@ public class FileTransactionExecutor {
             books.updateFileLocation(file.id(), root.id(), file.relativePath(), normalized(file.relativePath()),
                     operation.expectedFingerprint(), attributes.size(),
                     attributes.lastModifiedTime().toInstant().atOffset(ZoneOffset.UTC));
-            throw new OperationFailure("VERSION_RESTORE_ROLLED_BACK", "版本恢复未能提交，当前文件已回滚", exception);
+            throw new OperationFailure("VERSION_RESTORE_ROLLED_BACK", "file_op.error.version_restore_rolled_back", exception);
         }
     }
 
     private String purge(ExecutionRecord operation, BookFile file) throws IOException {
-        var entry = recycleBin.find(operation.recycleBinEntryId()).orElseThrow(() -> new OperationFailure("RECYCLE_ENTRY_MISSING", "回收记录不存在"));
-        if (!entry.active()) throw new OperationFailure("RECYCLE_ENTRY_INACTIVE", "回收记录已经恢复或清理");
+        var entry = recycleBin.find(operation.recycleBinEntryId())
+                .orElseThrow(() -> new OperationFailure("RECYCLE_ENTRY_MISSING", "file_op.error.recycle_entry_missing"));
+        if (!entry.active()) throw new OperationFailure("RECYCLE_ENTRY_INACTIVE", "file_op.error.recycle_entry_inactive");
         LibraryRoot root = root(entry.libraryRootId());
         Path source = internal(rootPath(root), entry.trashPath());
         verifyFingerprint(source, entry.fingerprint());
@@ -369,7 +438,7 @@ public class FileTransactionExecutor {
             return result.fingerprint();
         } catch (Exception exception) {
             metadataWriter.restoreOriginal(operation.id(), file, root, source, result);
-            throw new OperationFailure("METADATA_WRITE_ROLLED_BACK", "元数据写回未能提交，原文件已恢复", exception);
+            throw new OperationFailure("METADATA_WRITE_ROLLED_BACK", "file_op.error.metadata_write_rolled_back", exception);
         }
     }
 
@@ -384,10 +453,10 @@ public class FileTransactionExecutor {
                 Thread.sleep(200);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                throw new OperationFailure("OPERATION_INTERRUPTED", "等待文件写租约时操作被中断", interrupted);
+                throw new OperationFailure("OPERATION_INTERRUPTED", "file_op.error.operation_interrupted", interrupted);
             }
         }
-        throw new OperationFailure("ACTIVE_LEASE_TIMEOUT", "等待阅读器释放文件超时");
+        throw new OperationFailure("ACTIVE_LEASE_TIMEOUT", "file_op.error.active_lease_timeout");
     }
 
     private void moveReplacingWithAtomicFallback(Path source, Path target) throws IOException {
@@ -403,7 +472,9 @@ public class FileTransactionExecutor {
     }
 
     private void verifyFingerprint(Path path, String expected) throws IOException {
-        if (!fingerprints.sha256(path).equals(expected)) throw new OperationFailure("SOURCE_CHANGED", "文件指纹与预期不一致");
+        if (!fingerprints.sha256(path).equals(expected)) {
+            throw new OperationFailure("SOURCE_CHANGED", "file_op.error.fingerprint_mismatch");
+        }
     }
 
     private void copyAndForce(Path source, Path target) throws IOException {
@@ -412,7 +483,7 @@ public class FileTransactionExecutor {
             long position = 0;
             while (position < input.size()) {
                 long transferred = input.transferTo(position, Math.min(16L * 1024 * 1024, input.size() - position), output);
-                if (transferred <= 0) throw new IOException("复制进度停滞");
+                if (transferred <= 0) throw new IOException(messages.get("file_op.error.copy_stalled"));
                 position += transferred;
             }
             output.force(true);
@@ -438,7 +509,7 @@ public class FileTransactionExecutor {
     }
 
     private LibraryRoot root(UUID id) {
-        return roots.findById(id).orElseThrow(() -> new OperationFailure("ROOT_MISSING", "书库根目录不存在"));
+        return roots.findById(id).orElseThrow(() -> new OperationFailure("ROOT_MISSING", "file_op.error.root_missing"));
     }
 
     private Path rootPath(LibraryRoot root) {
@@ -448,23 +519,29 @@ public class FileTransactionExecutor {
     private Path internal(Path root, String relative) throws IOException {
         Path canonical = root.toRealPath();
         Path result = canonical.resolve(relative).normalize();
-        if (!result.startsWith(canonical)) throw new OperationFailure("UNSAFE_INTERNAL_PATH", "内部路径越界");
+        if (!result.startsWith(canonical)) {
+            throw new OperationFailure("UNSAFE_INTERNAL_PATH", "file_op.error.unsafe_internal_path");
+        }
         if (Files.exists(result, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            if (Files.isSymbolicLink(result)) throw new OperationFailure("UNSAFE_INTERNAL_PATH", "内部路径不能是软链接");
+            if (Files.isSymbolicLink(result)) {
+                throw new OperationFailure("UNSAFE_INTERNAL_PATH", "file_op.error.unsafe_internal_symlink");
+            }
             Path real = result.toRealPath();
-            if (!real.startsWith(canonical)) throw new OperationFailure("UNSAFE_INTERNAL_PATH", "内部路径越界");
+            if (!real.startsWith(canonical)) {
+                throw new OperationFailure("UNSAFE_INTERNAL_PATH", "file_op.error.unsafe_internal_path");
+            }
             return real;
         }
         Path parent = result.getParent();
         while (parent != null && !Files.exists(parent, java.nio.file.LinkOption.NOFOLLOW_LINKS)) parent = parent.getParent();
         if (parent == null || Files.isSymbolicLink(parent) || !parent.toRealPath().startsWith(canonical)) {
-            throw new OperationFailure("UNSAFE_INTERNAL_PATH", "内部目录越过书库边界");
+            throw new OperationFailure("UNSAFE_INTERNAL_PATH", "file_op.error.unsafe_internal_dir");
         }
         return result;
     }
 
     private String relativeDisplay(String display, String rootName) {
-        if (display == null) throw new OperationFailure("TARGET_REQUIRED", "缺少目标路径");
+        if (display == null) throw new OperationFailure("TARGET_REQUIRED", "file_op.error.target_required");
         String prefix = rootName + "/";
         return display.startsWith(prefix) ? display.substring(prefix.length()) : display;
     }
@@ -473,14 +550,79 @@ public class FileTransactionExecutor {
         return relative.replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
     }
 
-    private String safeMessage(Exception exception) {
+    private Locale resolveExecutionLocale(ExecutionRecord operation) {
+        Locale activeFilter = HumiteLocaleFilter.activeLocale();
+        if (activeFilter != null) {
+            return toSupportedLocale(activeFilter);
+        }
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes) {
+            return messages.currentLocale();
+        }
+        LocaleContext context = LocaleContextHolder.getLocaleContext();
+        if (context != null && context.getLocale() != null) {
+            return toSupportedLocale(context.getLocale());
+        }
+        if (users != null && operation != null && operation.requestedBy() != null) {
+            try {
+                var user = users.findById(operation.requestedBy());
+                if (user.isPresent()) {
+                    Locale userLocale = RequestLocaleResolver.normalizeCanonicalTag(user.get().preferredLanguage());
+                    if (userLocale != null) {
+                        return userLocale;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Fail open to site default.
+            }
+        }
+        if (siteSettings != null) {
+            try {
+                SiteSettingsService.Settings current = siteSettings.current();
+                if (current != null) {
+                    Locale siteLocale = RequestLocaleResolver.normalizeCanonicalTag(current.defaultLanguage());
+                    if (siteLocale != null) {
+                        return siteLocale;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Fail open to zh-CN.
+            }
+        }
+        return RequestLocaleResolver.ZH_CN;
+    }
+
+    private static Locale toSupportedLocale(Locale locale) {
+        if (locale != null && RequestLocaleResolver.EN.getLanguage().equalsIgnoreCase(locale.getLanguage())) {
+            return RequestLocaleResolver.EN;
+        }
+        return RequestLocaleResolver.ZH_CN;
+    }
+
+    private String safeMessage(Exception exception, Locale locale) {
+        if (exception instanceof OperationFailure failure && failure.messageKey != null) {
+            return messages.get(locale, failure.messageKey, failure.messageArgs);
+        }
+        if (exception instanceof ApiException api && api.messageKey() != null) {
+            return messages.get(locale, api.messageKey(), api.messageArgs());
+        }
         String message = exception.getMessage();
         return message == null ? exception.getClass().getSimpleName() : message.substring(0, Math.min(message.length(), 2000));
     }
 
     private static final class OperationFailure extends RuntimeException {
         private final String code;
-        private OperationFailure(String code, String message) { super(message); this.code = code; }
-        private OperationFailure(String code, String message, Throwable cause) { super(message, cause); this.code = code; }
+        private final String messageKey;
+        private final Object[] messageArgs;
+
+        private OperationFailure(String code, String messageKey) {
+            this(code, messageKey, (Throwable) null);
+        }
+
+        private OperationFailure(String code, String messageKey, Throwable cause) {
+            super(HumiteMessages.defaultInstance().get(messageKey), cause);
+            this.code = code;
+            this.messageKey = messageKey;
+            this.messageArgs = new Object[0];
+        }
     }
 }

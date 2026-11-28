@@ -6,9 +6,9 @@ import { tokens } from "../theme/tokens";
 
 // 空集合共用知识图谱采用的 Ant Design 空态插图。
 /** Reuse the knowledge graph's Ant Design illustration across empty collections. */
-export function EmptyStateIllustration({ compact = false }: { compact?: boolean }) {
+export function EmptyStateIllustration({ compact = false, height }: { compact?: boolean; height?: number }) {
   return <Empty image={Empty.PRESENTED_IMAGE_DEFAULT} description={false} style={{ margin: 0 }}
-    styles={{ image: { height: compact ? tokens.spacing[10] : tokens.spacing[24], marginBottom: 0 } }} />;
+    styles={{ image: { height: height ?? (compact ? tokens.spacing[10] : tokens.spacing[24]), marginBottom: 0 } }} />;
 }
 
 export function EmptyState({ title, action, compact = false, padded = true }: {

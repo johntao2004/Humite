@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { CollectionsBookmarkOutlined, DescriptionOutlined, LibraryBooksOutlined } from "@/ui/icons";
+import { I18nProvider } from "../i18n/I18nContext";
 import { MobileBottomNav, type MobileBottomNavItem } from "./MobileBottomNav";
 
 function LocationProbe() {
@@ -49,5 +50,17 @@ describe("MobileBottomNav", () => {
     expect(screen.getByTestId("current-location")).toHaveTextContent("/library");
     fireEvent.click(screen.getByRole("link", { name: "书单" }));
     expect(screen.getByTestId("current-location")).toHaveTextContent("/booklists");
+  });
+
+  it("localizes the navigation landmark aria-label in English", () => {
+    render(
+      <MemoryRouter initialEntries={["/library"]}>
+        <I18nProvider forcedLocale="en">
+          <MobileBottomNav items={sampleItems} />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("navigation", { name: "Bottom navigation" })).toBeInTheDocument();
   });
 });

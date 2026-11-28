@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookmarkIsVisible, bookmarkTocIndex, compareBookmarkLocators } from "./reader-bookmarks";
+import { bookmarkIsVisible, bookmarkLabel, bookmarkTocIndex, compareBookmarkLocators } from "./reader-bookmarks";
 
 const toc = [
   { href: "article.xhtml#one", label: "第一点", depth: 0, locator: "epubcfi(/6/2!/4/2/2)" },
@@ -29,5 +29,14 @@ describe("private reader bookmark positions", () => {
       { href: "pdf:page=1", label: "第一章", depth: 0 },
       { href: "pdf:page=5", label: "第二章", depth: 0 },
     ])).toBe(1);
+  });
+
+  it("formats bookmark labels in both zh-CN and en", () => {
+    expect(bookmarkLabel("pdf:page=3", 0, "zh-CN")).toBe("第 3 页");
+    expect(bookmarkLabel("pdf:page=3&offset=1", 0, "zh-CN")).toBe("第 3 页 · 分页 2");
+    expect(bookmarkLabel("epubcfi(/6/2!/4)", 2, "zh-CN")).toBe("书签 3");
+    expect(bookmarkLabel("pdf:page=3", 0, "en")).toBe("Page 3");
+    expect(bookmarkLabel("pdf:page=3&offset=1", 0, "en")).toBe("Page 3 · Section 2");
+    expect(bookmarkLabel("epubcfi(/6/2!/4)", 2, "en")).toBe("Bookmark 3");
   });
 });

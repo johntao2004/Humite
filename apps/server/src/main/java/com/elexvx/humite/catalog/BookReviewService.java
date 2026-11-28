@@ -59,27 +59,29 @@ public class BookReviewService {
         var updated = reviews.update(id, user.id(), revision, title, markdown, selectedVisibility);
         if (updated.isPresent()) return updated.get();
         if (!reviews.ownedBy(id, user.id())) throw notFound();
-        throw ApiException.conflict("REVISION_CONFLICT", "读后长文已在其他页面更新，请刷新后重试。");
+        throw ApiException.localizedConflict("REVISION_CONFLICT", "error.review.revision_conflict");
     }
 
     private void requireBook(UUID bookId) {
-        if (bookId == null || !books.exists(bookId)) throw ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。");
+        if (bookId == null || !books.exists(bookId)) {
+            throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found");
+        }
     }
 
     private com.elexvx.humite.users.HumiteUser actor(Principal principal) {
-        if (principal == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (principal == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required");
         return users.findByUsername(principal.getName())
-                .orElseThrow(() -> ApiException.forbidden("AUTH_REQUIRED", "请先登录。"));
+                .orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required"));
     }
 
     private void validate(String title, String markdown) {
         if (title == null || title.isBlank() || title.length() > 200)
-            throw ApiException.badRequest("REVIEW_TITLE_INVALID", "标题不能为空且不能超过 200 个字符。");
+            throw ApiException.localizedBadRequest("REVIEW_TITLE_INVALID", "error.review.title_invalid");
         if (markdown == null || markdown.isBlank() || markdown.length() > 500_000)
-            throw ApiException.badRequest("REVIEW_MARKDOWN_INVALID", "Markdown 正文不能为空且不能超过 500000 个字符。");
+            throw ApiException.localizedBadRequest("REVIEW_MARKDOWN_INVALID", "error.review.markdown_invalid");
     }
 
     private ApiException notFound() {
-        return ApiException.notFound("BOOK_REVIEW_NOT_FOUND", "读后长文不存在或无权访问。");
+        return ApiException.localizedNotFound("BOOK_REVIEW_NOT_FOUND", "error.review.not_found");
     }
 }

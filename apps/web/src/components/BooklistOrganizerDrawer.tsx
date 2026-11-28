@@ -22,7 +22,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState, type ChangeEvent, type DragEvent } from "react";
 import { api } from "../api/client";
 import type { BooklistDetail, BrowseBook } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
+
+type ErrorState = { kind: "raw"; message: string } | { kind: "fallback" } | null;
 
 async function loadAllBooklistBooks(id: string): Promise<BrowseBook[]> {
   const items: BrowseBook[] = [];
@@ -41,19 +44,20 @@ export function BooklistOrganizerDrawer({ open, booklist, onClose, onChanged }: 
   onClose: () => void;
   onChanged: (booklist: BooklistDetail, message: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [ordered, setOrdered] = useState<BrowseBook[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<ErrorState>(null);
   const currentQuery = useQuery({
-    queryKey: ["booklist-books", booklist.id, "organizer"],
+    queryKey: ["booklist-books", booklist.id, "organizer", locale],
     queryFn: () => loadAllBooklistBooks(booklist.id),
     enabled: open,
   });
   const sourceQuery = useQuery({
-    queryKey: ["books", "booklist-source", deferredQuery],
+    queryKey: ["books", "booklist-source", deferredQuery, locale],
     queryFn: () => api.listBooks({ q: deferredQuery.trim() || undefined, sort: "title", limit: 100 }),
     enabled: open,
   });
@@ -64,6 +68,12 @@ export function BooklistOrganizerDrawer({ open, booklist, onClose, onChanged }: 
 
   const currentIds = useMemo(() => new Set(ordered.map((book) => book.id)), [ordered]);
   const candidates = sourceQuery.data?.items.filter((book) => !currentIds.has(book.id)) ?? [];
+
+  const error = errorState?.kind === "raw"
+    ? errorState.message
+    : errorState?.kind === "fallback"
+      ? t("catalog.booklists.organizer.actionFailed")
+      : "";
 
   const refresh = async () => {
     await Promise.all([
@@ -77,14 +87,14 @@ export function BooklistOrganizerDrawer({ open, booklist, onClose, onChanged }: 
     const previous = ordered;
     setOrdered(next);
     setBusyId("order");
-    setError("");
+    setErrorState(null);
     try {
       const result = await api.reorderBooklistBooks(booklist.id, next.map((book) => book.id), booklist.revision);
-      onChanged(result, "书单顺序已保存");
+      onChanged(result, t("catalog.booklists.organizer.orderSaved"));
       await refresh();
     } catch (reason) {
       setOrdered(previous);
-      setError(errorMessage(reason));
+      setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "fallback" });
     } finally {
       setBusyId(null);
     }
@@ -102,13 +112,13 @@ export function BooklistOrganizerDrawer({ open, booklist, onClose, onChanged }: 
 
   const add = async (bookId: string, title: string) => {
     setBusyId(bookId);
-    setError("");
+    setErrorState(null);
     try {
       const result = await api.addBooklistBooks(booklist.id, [bookId], booklist.revision);
-      onChanged(result, `已将《${title}》加入书单`);
+      onChanged(result, t("catalog.booklists.organizer.addedNotice", { title }));
       await refresh();
     } catch (reason) {
-      setError(errorMessage(reason));
+      setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "fallback" });
     } finally {
       setBusyId(null);
     }
@@ -116,27 +126,27 @@ export function BooklistOrganizerDrawer({ open, booklist, onClose, onChanged }: 
 
   const remove = async (book: BrowseBook) => {
     setBusyId(book.id);
-    setError("");
+    setErrorState(null);
     try {
       const result = await api.removeBooklistBook(booklist.id, book.id, booklist.revision);
-      onChanged(result, `已将《${book.title}》移出书单；原书未删除`);
+      onChanged(result, t("catalog.booklists.organizer.removedNotice", { title: book.title }));
       setOrdered((current) => current.filter((candidate) => candidate.id !== book.id));
       await refresh();
     } catch (reason) {
-      setError(errorMessage(reason));
+      setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "fallback" });
     } finally {
       setBusyId(null);
     }
   };
 
   return (
-    <Drawer anchor="right" title={`整理书单 · ${booklist.title}`} closeLabel="关闭整理书单" open={open} onClose={busyId ? undefined : onClose} slotProps={{ paper: { sx: { width: { xs: "100%", md: 960 }, maxWidth: "100vw" } } }}>
+    <Drawer anchor="right" title={t("catalog.booklists.organizer.title", { title: booklist.title })} closeLabel={t("catalog.booklists.organizer.closeLabel")} open={open} onClose={busyId ? undefined : onClose} slotProps={{ paper: { sx: { width: { xs: "100%", md: 960 }, maxWidth: "100vw" } } }}>
       <Stack sx={{ minHeight: "100%", p: { xs: `${tokens.spacing[4]}px`, sm: `${tokens.spacing[6]}px` }, gap: `${tokens.spacing[5]}px` }}>
         {error ? <Alert severity="error">{error}</Alert> : null}
-        {booklist.visibility === "PUBLIC" ? <Alert severity="info">这个书单已公开，只能加入公共书目池中的书籍。</Alert> : null}
+        {booklist.visibility === "PUBLIC" ? <Alert severity="info">{t("catalog.booklists.organizer.publicNotice")}</Alert> : null}
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0, .9fr) minmax(0, 1.1fr)" }, gap: `${tokens.spacing[8]}px`, alignItems: "start" }}>
           <Box component="section" aria-labelledby="current-booklist-heading">
-            <Stack direction="row" sx={{ alignItems: "center", minHeight: tokens.layout.touchTarget, mb: `${tokens.spacing[3]}px` }}><Typography id="current-booklist-heading" variant="h5">当前顺序</Typography></Stack>
+            <Stack direction="row" sx={{ alignItems: "center", minHeight: tokens.layout.touchTarget, mb: `${tokens.spacing[3]}px` }}><Typography id="current-booklist-heading" variant="h5">{t("catalog.booklists.organizer.currentOrder")}</Typography></Stack>
             {currentQuery.isPending ? <Stack sx={{ alignItems: "center", py: `${tokens.spacing[10]}px` }}><CircularProgress /></Stack> : ordered.length ? (
               <List role="list" sx={{ p: 0, border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px`, overflow: "hidden" }}>
                 {ordered.map((book, index) => (
@@ -154,36 +164,32 @@ export function BooklistOrganizerDrawer({ open, booklist, onClose, onChanged }: 
                     <BookCover src={book.coverUrl} alt="" sx={{ width: `${tokens.spacing[10]}px` }} />
                     <ListItemText primary={book.title} secondary={book.author} sx={{ minWidth: 0 }} />
                     <Stack direction="row" spacing={0} sx={{ gridColumn: { xs: "1 / -1", sm: "auto" }, justifySelf: "end", flexShrink: 0 }}>
-                      <Tooltip title="移出书单"><span><IconButton size="small" color="error" disabled={Boolean(busyId)} onClick={() => void remove(book)} aria-label={`移出 ${book.title}`}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>
+                      <Tooltip title={t("catalog.booklists.organizer.removeTooltip")}><span><IconButton size="small" color="error" disabled={Boolean(busyId)} onClick={() => void remove(book)} aria-label={t("catalog.booklists.organizer.removeAriaLabel", { title: book.title })}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>
                     </Stack>
                   </ListItem>
                 ))}
               </List>
-            ) : <EmptyState compact title="书单中暂无书籍" />}
+            ) : <EmptyState compact title={t("catalog.booklists.organizer.emptyCurrent")} />}
           </Box>
           <Stack component="aside" sx={{ gap: `${tokens.spacing[3]}px`, position: { md: "sticky" }, top: `${tokens.spacing[6]}px` }}>
             <Stack sx={{ gap: `${tokens.spacing[3]}px` }}>
               <Stack direction="row" sx={{ alignItems: "center", minHeight: tokens.layout.touchTarget }}>
-                <Typography variant="h5">加入藏书</Typography>
+                <Typography variant="h5">{t("catalog.booklists.organizer.addBooksHeading")}</Typography>
               </Stack>
-              <TextField fullWidth aria-label="搜索书名或作者" placeholder="搜索书名或作者" value={query} onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} />
+              <TextField fullWidth aria-label={t("catalog.booklists.organizer.searchPlaceholder")} placeholder={t("catalog.booklists.organizer.searchPlaceholder")} value={query} onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} />
             </Stack>
             {sourceQuery.isPending ? <Stack sx={{ alignItems: "center", py: `${tokens.spacing[8]}px` }}><CircularProgress size={24} /></Stack> : candidates.length ? (
               <List sx={{ p: 0, maxHeight: { md: "62vh" }, overflowY: "auto", border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px` }}>
                 {candidates.map((book, index) => (
-                  <ListItem key={book.id} divider={index < candidates.length - 1} secondaryAction={<Button size="small" disabled={Boolean(busyId)} onClick={() => void add(book.id, book.title)}>加入</Button>}>
+                  <ListItem key={book.id} divider={index < candidates.length - 1} secondaryAction={<Button size="small" disabled={Boolean(busyId)} onClick={() => void add(book.id, book.title)}>{t("catalog.booklists.organizer.addButton")}</Button>}>
                     <ListItemText primary={book.title} secondary={book.author} />
                   </ListItem>
                 ))}
               </List>
-            ) : <EmptyState compact title="暂无可添加的书籍" />}
+            ) : <EmptyState compact title={t("catalog.booklists.organizer.emptyCandidates")} />}
           </Stack>
         </Box>
       </Stack>
     </Drawer>
   );
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "操作失败，请重试";
 }

@@ -4,6 +4,8 @@ import static com.elexvx.humite.ingestion.upload.BookUploadModels.MetadataCandid
 import static com.elexvx.humite.ingestion.upload.BookUploadModels.MetadataDraft;
 import static com.elexvx.humite.ingestion.upload.BookUploadModels.MetadataSource;
 
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.RequestLocaleResolver;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -31,6 +33,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -56,17 +59,30 @@ public class WikidataMetadataProvider {
     private final BookUploadRepository uploads;
     private final ObjectMapper json;
     private final HttpClient http;
+    private final HumiteMessages messages;
 
-    @Autowired
     public WikidataMetadataProvider(BookUploadRepository uploads, ObjectMapper json) {
         this(uploads, json, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
-                .followRedirects(HttpClient.Redirect.NEVER).build());
+                .followRedirects(HttpClient.Redirect.NEVER).build(), (HumiteMessages) null);
+    }
+
+    @Autowired
+    public WikidataMetadataProvider(BookUploadRepository uploads, ObjectMapper json,
+                                    ObjectProvider<HumiteMessages> messagesProvider) {
+        this(uploads, json, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+                .followRedirects(HttpClient.Redirect.NEVER).build(),
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
     }
 
     WikidataMetadataProvider(BookUploadRepository uploads, ObjectMapper json, HttpClient http) {
+        this(uploads, json, http, (HumiteMessages) null);
+    }
+
+    WikidataMetadataProvider(BookUploadRepository uploads, ObjectMapper json, HttpClient http, HumiteMessages messages) {
         this.uploads = uploads;
         this.json = json;
         this.http = http;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
     }
 
     /**
@@ -79,10 +95,11 @@ public class WikidataMetadataProvider {
     /** Returns partial candidates together with a safe, actionable provider error when a lookup fails. */
     public SearchResult searchWithErrors(MetadataDraft draft, boolean refresh) {
         if (draft == null) return new SearchResult(List.of(), null);
+        Locale locale = messages.currentLocale();
         String isbn = normalizedIsbn(draft.isbn());
         String title = clean(draft.title());
         if (!validIsbn(isbn) && title.isBlank()) return new SearchResult(List.of(), null);
-        String cacheHash = cacheHash(draft);
+        String cacheHash = cacheHash(draft, locale);
         if (!refresh) {
             List<MetadataCandidate> cached = readCache(cacheHash);
             if (cached != null) return new SearchResult(cached, null);
@@ -99,9 +116,7 @@ public class WikidataMetadataProvider {
         }
 
         if (failure != FailureKind.RATE_LIMITED && itemIds.isEmpty() && !title.isBlank()) {
-            String author = draft.authors() == null ? "" : draft.authors().stream()
-                    .filter(value -> value != null && !value.isBlank() && !"未知作者".equals(value.strip()))
-                    .findFirst().orElse("").strip();
+            String author = firstMeaningfulAuthor(draft.authors());
             String language = containsHan(title) ? "zh" : "en";
             String search = author.isBlank() ? title : title + " " + author;
             try {
@@ -115,7 +130,7 @@ public class WikidataMetadataProvider {
         List<MetadataCandidate> candidates = List.of();
         if (!itemIds.isEmpty() && failure != FailureKind.RATE_LIMITED) {
             try {
-                CandidateLoad loaded = loadCandidates(itemIds.stream().limit(MAX_CANDIDATES).toList(), draft);
+                CandidateLoad loaded = loadCandidates(itemIds.stream().limit(MAX_CANDIDATES).toList(), draft, locale);
                 candidates = loaded.candidates();
                 failure = merge(failure, loaded.failure());
             } catch (ProviderAccessException exception) {
@@ -124,14 +139,12 @@ public class WikidataMetadataProvider {
             }
         }
         if (candidates.isEmpty() && failure == FailureKind.NONE && !title.isBlank()) {
-            String author = draft.authors() == null ? "" : draft.authors().stream()
-                    .filter(value -> value != null && !value.isBlank() && !"未知作者".equals(value.strip()))
-                    .findFirst().orElse("").strip();
+            String author = firstMeaningfulAuthor(draft.authors());
             if (!author.isBlank()) {
                 try {
                     List<String> titleOnlyIds = searchEntities(title, containsHan(title) ? "zh" : "en");
                     if (!titleOnlyIds.isEmpty()) {
-                        CandidateLoad loaded = loadCandidates(titleOnlyIds, draft);
+                        CandidateLoad loaded = loadCandidates(titleOnlyIds, draft, locale);
                         candidates = loaded.candidates();
                         failure = merge(failure, loaded.failure());
                     }
@@ -142,7 +155,7 @@ public class WikidataMetadataProvider {
             }
         }
         if (failure == FailureKind.NONE) cache(cacheHash, candidates);
-        return new SearchResult(candidates, failureDetail(failure, !candidates.isEmpty()));
+        return new SearchResult(candidates, failureDetail(failure, !candidates.isEmpty(), locale));
     }
 
     private List<String> searchIsbn(String isbn) throws ProviderAccessException {
@@ -170,7 +183,7 @@ public class WikidataMetadataProvider {
         return List.copyOf(ids);
     }
 
-    private CandidateLoad loadCandidates(List<String> requestedIds, MetadataDraft draft) throws ProviderAccessException {
+    private CandidateLoad loadCandidates(List<String> requestedIds, MetadataDraft draft, Locale locale) throws ProviderAccessException {
         Map<String, JsonNode> entities = getEntities(requestedIds, true);
         LinkedHashSet<String> referenceIds = new LinkedHashSet<>();
         FailureKind failure = FailureKind.NONE;
@@ -200,14 +213,14 @@ public class WikidataMetadataProvider {
         for (String id : requestedIds) {
             JsonNode entity = entities.get(id);
             if (entity == null || !isBookOrEdition(entity)) continue;
-            String title = label(entity);
+            String title = label(entity, locale);
             if (blank(title)) title = monolingualClaim(entity, "P1476");
             if (blank(title)) continue;
 
-            List<String> authors = labels(entity, "P50", entities);
-            List<String> tags = labels(entity, "P921", entities).stream().limit(20).toList();
-            String publisher = first(labels(entity, "P123", entities));
-            String language = first(labels(entity, "P407", entities));
+            List<String> authors = labels(entity, "P50", entities, locale);
+            List<String> tags = labels(entity, "P921", entities, locale).stream().limit(20).toList();
+            String publisher = first(labels(entity, "P123", entities, locale));
+            String language = first(labels(entity, "P407", entities, locale));
             String isbn = first(nonBlank(claimStrings(entity, "P212")));
             if (blank(isbn)) isbn = first(nonBlank(claimStrings(entity, "P957")));
             String edition = first(nonBlank(claimStrings(entity, "P393")));
@@ -215,10 +228,15 @@ public class WikidataMetadataProvider {
             boolean exactIsbn = !normalizedIsbn(draft.isbn()).isBlank()
                     && normalizedIsbn(draft.isbn()).equals(normalizedIsbn(isbn));
             String sourceUrl = "https://www.wikidata.org/wiki/" + id;
+            String matchReason = messages.get(
+                    locale,
+                    exactIsbn
+                            ? "ingestion.wikidata.match_reason.isbn_exact"
+                            : "ingestion.wikidata.match_reason.book_or_edition");
             candidates.add(new MetadataCandidate("wikidata:" + id, MetadataSource.WIKIDATA, "Wikidata",
                     title, monolingualClaim(entity, "P1680"), authors, publisher, published, isbn,
                     null, tags, null, exactIsbn ? 0.98 : null,
-                    exactIsbn ? "ISBN exact match" : "Wikidata book or edition match", true,
+                    matchReason, true,
                     edition, language, sourceUrl));
             if (candidates.size() == MAX_CANDIDATES) break;
         }
@@ -289,12 +307,12 @@ public class WikidataMetadataProvider {
         }
     }
 
-    private List<String> labels(JsonNode entity, String property, Map<String, JsonNode> entities) {
+    private List<String> labels(JsonNode entity, String property, Map<String, JsonNode> entities, Locale locale) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
         for (JsonNode value : claimValues(entity, property)) {
             String id = itemId(value.path("id").asText());
             JsonNode referenced = id == null ? null : entities.get(id);
-            String name = referenced == null ? null : label(referenced);
+            String name = referenced == null ? null : label(referenced, locale);
             if (!blank(name)) result.add(name);
         }
         return List.copyOf(result);
@@ -357,13 +375,28 @@ public class WikidataMetadataProvider {
         return matcher.group(1) + "-" + matcher.group(2) + "-" + matcher.group(3);
     }
 
-    private String label(JsonNode entity) {
+    private String label(JsonNode entity, Locale locale) {
         JsonNode labels = entity.path("labels");
-        for (String language : List.of("zh", "zh-cn", "zh-hans", "en")) {
+        List<String> order = RequestLocaleResolver.EN.getLanguage().equalsIgnoreCase(locale.getLanguage())
+                ? List.of("en", "zh", "zh-cn", "zh-hans")
+                : List.of("zh", "zh-cn", "zh-hans", "en");
+        for (String language : order) {
             String value = labels.path(language).path("value").asText(null);
             if (!blank(value)) return value.strip();
         }
         return null;
+    }
+
+    private String firstMeaningfulAuthor(List<String> authors) {
+        if (authors == null || authors.isEmpty()) {
+            return "";
+        }
+        return authors.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .map(String::strip)
+                .filter(value -> !"未知作者".equals(value) && !"Unknown Author".equalsIgnoreCase(value))
+                .findFirst()
+                .orElse("");
     }
 
     private String itemId(String value) {
@@ -386,8 +419,9 @@ public class WikidataMetadataProvider {
         return isbn == null ? "" : isbn.toUpperCase(Locale.ROOT).replaceAll("[^0-9X]", "");
     }
 
-    private String cacheHash(MetadataDraft draft) {
-        String value = "wikidata-match-v2\nISBN=" + normalizedIsbn(draft.isbn()) + "\nTITLE=" + clean(draft.title()).toLowerCase(Locale.ROOT)
+    private String cacheHash(MetadataDraft draft, Locale locale) {
+        String value = "wikidata-match-v2\nLOCALE=" + RequestLocaleResolver.toCanonicalTag(locale)
+                + "\nISBN=" + normalizedIsbn(draft.isbn()) + "\nTITLE=" + clean(draft.title()).toLowerCase(Locale.ROOT)
                 + "\nAUTHORS=" + (draft.authors() == null ? "" : String.join("|", draft.authors()));
         try {
             return "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
@@ -422,16 +456,16 @@ public class WikidataMetadataProvider {
         return FailureKind.NONE;
     }
 
-    private String failureDetail(FailureKind failure, boolean hasCandidates) {
+    private String failureDetail(FailureKind failure, boolean hasCandidates, Locale locale) {
         if (failure == FailureKind.NONE) return null;
         String detail = switch (failure) {
-            case RATE_LIMITED -> "Wikidata 请求受到限制，请稍后重试。";
-            case TIMEOUT -> "Wikidata 查询超时，请检查网络后稍后重试。";
-            case INTERRUPTED -> "Wikidata 查询已中断，可稍后重试。";
-            case UNAVAILABLE -> "Wikidata 暂时不可用，请检查网络后重试。";
+            case RATE_LIMITED -> messages.get(locale, "error.wikidata.rate_limited");
+            case TIMEOUT -> messages.get(locale, "error.wikidata.timeout");
+            case INTERRUPTED -> messages.get(locale, "error.wikidata.interrupted");
+            case UNAVAILABLE -> messages.get(locale, "error.wikidata.unavailable");
             case NONE -> null;
         };
-        return hasCandidates ? detail + " 已找到的候选仍可选择。" : detail;
+        return hasCandidates ? messages.get(locale, "ingestion.wikidata.candidates_still_selectable", detail) : detail;
     }
 
     public record SearchResult(List<MetadataCandidate> candidates, String errorDetail) {

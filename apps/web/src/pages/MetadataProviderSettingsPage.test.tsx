@@ -1,12 +1,27 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { defaultGrants } from "../auth/permissions";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
 import { TestProviders } from "../test/TestProviders";
 import { MetadataProviderSettingsPage } from "./MetadataProviderSettingsPage";
 import type { MetadataProviderSettings } from "../domain/types";
 
-vi.mock("../api/client", () => ({ api: { isDemo: true, getMetadataProviderSettings: vi.fn(), updateMetadataProviderSettings: vi.fn() } }));
+vi.mock("../api/client", () => ({
+  api: {
+    isDemo: true,
+    getMetadataProviderSettings: vi.fn(),
+    updateMetadataProviderSettings: vi.fn(),
+    updateLanguagePreference: vi.fn(async (preferredLanguage: "zh-CN" | "en" | null) => ({
+      id: "owner",
+      username: "owner",
+      displayName: "站点所有者",
+      role: "OWNER" as const,
+      mustChangePassword: false,
+      preferredLanguage,
+    })),
+  },
+}));
 
 const settings: MetadataProviderSettings = {
   providers: [
@@ -27,6 +42,11 @@ beforeEach(() => {
       enabled: input.providers.find((item) => item.id === provider.id)?.enabled ?? provider.enabled,
     })),
   }));
+});
+
+afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
 });
 
 it("auto-saves source switches immediately without sending source URLs or API credentials", async () => {
@@ -82,4 +102,39 @@ it("recovers a failed load through the explicit retry action", async () => {
   render(<TestProviders><MetadataProviderSettingsPage /></TestProviders>);
   fireEvent.click(await screen.findByRole("button", { name: "重试" }));
   expect(await screen.findByRole("switch", { name: "Open Library" })).toBeChecked();
+});
+
+it("localizes MetadataProviderSettingsPage chrome in English and refetches localized provider descriptions on locale switch", async () => {
+  vi.mocked(api.getMetadataProviderSettings)
+    .mockResolvedValueOnce({
+      providers: [
+        { id: "OPEN_LIBRARY", label: "Open Library", enabled: true, available: true, description: "公开书目", homepage: "https://openlibrary.org/" },
+        { id: "WIKIDATA", label: "Wikidata", enabled: false, available: false, description: "开放版本资料", homepage: "" },
+      ],
+    })
+    .mockResolvedValueOnce({
+      providers: [
+        { id: "OPEN_LIBRARY", label: "Open Library", enabled: true, available: true, description: "Query works and editions by ISBN, title, and author.", homepage: "https://openlibrary.org/" },
+        { id: "WIKIDATA", label: "Wikidata", enabled: false, available: false, description: "Query open bibliographic editions and publishing metadata.", homepage: "" },
+      ],
+    });
+
+  render(
+    <TestProviders locale="zh-CN">
+      <SiteLanguageMenu />
+      <MetadataProviderSettingsPage />
+    </TestProviders>,
+  );
+
+  expect(await screen.findByText("公开书目")).toBeInTheDocument();
+  expect(screen.getByText("该来源当前不可用。")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+  expect(await screen.findByRole("heading", { name: "Metadata Sources" })).toBeInTheDocument();
+  expect(await screen.findByText("Query works and editions by ISBN, title, and author.")).toBeInTheDocument();
+  expect(screen.getByText("This source is currently unavailable.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "View Source" })).toBeInTheDocument();
+  expect(api.getMetadataProviderSettings).toHaveBeenCalledTimes(2);
 });

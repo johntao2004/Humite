@@ -62,7 +62,8 @@ public class ReadingController {
     @PutMapping("/position")
     ReadingRepository.ReadingPosition savePosition(@PathVariable UUID bookId, @Valid @RequestBody PositionRequest input,
                                                     Principal principal) {
-        books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        books.findPreferredFile(bookId)
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         return positions.save(userId(principal), bookId, input.locator(), input.progress(), input.deviceId());
     }
 
@@ -70,7 +71,8 @@ public class ReadingController {
     ReadingRepository.WeeklyReadingStats addReadingTime(@PathVariable UUID bookId,
                                                         @Valid @RequestBody ReadingTimeRequest input,
                                                         Principal principal) {
-        books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        books.findPreferredFile(bookId)
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         UUID userId = userId(principal);
         positions.addReadingTime(userId, bookId, LocalDate.now(), input.seconds());
         return positions.weeklyStats(userId, LocalDate.now());
@@ -97,7 +99,8 @@ public class ReadingController {
 
     private void streamContent(UUID bookId, String range, HttpServletRequest request,
                                HttpServletResponse response, boolean attachment) throws Exception {
-        var file = books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不存在。"));
+        var file = books.findPreferredFile(bookId)
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.reading.book_file_not_found"));
         String holder = "http:" + request.getSession().getId() + ":" + UUID.randomUUID();
         var lease = leases.acquireRead(file.id(), holder, Duration.ofMinutes(15));
         Path path;

@@ -1,7 +1,13 @@
-import { type ReactNode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { type ReactNode, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
+import { setActiveLocale } from "../i18n/active-locale";
+import { I18nProvider } from "../i18n/I18nContext";
+import type { AppLocale } from "../i18n/types";
+import { HumiteThemeProvider } from "../theme/HumiteThemeProvider";
 import { TestProviders } from "../test/TestProviders";
 import { VaultPage } from "./VaultPage";
 import { vaultApi } from "../features/vault/api";
@@ -29,7 +35,10 @@ beforeEach(() => {
   vi.spyOn(deviceKeys, "remember").mockResolvedValue(undefined);
   vi.spyOn(deviceKeys, "restore").mockResolvedValue(null);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setActiveLocale("zh-CN");
+});
 const show = () => render(<TestProviders><VaultPage /></TestProviders>);
 
 it("opens directly after 2FA without device storage or a separate password", async () => {
@@ -129,4 +138,86 @@ it("wipes a delayed legacy-device restoration without decrypting or migrating af
   const master = new Uint8Array(32).fill(17); finish({ master });
   await waitFor(() => expect([...master].every(byte => byte === 0)).toBe(true));
   expect(files.unlockObjects).not.toHaveBeenCalled(); expect(vaultApi.migrateKey).not.toHaveBeenCalled();
+});
+
+it("localizes vault page header, empty catalog, and upload controls in English", async () => {
+  render(<TestProviders locale="en"><VaultPage /></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "Vault" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Lock Vault" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Upload Book" })).toBeInTheDocument();
+  expect(await screen.findByText("No encrypted books yet")).toBeVisible();
+});
+
+it("preserves unlocked state and master key without re-opening on live locale switch", async () => {
+  function LiveVaultHarness() {
+    const [locale, setLocale] = useState<AppLocale>("zh-CN");
+    const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }));
+    return (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <I18nProvider forcedLocale={locale}>
+            <HumiteThemeProvider>
+              <button type="button" onClick={() => setLocale("en")}>Switch to English</button>
+              <VaultPage />
+            </HumiteThemeProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  const page = render(<LiveVaultHarness />);
+  expect(await screen.findByText("还没有加密书籍")).toBeVisible();
+  expect(vaultApi.open).toHaveBeenCalledTimes(1);
+  expect(files.unlockObjects).toHaveBeenCalledTimes(1);
+  const master = vi.mocked(files.unlockObjects).mock.calls[0][0];
+  expect([...master].every(byte => byte === 19)).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch to English" }));
+
+  expect(await screen.findByRole("heading", { name: "Vault" })).toBeInTheDocument();
+  expect(screen.getByText("No encrypted books yet")).toBeVisible();
+  expect(vaultApi.open).toHaveBeenCalledTimes(1);
+  expect(files.unlockObjects).toHaveBeenCalledTimes(1);
+  expect([...master].every(byte => byte === 19)).toBe(true);
+
+  page.unmount();
+  expect([...master].every(byte => byte === 0)).toBe(true);
+});
+
+it("unmounts cancelled delete confirmation portal without motion:false before live locale switch", async () => {
+  vi.spyOn(files, "unlockObjects").mockResolvedValue([{
+    id: "vault-book", manifest: "sealed", state: "sealed", revision: 1, chunk_count: 1,
+    metadata: { version: 1, title: "Vault Book", format: "PDF", size: 5, chunks: 1 },
+    reading: emptyReading(),
+  }]);
+  function LocaleWrapper() {
+    const [locale, setLocale] = useState<AppLocale>("zh-CN");
+    const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }));
+    return (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <I18nProvider forcedLocale={locale}>
+            <HumiteThemeProvider>
+              <button type="button" onClick={() => setLocale("en")}>Switch to English</button>
+              <VaultPage />
+            </HumiteThemeProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+  render(<LocaleWrapper />);
+  fireEvent.click(await screen.findByRole("button", { name: "Vault Book更多操作" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "永久删除" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: /取\s*消/ }));
+  await waitFor(() => expect(document.body.querySelectorAll(".ant-modal-root")).toHaveLength(0));
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch to English" }));
+  await waitFor(() => {
+    expect(screen.getByRole("heading", { name: "Vault" })).toBeInTheDocument();
+    expect(document.body.querySelectorAll(".ant-modal-root")).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+  });
 });

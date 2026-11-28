@@ -20,6 +20,7 @@ import { Link } from "react-router-dom";
 import type { BooklistSummary, BooklistVisibility, BrowseBook } from "../domain/types";
 import { ArticleCollectionPreview } from "../features/article-collections/ArticleCollectionPreview";
 import type { ArticleCollectionSummary } from "../features/article-collections/api";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 
 export function CoverMosaic({ books, label }: { books: BrowseBook[]; label: string; compact?: boolean }) {
@@ -79,15 +80,20 @@ export function CoverMosaic({ books, label }: { books: BrowseBook[]; label: stri
 }
 
 export function VisibilityChip({ visibility, size = "small" }: { visibility: BooklistVisibility; size?: "small" | "medium" }) {
+  const { t } = useI18n();
   const config = {
-    PRIVATE: { label: "仅自己", icon: <LockOutlined /> },
-    MEMBERS: { label: "家庭成员", icon: <PeopleAltOutlined /> },
-    PUBLIC: { label: "公开", icon: <PublicOutlined /> },
+    PRIVATE: { label: t("catalog.booklists.visibility.PRIVATE"), icon: <LockOutlined /> },
+    MEMBERS: { label: t("catalog.booklists.visibility.MEMBERS"), icon: <PeopleAltOutlined /> },
+    PUBLIC: { label: t("catalog.booklists.visibility.PUBLIC"), icon: <PublicOutlined /> },
   }[visibility];
   return <Chip size={size} variant="outlined" icon={config.icon} label={config.label} />;
 }
 
 export function BooklistCard({ booklist }: { booklist: BooklistSummary }) {
+  const { t } = useI18n();
+  const ownerLabel = booklist.ownerDisplayName
+    ? t("catalog.booklists.ownerCreatedBy", { name: booklist.ownerDisplayName })
+    : t("catalog.booklists.ownerShared");
   return (
     <Card variant="borderless" className="bk-discovery-card" sx={{ "&.ant-card": { boxShadow: "none" }, width: "100%", maxWidth: "none", bgcolor: "transparent", overflow: "visible" }}>
       <CardActionArea
@@ -95,7 +101,7 @@ export function BooklistCard({ booklist }: { booklist: BooklistSummary }) {
         to={`/booklists/${booklist.id}`}
         sx={{ display: "block", borderRadius: `${tokens.radius.xl}px`, textAlign: "left", "&:hover": { opacity: 1 } }}
       >
-        <CoverMosaic books={booklist.previewBooks} label={`${booklist.title}书单封面`} />
+        <CoverMosaic books={booklist.previewBooks} label={t("catalog.booklists.coverAriaLabel", { title: booklist.title })} />
         <Stack sx={{ pt: { xs: `${tokens.spacing[2]}px`, sm: `${tokens.spacing[4]}px` }, gap: `${tokens.spacing[1]}px`, minWidth: 0 }}>
           <Typography variant="h5" component="h3" noWrap title={booklist.title} className="bk-discovery-card__title">{booklist.title}</Typography>
           <Typography
@@ -104,7 +110,7 @@ export function BooklistCard({ booklist }: { booklist: BooklistSummary }) {
             title={booklist.description || undefined}
             sx={{ fontSize: { xs: "12px", sm: `${tokens.typography.fontSize.body}px` }, color: { xs: "text.muted", sm: "text.secondary" } }}
           >
-            {booklist.description || "创建者还没有写下这份书单的说明。"}
+            {booklist.description || t("catalog.booklists.emptyDescription")}
           </Typography>
           <Typography
             variant="caption"
@@ -112,7 +118,7 @@ export function BooklistCard({ booklist }: { booklist: BooklistSummary }) {
             noWrap
             sx={{ fontSize: { xs: "11px", sm: `${tokens.typography.fontSize.caption}px` }, color: { xs: "text.muted", sm: "text.secondary" } }}
           >
-            {booklist.ownerDisplayName ? `由 ${booklist.ownerDisplayName} 创建` : "共享书单"} · {booklist.bookCount} 本
+            {t("catalog.booklists.metaSummary", { owner: ownerLabel, count: booklist.bookCount })}
           </Typography>
         </Stack>
       </CardActionArea>
@@ -143,14 +149,16 @@ export function BooklistSection({ title, description, items, action, emptyTitle 
 }
 
 export function ArticleCollectionGrid({ items, returnTo }: { items: ArticleCollectionSummary[]; returnTo: string }) {
+  const { t } = useI18n();
   return (
-    <Box component="section" aria-label="合集列表" sx={collectionGridSx}>
+    <Box component="section" aria-label={t("catalog.discover.collectionsGridAriaLabel")} sx={collectionGridSx}>
       {items.map((collection) => <ArticleCollectionCard key={collection.id} collection={collection} returnTo={returnTo} />)}
     </Box>
   );
 }
 
 export function ArticleCollectionCard({ collection, returnTo }: { collection: ArticleCollectionSummary; returnTo: string }) {
+  const { t } = useI18n();
   const from = new URLSearchParams({ from: returnTo });
   return (
     <Card variant="borderless" className="bk-discovery-card" sx={{ minWidth: 0, bgcolor: "transparent", overflow: "visible", "&.ant-card": { boxShadow: "none" } }}>
@@ -163,6 +171,7 @@ export function ArticleCollectionCard({ collection, returnTo }: { collection: Ar
         <ArticleCollectionPreview
           articles={collection.previewArticles.filter((article) => collection.ownedByViewer || collection.visibility !== "MEMBERS" || article.visibility !== "PRIVATE")}
           title={collection.title}
+          emptyLabel={t("catalog.discover.collectionEmptyPreview")}
         />
         <Stack sx={{ minWidth: 0, gap: `${tokens.spacing[1]}px`, pt: { xs: `${tokens.spacing[2]}px`, sm: `${tokens.spacing[3]}px` } }}>
           <Typography variant="h5" component="h3" noWrap title={collection.title} className="bk-discovery-card__title" sx={{ fontWeight: tokens.typography.fontWeight.medium }}>
@@ -181,7 +190,7 @@ export function ArticleCollectionCard({ collection, returnTo }: { collection: Ar
               overflowWrap: "anywhere",
             }}
           >
-            {collection.description || "还没有合集说明。"}
+            {collection.description || t("catalog.discover.collectionNoDescription")}
           </Typography>
           {collection.ownerDisplayName ? (
             <Typography
@@ -207,8 +216,9 @@ export function BrowseBookCard({ book, onAdd, onRemove }: {
   onAdd?: (book: BrowseBook) => void;
   onRemove?: (book: BrowseBook) => void;
 }) {
+  const { t } = useI18n();
   return <BookCardPresentation book={book} actions={[
-    ...(onAdd ? [{ label: "加入书单", onClick: () => onAdd(book) }] : []),
-    ...(onRemove ? [{ label: "移出", danger: true, onClick: () => onRemove(book) }] : []),
+    ...(onAdd ? [{ label: t("catalog.card.addToBooklist"), onClick: () => onAdd(book) }] : []),
+    ...(onRemove ? [{ label: t("catalog.card.removeFromBooklist"), danger: true, onClick: () => onRemove(book) }] : []),
   ]} />;
 }

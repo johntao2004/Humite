@@ -8,6 +8,7 @@ import {
   Input,
   Tag,
 } from "../../ui/antd";
+import { useI18n } from "../../i18n/I18nContext";
 import { type ReadingState, type Entry } from "./api";
 export function IndependentNotes({
   state,
@@ -20,6 +21,7 @@ export function IndependentNotes({
   change: (fn: (s: ReadingState) => ReadingState) => void;
   onJump: (locator: string) => void;
 }) {
+  const { t } = useI18n();
   const [note, setNote] = useState("");
   const add = (type: Entry["type"]) => {
     const entry: Entry = {
@@ -34,43 +36,45 @@ export function IndependentNotes({
     setNote("");
   };
   return (
-    <Card title="独立阅读笔记">
+    <Card title={t("content.independentNotes.title")}>
       <div className="bk-content-stack">
         <p>
-          本区阅读时间：{Math.floor(state.seconds / 60)} 分{" "}
-          {Math.floor(state.seconds % 60)} 秒 · 进度{" "}
-          {Math.round(state.progress * 100)}%
+          {t("content.independentNotes.summary", {
+            minutes: Math.floor(state.seconds / 60),
+            seconds: Math.floor(state.seconds % 60),
+            percent: Math.round(state.progress * 100),
+          })}
         </p>
         {selection?.quote && <blockquote>{selection.quote}</blockquote>}
         <Input.TextArea
-          aria-label="阅读笔记"
-          placeholder="记录笔记"
+          aria-label={t("content.independentNotes.textareaAriaLabel")}
+          placeholder={t("content.independentNotes.textareaPlaceholder")}
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
         <div className="bk-content-tools">
           <Button disabled={!selection?.quote} onClick={() => add("HIGHLIGHT")}>
-            高亮所选文字
+            {t("content.independentNotes.highlightSelection")}
           </Button>
           <Button disabled={!note.trim()} onClick={() => add("NOTE")}>
-            保存笔记
+            {t("content.independentNotes.saveNote")}
           </Button>
-          <Button onClick={() => add("BOOKMARK")}>添加书签</Button>
+          <Button onClick={() => add("BOOKMARK")}>{t("content.independentNotes.addBookmark")}</Button>
         </div>
         {state.annotations.map((entry) => (
           <Card size="small" key={entry.id}>
             <Tag>
               {entry.type === "NOTE"
-                ? "笔记"
+                ? t("content.independentNotes.types.note")
                 : entry.type === "BOOKMARK"
-                  ? "书签"
-                  : "高亮"}
+                  ? t("content.independentNotes.types.bookmark")
+                  : t("content.independentNotes.types.highlight")}
             </Tag>
             <p className="bk-content-note">{entry.quote}</p>
             <p className="bk-content-note">{entry.note}</p>
             <div className="bk-content-tools">
               <Button size="small" onClick={() => onJump(entry.locator)}>
-                返回原文
+                {t("content.independentNotes.returnToText")}
               </Button>
               <Button
                 size="small"
@@ -82,7 +86,7 @@ export function IndependentNotes({
                   }))
                 }
               >
-                删除
+                {t("content.independentNotes.delete")}
               </Button>
             </div>
           </Card>

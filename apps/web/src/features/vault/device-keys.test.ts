@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
+import { setActiveLocale } from "../../i18n/active-locale";
 import { b64 } from "./crypto";
 import { createDeviceKeyAccess, type DeviceKeyStore } from "./device-keys";
 
@@ -11,7 +12,7 @@ class MemoryStore implements DeviceKeyStore {
   async removeUser(userId: string) { for (const [id, item] of this.records) if (item.userId === userId) this.records.delete(id); }
 }
 beforeEach(() => vi.stubGlobal("crypto", webcrypto));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { setActiveLocale("zh-CN"); vi.unstubAllGlobals(); });
 const envelope = JSON.stringify({ version: 2, kind: "device", recoveryBox: "ciphertext" });
 
 it("persists encrypted per-device keys across clients without an exportable wrapping key", async () => {
@@ -50,4 +51,10 @@ it("does not persist an aborted or invalid key", async () => {
   await expect(access.remember("a", envelope, new Uint8Array(32), undefined, controller.signal)).rejects.toThrow();
   await expect(access.remember("a", envelope, new Uint8Array(12))).rejects.toThrow("解密密钥格式无效");
   expect(store.records.size).toBe(0);
+});
+
+it("localizes device-key error messages when active locale is en", async () => {
+  setActiveLocale("en");
+  const store = new MemoryStore(), access = createDeviceKeyAccess(store);
+  await expect(access.remember("a", envelope, new Uint8Array(12))).rejects.toThrow("Invalid decryption key format.");
 });

@@ -70,16 +70,16 @@ public class BookMetadataRepository {
     public void update(UUID bookId, MetadataPatch patch) {
         String[] requested = patch.manualFields() == null ? new String[0] : patch.manualFields();
         for (String field : requested) {
-            if (!EDITABLE_FIELDS.contains(field)) throw ApiException.badRequest("INVALID_METADATA_FIELD", "元信息字段无效：" + field);
+            if (!EDITABLE_FIELDS.contains(field)) throw ApiException.localizedBadRequest("INVALID_METADATA_FIELD", "error.metadata.invalid_field", field);
         }
         if (Arrays.asList(requested).contains("title") && (patch.title() == null || patch.title().isBlank())) {
-            throw ApiException.badRequest("INVALID_BOOK_TITLE", "书名不能为空。");
+            throw ApiException.localizedBadRequest("INVALID_BOOK_TITLE", "error.metadata.title_required");
         }
         if (Arrays.asList(requested).contains("authors") && clean(patch.authors()).isEmpty()) {
-            throw ApiException.badRequest("INVALID_BOOK_AUTHORS", "作者不能为空。");
+            throw ApiException.localizedBadRequest("INVALID_BOOK_AUTHORS", "error.metadata.authors_required");
         }
         dsl.fetchOne("select id from books where id = ? for update", bookId);
-        BookMetadata current = find(bookId).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        BookMetadata current = find(bookId).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         List<String> changed = Arrays.stream(requested).distinct().filter(field -> differs(field, current, patch)).toList();
         if (changed.isEmpty()) return;
 

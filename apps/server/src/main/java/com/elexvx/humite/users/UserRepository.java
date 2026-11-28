@@ -1,5 +1,6 @@
 package com.elexvx.humite.users;
 
+import com.elexvx.humite.common.ApiException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -28,9 +29,16 @@ public class UserRepository {
         try {
             dsl.execute("update app_users set username = ?, display_name = ?, updated_at = now() where id = ?", username, displayName, id);
         } catch (org.jooq.exception.DataAccessException error) {
-            if ("23505".equals(error.sqlState())) throw com.elexvx.humite.common.ApiException.conflict("USERNAME_EXISTS", "用户名已被使用。");
+            if ("23505".equals(error.sqlState())) throw ApiException.localizedConflict("USERNAME_EXISTS", "error.user.username_exists");
             throw error;
         }
+        return findById(id).orElseThrow();
+    }
+
+    public HumiteUser updatePreferredLanguage(UUID id, String preferredLanguage) {
+        dsl.execute(
+                "update app_users set preferred_language = ?, updated_at = now() where id = ?",
+                preferredLanguage, id);
         return findById(id).orElseThrow();
     }
 
@@ -118,9 +126,9 @@ public class UserRepository {
     }
 
     public HumiteUser changeRole(UUID id, UserRole expected, UserRole role) {
-        if (role == UserRole.OWNER || expected == UserRole.OWNER) throw com.elexvx.humite.common.ApiException.forbidden("OWNER_ROLE_FIXED", "站点所有者角色不能更改。");
+        if (role == UserRole.OWNER || expected == UserRole.OWNER) throw ApiException.localizedForbidden("OWNER_ROLE_FIXED", "error.user.owner_role_fixed");
         if (dsl.execute("update app_users set role = ?, updated_at = now() where id = ? and role = ? and role <> 'OWNER'", role.name(), id, expected.name()) != 1)
-            throw com.elexvx.humite.common.ApiException.conflict("USER_ROLE_CONFLICT", "用户角色已变化，请刷新后重试。");
+            throw ApiException.localizedConflict("USER_ROLE_CONFLICT", "error.user.role_conflict");
         return findById(id).orElseThrow();
     }
 
@@ -134,6 +142,7 @@ public class UserRepository {
                 UserStatus.valueOf(record.get("status", String.class)),
                 Boolean.TRUE.equals(record.get("must_change_password", Boolean.class)),
                 record.get("created_at", OffsetDateTime.class),
-                record.get("last_login_at", OffsetDateTime.class));
+                record.get("last_login_at", OffsetDateTime.class),
+                record.get("preferred_language", String.class));
     }
 }

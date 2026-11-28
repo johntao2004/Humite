@@ -6,6 +6,7 @@ import { _AntAlert } from "../../ui/antd";
 import { Dialog, DialogActions, DialogContent, DialogTitle } from "../../ui/overlays";
 import { Stack } from "../../ui/primitives";
 import type { AiServiceAvailability } from "../../domain/types";
+import { useI18n } from "../../i18n/I18nContext";
 
 type Notice =
   | { kind: "disabled" }
@@ -26,6 +27,7 @@ function isAiUnavailableError(error: unknown): boolean {
 
 /** Checks readiness before an AI action and shares the same permission-aware explanation across entry points. */
 export function useAiAvailability(canConfigure: boolean) {
+  const { t } = useI18n();
   const [notice, setNotice] = useState<Notice | null>(null);
   const checking = useRef(false);
   const continueAction = useRef<(() => void) | null>(null);
@@ -37,7 +39,7 @@ export function useAiAvailability(canConfigure: boolean) {
     let status: AiServiceAvailability;
     try {
       const response = await api.getAiServiceAvailability();
-      if (!isAvailability(response)) throw new Error("返回了无法识别的 AI 服务状态。");
+      if (!isAvailability(response)) throw new Error(t("ai.availability.unrecognizedStatus"));
       status = response;
     } catch {
       setNotice({ kind: "status-error" });
@@ -57,7 +59,7 @@ export function useAiAvailability(canConfigure: boolean) {
     }
     continueAction.current = null;
     return false;
-  }, []);
+  }, [t]);
 
   const presentAiUnavailableError = useCallback((error: unknown): boolean => {
     if (!isAiUnavailableError(error)) return false;
@@ -81,29 +83,26 @@ function AiAvailabilityDialog({ notice, canConfigure, onRetry, onClose }: {
   onRetry: () => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   if (!notice) return null;
   const statusError = notice.kind === "status-error";
-  const title = statusError ? "无法检查 AI 服务状态"
-    : notice.kind === "disabled" ? "AI 服务已关闭"
-      : notice.kind === "provider-disabled" ? "没有启用可用的 AI 平台"
-        : notice.kind === "unavailable" ? "AI 服务当前不可用" : "AI 服务尚未配置";
-  const description = statusError ? "暂时无法检查 AI 服务状态，请检查网络后重试。"
-    : notice.kind === "disabled" ? "AI 服务当前已关闭。"
-      : notice.kind === "provider-disabled" ? "尚未启用已配置的 AI 平台。"
-        : notice.kind === "unavailable" ? "请检查 AI 服务是否已启用，并确认平台配置仍然有效。"
-          : "尚未配置可用的 AI 平台。";
+  const key = statusError ? "statusError"
+    : notice.kind === "provider-disabled" ? "providerDisabled"
+      : notice.kind;
+  const title = t(`ai.availability.titles.${key}`);
+  const description = t(`ai.availability.descriptions.${key}`);
   return <Dialog open fullWidth maxWidth="xs" onClose={onClose}>
     <DialogTitle>{title}</DialogTitle>
     <DialogContent><Stack spacing={2}>
       <_AntAlert type={statusError ? "error" : "warning"} showIcon description={description} />
       {!statusError && (canConfigure
-        ? <span>你可以前往管理设置检查 AI 服务配置。</span>
-        : <span>请联系站点所有者或管理员配置 AI 服务。</span>)}
+        ? <span>{t("ai.availability.adminHint")}</span>
+        : <span>{t("ai.availability.memberHint")}</span>)}
     </Stack></DialogContent>
     <DialogActions>
       {statusError
-        ? <Button variant="contained" onClick={onRetry}>重试检查</Button>
-        : canConfigure && <Button component={Link} to="/settings#services/ai" variant="contained" onClick={onClose}>前往 AI 服务配置</Button>}
+        ? <Button variant="contained" onClick={onRetry}>{t("ai.availability.retryCheck")}</Button>
+        : canConfigure && <Button component={Link} to="/settings#services/ai" variant="contained" onClick={onClose}>{t("ai.availability.goToSettings")}</Button>}
     </DialogActions>
   </Dialog>;
 }

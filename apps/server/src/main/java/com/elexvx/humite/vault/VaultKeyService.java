@@ -23,7 +23,7 @@ public class VaultKeyService {
         @Override public String toString() { return "VaultKeyAccess[redacted]"; }
     }
     private UUID owner(Principal principal) {
-        if (principal == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (principal == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required");
         return users.findByUsername(principal.getName()).orElseThrow().id();
     }
     public Access open(Principal principal) {
@@ -37,7 +37,7 @@ public class VaultKeyService {
             try {
                 if (encrypted == null) {
                     if (tx.fetchExists(DSL.selectOne().from("vault_objects").where("user_id=?", owner)))
-                        throw ApiException.conflict("VAULT_LEGACY_KEY_REQUIRED", "旧版密文需要从原先可阅读的浏览器迁移密钥，现有书籍未被改动。");
+                        throw ApiException.localizedConflict("VAULT_LEGACY_KEY_REQUIRED", "error.vault.legacy_key_required");
                     master = new byte[32]; new SecureRandom().nextBytes(master);
                     // Empty legacy vaults can be upgraded without replacing any content key in use.
                     tx.execute("update personal_vault set envelope=?::jsonb,revision=revision+1 where user_id=?", ENVELOPE, owner);
@@ -50,24 +50,24 @@ public class VaultKeyService {
         });
     }
     public Access migrate(String encoded, long revision, Principal principal) {
-        if (encoded == null || encoded.length() > 64) throw ApiException.badRequest("VAULT_KEY_INVALID", "内容密钥格式无效。");
+        if (encoded == null || encoded.length() > 64) throw ApiException.localizedBadRequest("VAULT_KEY_INVALID", "error.vault.key_invalid");
         byte[] master;
         try { master = Base64.getDecoder().decode(encoded == null ? "" : encoded); }
-        catch (IllegalArgumentException e) { throw ApiException.badRequest("VAULT_KEY_INVALID", "内容密钥格式无效。"); }
-        if (master.length != 32) { Arrays.fill(master, (byte) 0); throw ApiException.badRequest("VAULT_KEY_INVALID", "内容密钥格式无效。"); }
+        catch (IllegalArgumentException e) { throw ApiException.localizedBadRequest("VAULT_KEY_INVALID", "error.vault.key_invalid"); }
+        if (master.length != 32) { Arrays.fill(master, (byte) 0); throw ApiException.localizedBadRequest("VAULT_KEY_INVALID", "error.vault.key_invalid"); }
         try {
             UUID owner = owner(principal);
             return db.transactionResult(configuration -> {
                 var tx = DSL.using(configuration);
                 var row = tx.fetchOne("select envelope::text,revision,access_key_ciphertext from personal_vault where user_id=? for update", owner);
-                if (row == null) throw ApiException.conflict("REVISION_CONFLICT", "书库设置已更新，请重试。");
+                if (row == null) throw ApiException.localizedConflict("REVISION_CONFLICT", "error.vault.settings_conflict");
                 String envelope = row.get("envelope", String.class), encrypted = row.get("access_key_ciphertext", String.class);
                 if (encrypted != null) {
                     byte[] existing = cipher.decrypt(owner, envelope, encrypted);
-                    try { if (!MessageDigest.isEqual(existing, master)) throw ApiException.conflict("REVISION_CONFLICT", "书库密钥已迁移，请重试。"); }
+                    try { if (!MessageDigest.isEqual(existing, master)) throw ApiException.localizedConflict("REVISION_CONFLICT", "error.vault.key_migrated"); }
                     finally { Arrays.fill(existing, (byte) 0); }
                 } else {
-                    if (row.get("revision", Long.class) != revision) throw ApiException.conflict("REVISION_CONFLICT", "书库设置已更新，请重试。");
+                    if (row.get("revision", Long.class) != revision) throw ApiException.localizedConflict("REVISION_CONFLICT", "error.vault.settings_conflict");
                     var sample = tx.fetchOne("select id,manifest from vault_objects where user_id=? limit 1", owner);
                     if (sample != null) verifyManifest(master, sample.get("id", UUID.class), sample.get("manifest", String.class));
                     tx.execute("update personal_vault set access_key_ciphertext=?,revision=revision+1 where user_id=?", cipher.encrypt(owner, envelope, master), owner);
@@ -86,7 +86,7 @@ public class VaultKeyService {
             aes.updateAAD(("manifest:" + id).getBytes(StandardCharsets.UTF_8));
             byte[] plain = aes.doFinal(data, 12, data.length - 12); Arrays.fill(plain, (byte) 0);
         } catch (GeneralSecurityException | IllegalArgumentException e) {
-            throw ApiException.conflict("VAULT_KEY_INVALID", "原书库密钥无法验证，现有书籍未被改动。");
+            throw ApiException.localizedConflict("VAULT_KEY_INVALID", "error.vault.key_verify_failed");
         }
     }
 }

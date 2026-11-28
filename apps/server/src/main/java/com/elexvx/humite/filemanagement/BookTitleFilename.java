@@ -1,6 +1,7 @@
 package com.elexvx.humite.filemanagement;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.common.HumiteMessages;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.Locale;
@@ -10,10 +11,16 @@ public final class BookTitleFilename {
     private BookTitleFilename() {}
 
     public static String segment(String title) {
+        return segment(title, HumiteMessages.defaultInstance().currentLocale());
+    }
+
+    public static String segment(String title, Locale locale) {
         String value = Normalizer.normalize(title == null ? "" : title, Normalizer.Form.NFC)
                 .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").strip();
         value = value.replaceAll("[. ]+$", "");
-        if (value.isBlank()) value = "未命名";
+        if (value.isBlank()) {
+            value = HumiteMessages.defaultInstance().get(locale, "ingestion.book.untitled_filename");
+        }
         // Prefix OS-reserved and internal names without changing the bibliographic title.
         String stem = value.split("\\.", 2)[0].toUpperCase(Locale.ROOT);
         if (stem.matches("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]") || (value.startsWith(".humite-") || value.startsWith(".silvae-"))) value = "_" + value;

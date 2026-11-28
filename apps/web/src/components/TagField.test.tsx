@@ -74,4 +74,12 @@ describe("TagField", () => {
     fireEvent.keyDown(input, { key: "Enter", code: "Enter", charCode: 13, keyCode: 13 });
     expect(screen.getByTestId("serialized-tags")).toHaveTextContent("锁定");
   });
+
+  it("renders English tag label and error alert when locale is en", async () => {
+    vi.spyOn(api, "listMetadataTerms").mockRejectedValue(new Error(""));
+    render(<TestProviders locale="en"><ControlledTagField /></TestProviders>);
+    expect(screen.getByRole("combobox", { name: "Tags" })).toBeInTheDocument();
+    expect(await screen.findByText("Shared options are temporarily unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry shared tags" })).toBeInTheDocument();
+  });
 });

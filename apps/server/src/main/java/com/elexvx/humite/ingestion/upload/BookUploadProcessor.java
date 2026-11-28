@@ -4,6 +4,10 @@ import static com.elexvx.humite.ingestion.upload.BookUploadModels.*;
 
 import com.elexvx.humite.ai.AiSettingsService;
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.LocalizedIllegalArgumentException;
+import com.elexvx.humite.common.LocalizedMessageException;
 import com.elexvx.humite.filemanagement.FileInspector;
 import com.elexvx.humite.ingestion.BookMetadataExtractor;
 import com.elexvx.humite.ingestion.CatalogIngestionRepository;
@@ -14,6 +18,9 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.zip.ZipException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -26,10 +33,25 @@ public class BookUploadProcessor {
     private final BookMetadataExtractor extractor;
     private final MetadataEnrichmentService enrichment;
     private final AiSettingsService aiSettings;
+    private final HumiteMessages messages;
 
     public BookUploadProcessor(BookUploadRepository uploads, LibraryRootRepository roots, CatalogIngestionRepository catalog,
                                FileInspector inspector, BookMetadataExtractor extractor, MetadataEnrichmentService enrichment,
                                AiSettingsService aiSettings) {
+        this(uploads, roots, catalog, inspector, extractor, enrichment, aiSettings, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public BookUploadProcessor(BookUploadRepository uploads, LibraryRootRepository roots, CatalogIngestionRepository catalog,
+                               FileInspector inspector, BookMetadataExtractor extractor, MetadataEnrichmentService enrichment,
+                               AiSettingsService aiSettings, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(uploads, roots, catalog, inspector, extractor, enrichment, aiSettings,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private BookUploadProcessor(BookUploadRepository uploads, LibraryRootRepository roots, CatalogIngestionRepository catalog,
+                                FileInspector inspector, BookMetadataExtractor extractor, MetadataEnrichmentService enrichment,
+                                AiSettingsService aiSettings, HumiteMessages messages) {
         this.uploads = uploads;
         this.roots = roots;
         this.catalog = catalog;
@@ -37,6 +59,7 @@ public class BookUploadProcessor {
         this.extractor = extractor;
         this.enrichment = enrichment;
         this.aiSettings = aiSettings;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
     }
 
     // 只处理 INSPECTING 会话；解析产出校对草稿，不在此阶段移动到正式书库路径。
@@ -49,14 +72,18 @@ public class BookUploadProcessor {
             var root = roots.findById(upload.libraryRootId()).orElseThrow();
             Path rootPath = Path.of(root.canonicalPath() == null ? root.configuredPath() : root.canonicalPath()).toRealPath();
             Path staged = resolveInternal(rootPath, upload.stagingPath());
-            if (!Files.isRegularFile(staged) || Files.size(staged) != upload.declaredSizeBytes()) throw new IllegalArgumentException("上传文件不完整");
+            if (!Files.isRegularFile(staged) || Files.size(staged) != upload.declaredSizeBytes()) {
+                throw new LocalizedIllegalArgumentException(messages, "error.upload.incomplete");
+            }
             var duplicate = catalog.duplicateBookId(upload.fingerprint());
             if (duplicate != null) {
                 uploads.duplicate(upload.id(), duplicate);
                 return;
             }
             var inspection = inspector.inspect(staged, upload.format());
-            if (!inspection.parseable()) throw new IllegalArgumentException("文件无法被解析");
+            if (!inspection.parseable()) {
+                throw new LocalizedIllegalArgumentException(messages, "error.upload.unparseable");
+            }
             ExtractedBook extracted = extractor.extract(staged, upload.format(), rootPath, upload.fingerprint(), filenameTitle(upload.originalFilename()));
             MetadataDraft detected = draft(extracted, upload.originalFilename(), upload.format());
             MetadataDraft ready = withTarget(detected, defaultTarget(detected, upload.format()));
@@ -103,7 +130,7 @@ public class BookUploadProcessor {
     }
 
     private String defaultTarget(MetadataDraft value, BookFormat format) {
-        String author = value.authors().isEmpty() ? "未知作者" : value.authors().getFirst();
+        String author = value.authors().isEmpty() ? messages.get("ingestion.book.unknown_author") : value.authors().getFirst();
         return safeSegment(author) + "/" + safeSegment(value.title()) + "." + format.name().toLowerCase(Locale.ROOT);
     }
 
@@ -118,10 +145,12 @@ public class BookUploadProcessor {
 
     private Path resolveInternal(Path root, String relative) throws Exception {
         if (relative == null || !com.elexvx.humite.filemanagement.InternalPaths.startsWith(relative, ".humite-staging/uploads/")) {
-            throw new IllegalArgumentException("暂存路径无效");
+            throw new LocalizedIllegalArgumentException(messages, "error.upload.staging_path_invalid");
         }
         Path target = root.resolve(relative).normalize();
-        if (!target.startsWith(root) || Files.isSymbolicLink(target)) throw new IllegalArgumentException("暂存路径越过书库");
+        if (!target.startsWith(root) || Files.isSymbolicLink(target)) {
+            throw new LocalizedIllegalArgumentException(messages, "error.upload.staging_path_outside");
+        }
         return target;
     }
 
@@ -130,7 +159,27 @@ public class BookUploadProcessor {
     }
 
     private String safeMessage(Exception exception) {
-        String value = exception.getMessage();
-        return value == null || value.isBlank() ? "书籍识别失败" : value.substring(0, Math.min(500, value.length()));
+        if (exception instanceof ApiException api) {
+            if (api.messageKey() != null) {
+                return boundedMessage(messages.get(api.messageKey(), api.messageArgs()),
+                        "error.upload.inspection_failed");
+            }
+            return messages.get("error.upload.inspection_failed");
+        }
+        if (exception instanceof LocalizedMessageException localized) {
+            return boundedMessage(messages.get(localized.messageKey(), localized.messageArgs()),
+                    "error.upload.inspection_failed");
+        }
+        if (exception instanceof ZipException || exception.getCause() instanceof ZipException) {
+            return messages.get("error.upload.invalid_epub_archive");
+        }
+        return messages.get("error.upload.inspection_failed");
+    }
+
+    private String boundedMessage(String value, String fallbackKey) {
+        if (value == null || value.isBlank()) {
+            return messages.get(fallbackKey);
+        }
+        return value.substring(0, Math.min(500, value.length()));
     }
 }

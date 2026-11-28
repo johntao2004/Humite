@@ -29,14 +29,14 @@ public class PublicWebFetcher {
     private static final int CONNECTION_TIMEOUT_SECONDS = 5;
     private static final int RESPONSE_TIMEOUT_SECONDS = 12;
 
-    private static final String URL_INVALID = "链接无效，仅支持通过 HTTPS 访问 443 端口的公开页面。";
-    private static final String ADDRESS_BLOCKED = "目标地址不允许访问。";
-    private static final String DNS_FAILED = "无法解析目标主机，请检查链接中的域名。";
-    private static final String TIMEOUT = "抓取超时，请稍后重试或手动导入。";
-    private static final String TOO_LARGE = "页面内容超过允许的抓取大小，请手动导入。";
-    private static final String TOO_MANY_REDIRECTS = "页面跳转次数过多，请检查链接。";
-    private static final String REDIRECT_INVALID = "页面跳转地址无效。";
-    private static final String FETCH_FAILED = "抓取失败，请稍后重试或手动导入。";
+    private static final String URL_INVALID_KEY = "error.article.fetch_url_invalid";
+    private static final String ADDRESS_BLOCKED_KEY = "error.article.fetch_address_blocked";
+    private static final String DNS_FAILED_KEY = "error.article.fetch_dns_failed";
+    private static final String TIMEOUT_KEY = "error.article.fetch_timeout";
+    private static final String TOO_LARGE_KEY = "error.article.fetch_resource_too_large";
+    private static final String TOO_MANY_REDIRECTS_KEY = "error.article.fetch_too_many_redirects";
+    private static final String REDIRECT_INVALID_KEY = "error.article.fetch_redirect_invalid";
+    private static final String FETCH_FAILED_KEY = "error.article.fetch_failed";
 
     public record Download(byte[] bytes, String mime, String url) {}
 
@@ -84,7 +84,7 @@ public class PublicWebFetcher {
     // 每次跳转重新校验 HTTPS 地址；DNS 结果由连接器校验，响应体按上限流式读取。
     // Revalidate every HTTPS redirect, validate DNS answers in the connection manager, and stream within the byte limit.
     public Download get(String input, int limit) {
-        if (limit < 0) throw ApiException.badRequest("FETCH_INVALID_LIMIT", "抓取大小上限无效。");
+        if (limit < 0) throw ApiException.localizedBadRequest("FETCH_INVALID_LIMIT", "error.article.fetch_invalid_limit");
         String current = input;
         URI uri = requirePublicHttpsUri(current);
         try (var client = clientFactory.create()) {
@@ -98,7 +98,7 @@ public class PublicWebFetcher {
                     response -> handleResponse(response, requestUri, requestUrl, limit));
                 if (result.bytes() != null) return result;
                 if (redirectCount >= MAX_REDIRECTS) {
-                    throw ApiException.badRequest("FETCH_TOO_MANY_REDIRECTS", TOO_MANY_REDIRECTS);
+                    throw ApiException.localizedBadRequest("FETCH_TOO_MANY_REDIRECTS", TOO_MANY_REDIRECTS_KEY);
                 }
                 current = result.url();
                 uri = requirePublicHttpsUri(current);
@@ -116,23 +116,24 @@ public class PublicWebFetcher {
         if (status >= 300 && status < 400) {
             var location = response.getFirstHeader("Location");
             if (location == null || location.getValue() == null || location.getValue().isBlank()) {
-                throw ApiException.badRequest("FETCH_REDIRECT_INVALID", REDIRECT_INVALID);
+                throw ApiException.localizedBadRequest("FETCH_REDIRECT_INVALID", REDIRECT_INVALID_KEY);
             }
             try {
                 return new Download(null, "redirect", uri.resolve(location.getValue()).toString());
             } catch (IllegalArgumentException invalidLocation) {
-                throw ApiException.badRequest("FETCH_REDIRECT_INVALID", REDIRECT_INVALID);
+                throw ApiException.localizedBadRequest("FETCH_REDIRECT_INVALID", REDIRECT_INVALID_KEY);
             }
         }
         var entity = response.getEntity();
         if (status != 200 || entity == null) {
-            throw ApiException.badRequest("FETCH_HTTP_ERROR", httpFailure(status));
+            throw ApiException.localizedBadRequest(
+                    "FETCH_HTTP_ERROR", "error.article.fetch_http_error", String.valueOf(status));
         }
         try (InputStream stream = entity.getContent()) {
             byte[] bytes = readBounded(stream, limit);
             return new Download(bytes, entity.getContentType(), requestUrl);
         } catch (ResourceTooLargeException tooLarge) {
-            throw ApiException.badRequest("FETCH_RESOURCE_TOO_LARGE", TOO_LARGE);
+            throw ApiException.localizedBadRequest("FETCH_RESOURCE_TOO_LARGE", TOO_LARGE_KEY);
         }
     }
 
@@ -153,18 +154,18 @@ public class PublicWebFetcher {
 
     private static URI requirePublicHttpsUri(String value) {
         if (value == null || value.isBlank()) {
-            throw ApiException.badRequest("FETCH_URL_INVALID", URL_INVALID);
+            throw ApiException.localizedBadRequest("FETCH_URL_INVALID", URL_INVALID_KEY);
         }
         try {
             URI uri = URI.create(value);
             if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
                     || uri.getPort() != -1 && uri.getPort() != 443) {
-                throw ApiException.badRequest("FETCH_URL_INVALID", URL_INVALID);
+                throw ApiException.localizedBadRequest("FETCH_URL_INVALID", URL_INVALID_KEY);
             }
             validateLiteralHost(uri.getHost());
             return uri;
         } catch (IllegalArgumentException invalidUri) {
-            throw ApiException.badRequest("FETCH_URL_INVALID", URL_INVALID);
+            throw ApiException.localizedBadRequest("FETCH_URL_INVALID", URL_INVALID_KEY);
         }
     }
 
@@ -174,7 +175,7 @@ public class PublicWebFetcher {
         if (ipv6) {
             literal = host.substring(1, host.length() - 1);
             if (literal.contains("%")) {
-                throw ApiException.badRequest("FETCH_ADDRESS_BLOCKED", ADDRESS_BLOCKED);
+                throw ApiException.localizedBadRequest("FETCH_ADDRESS_BLOCKED", ADDRESS_BLOCKED_KEY);
             }
         }
 
@@ -184,12 +185,12 @@ public class PublicWebFetcher {
             try {
                 validateAddress(InetAddress.getByName(literal));
             } catch (UnknownHostException blocked) {
-                throw ApiException.badRequest("FETCH_ADDRESS_BLOCKED", ADDRESS_BLOCKED);
+                throw ApiException.localizedBadRequest("FETCH_ADDRESS_BLOCKED", ADDRESS_BLOCKED_KEY);
             }
             return;
         }
         if (looksLikeNonStandardNumericAddress(literal)) {
-            throw ApiException.badRequest("FETCH_URL_INVALID", URL_INVALID);
+            throw ApiException.localizedBadRequest("FETCH_URL_INVALID", URL_INVALID_KEY);
         }
     }
 
@@ -198,22 +199,18 @@ public class PublicWebFetcher {
                 || host.matches("(?i)(?:0x[0-9a-f]+|[0-9]+)(?:\\.(?:0x[0-9a-f]+|[0-9]+))*");
     }
 
-    private static String httpFailure(int status) {
-        return "目标网站返回 HTTP " + status + "，暂时无法抓取。";
-    }
-
     private static ApiException mapFailure(Exception failure) {
         if (hasCause(failure, PublicArticleDnsResolver.BlockedAddressException.class)) {
-            return ApiException.badRequest("FETCH_ADDRESS_BLOCKED", ADDRESS_BLOCKED);
+            return ApiException.localizedBadRequest("FETCH_ADDRESS_BLOCKED", ADDRESS_BLOCKED_KEY);
         }
         if (hasCause(failure, UnknownHostException.class)) {
-            return ApiException.badRequest("FETCH_DNS_FAILED", DNS_FAILED);
+            return ApiException.localizedBadRequest("FETCH_DNS_FAILED", DNS_FAILED_KEY);
         }
         if (hasCause(failure, SocketTimeoutException.class) || hasCause(failure, TimeoutException.class)
                 || hasCause(failure, ConnectionRequestTimeoutException.class)) {
-            return ApiException.badRequest("FETCH_TIMEOUT", TIMEOUT);
+            return ApiException.localizedBadRequest("FETCH_TIMEOUT", TIMEOUT_KEY);
         }
-        return ApiException.badRequest("FETCH_FAILED", FETCH_FAILED);
+        return ApiException.localizedBadRequest("FETCH_FAILED", FETCH_FAILED_KEY);
     }
 
     private static boolean hasCause(Throwable failure, Class<? extends Throwable> type) {

@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { api, DEFAULT_SITE_SETTINGS, type SiteSettings } from '../api/client';
 import { AuthProvider } from '../auth/AuthContext';
+import { I18nProvider } from '../i18n/I18nContext';
 import { HumiteThemeProvider } from '../theme/HumiteThemeProvider';
 import { VirtualLibraryRoute } from './VirtualLibraryRoute';
 
@@ -98,4 +99,25 @@ it('does not trust cached enablement while an offline entry cannot revalidate', 
   expect(screen.getByRole('status',{name:'正在检查 3D 书库状态'})).toBeInTheDocument();
   expect(screen.queryByText('Active 3D scene')).not.toBeInTheDocument();
   view.unmount();
+});
+
+it('renders English virtual library route status and disabled heading when locale is en', async () => {
+  vi.spyOn(api, 'siteSettings').mockResolvedValue({ ...DEFAULT_SITE_SETTINGS, virtualLibraryEnabled: false });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/virtual-library']}>
+        <AuthProvider>
+          <I18nProvider browserLanguagesOverride={['en']}>
+            <HumiteThemeProvider>
+              <Suspense fallback={<div>Loading scene</div>}><VirtualLibraryRoute /></Suspense>
+            </HumiteThemeProvider>
+          </I18nProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('status', { name: 'Checking 3D library status' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: '3D Library Disabled' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Back to Library' })).toHaveAttribute('href', '/library');
 });

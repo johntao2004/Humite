@@ -6,6 +6,9 @@ import { Route, Routes } from "react-router-dom";
 import { TestProviders } from "../test/TestProviders";
 import { ReaderPage } from "./ReaderPage";
 import { readerSelectionFromRect } from "../components/readers/types";
+import { api, ApiRequestError } from "../api/client";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
+import { getActiveLocale } from "../i18n/active-locale";
 
 const markdownEditorBindings = vi.hoisted(() => ({ props: undefined as { mode: string; maxLength?: number; disabled?: boolean; autoFocus?: boolean } | undefined }));
 
@@ -109,6 +112,10 @@ describe("ReaderPage", () => {
     expect(editor).toHaveAttribute("data-mode", "note");
     expect(editor).toHaveAttribute("data-max-length", "20000");
     expect(markdownEditorBindings.props?.autoFocus).toBe(true);
+    const aiButton = screen.getByRole("button", { name: "AI 整理笔记" });
+    expect(aiButton).toHaveClass("bk-ai-icon-button");
+    expect(aiButton.textContent).toBe("");
+    expect(editor.closest(".bk-input-action-group")).toContainElement(aiButton);
     fireEvent.click(screen.getByRole("button", { name: "选择粉色荧光笔" }));
     expect(screen.getByRole("button", { name: "选择粉色荧光笔" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(editor, { target: { value: "记住这层暮色。" } });
@@ -260,5 +267,85 @@ describe("ReaderPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回书库" }));
 
     expect(await screen.findByText("公开书库页")).toBeInTheDocument();
+  });
+
+  it("renders English reader chrome, settings, themes, and demo surface when locale is en", async () => {
+    render(
+      <TestProviders locale="en" initialPath="/reader/book-1">
+        <Routes><Route path="/reader/:bookId" element={<ReaderPage />} /></Routes>
+      </TestProviders>,
+    );
+    expect(await screen.findByRole("heading", { name: "Under the Lamp" })).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeInTheDocument();
+    expect(screen.getByText("End of chapter")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to All Books" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reading settings" }));
+    expect(await screen.findByText("Reading Settings")).toBeInTheDocument();
+    expect(screen.getByText("Source Han Sans SC")).toBeInTheDocument();
+    expect(screen.getByText("Follow system")).toBeInTheDocument();
+    expect(screen.getByText("Paper")).toBeInTheDocument();
+    expect(screen.getByText("Night")).toBeInTheDocument();
+  });
+
+  it("refetches localized 404 error detail and updates demo book title when switching locale live", async () => {
+    vi.spyOn(api, "getBook").mockImplementation(async (bookId) => {
+      const locale = getActiveLocale();
+      if (bookId === "missing-book") {
+        throw new ApiRequestError(locale === "en" ? "Book not found." : "未找到该书籍。", 404, "BOOK_NOT_FOUND");
+      }
+      return {
+        id: bookId,
+        fileId: bookId,
+        title: locale === "en" ? "Under the Lamp" : "灯下",
+        author: locale === "en" ? "Lin" : "林",
+        description: "",
+        format: "EPUB",
+        coverUrl: "",
+        progress: 0,
+        wordCount: "",
+        addedAt: "2026-08-18T00:00:00Z",
+        libraryRoot: "",
+        relativePath: "",
+        fingerprint: "",
+        status: "AVAILABLE",
+        tags: [],
+      };
+    });
+
+    const missingView = render(
+      <TestProviders locale="zh-CN" initialPath="/reader/missing-book">
+        <SiteLanguageMenu />
+        <Routes><Route path="/reader/:bookId" element={<ReaderPage />} /></Routes>
+      </TestProviders>,
+    );
+    expect(await screen.findByText(/未找到该书籍。/)).toBeInTheDocument();
+    expect(screen.getByText("无法打开这本书")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    expect(await screen.findByText(/Book not found\./)).toBeInTheDocument();
+    expect(screen.getByText("Unable to open this book")).toBeInTheDocument();
+    expect(screen.queryByText(/未找到该书籍/)).not.toBeInTheDocument();
+    missingView.unmount();
+
+    sessionStorage.setItem("humite-demo-session", JSON.stringify({
+      id: "user-owner", username: "owner", displayName: "林", role: "OWNER", mustChangePassword: false, preferredLanguage: "zh-CN",
+    }));
+    render(
+      <TestProviders locale="zh-CN" initialPath="/reader/book-1">
+        <SiteLanguageMenu />
+        <Routes><Route path="/reader/:bookId" element={<ReaderPage />} /></Routes>
+      </TestProviders>,
+    );
+    expect(await screen.findByRole("heading", { name: "灯下" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    expect(await screen.findByRole("heading", { name: "Under the Lamp" })).toBeInTheDocument();
   });
 });

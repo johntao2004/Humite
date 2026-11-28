@@ -18,31 +18,11 @@ import { Typography } from "@/ui/primitives";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { api, ApiRequestError } from "../api/client";
 import type { Book, FileOperation, FileOperationPreview, FileOperationType } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 
-const labels: Record<Exclude<FileOperationType, "MOVE">, string> = {
-  RENAME: "重命名书籍",
-  TRASH: "移入回收站",
-  RESTORE: "恢复文件",
-  WRITE_METADATA: "写回元数据",
-  PURGE: "永久清理",
-};
-
-const actionLabels: Record<Exclude<FileOperationType, "MOVE">, string> = {
-  RENAME: "确认重命名",
-  TRASH: "确认移入回收站",
-  RESTORE: "确认恢复文件",
-  WRITE_METADATA: "确认写回原文件",
-  PURGE: "确认永久清理",
-};
-
-const progressLabels: Record<Exclude<FileOperationType, "MOVE">, string> = {
-  RENAME: "正在重命名…",
-  TRASH: "正在移入回收站…",
-  RESTORE: "正在恢复文件…",
-  WRITE_METADATA: "正在写回元数据…",
-  PURGE: "正在永久清理…",
-};
+type FileOpErrorKey = "trashPreviewFailed" | "renamePreviewFailed" | "previewFailed" | "renameExpired" | "executeFailed";
+type FileOpErrorState = { kind: "key"; key: FileOpErrorKey } | { kind: "raw"; message: string } | null;
 
 interface FileOperationDialogProps {
   book: Book | null;
@@ -52,12 +32,13 @@ interface FileOperationDialogProps {
 }
 
 export function FileOperationDialog({ book, type: requestedType, onClose, onCompleted }: FileOperationDialogProps) {
+  const { t, messages } = useI18n();
   const type = requestedType === "MOVE" ? null : requestedType;
   const [targetPath, setTargetPath] = useState("");
   const [preview, setPreview] = useState<FileOperationPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<FileOpErrorState>(null);
 
   const revision = useRef(0);
   const attemptedRename = useRef<FileOperationPreview | null>(null);
@@ -75,7 +56,7 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
     revision.current += 1;
     attemptedRename.current = null;
     setPreview(null);
-    setError("");
+    setErrorState(null);
     setLoading(false);
     setExecuting(false);
     if (book && type) {
@@ -85,7 +66,7 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
         void api.previewFileOperation(book, type).then((result) => {
           if (active) setPreview(result);
         }).catch((reason: unknown) => {
-          if (active) setError(reason instanceof Error ? reason.message : "无法完成删除前的安全检查");
+          if (active) setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "trashPreviewFailed" });
         }).finally(() => {
           if (active) setLoading(false);
         });
@@ -104,7 +85,7 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
       void api.previewFileOperation(book, "RENAME", renameName).then(result => {
         if (active) setPreview(result);
       }).catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "无法检查书名，请重试");
+        if (active) setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "renamePreviewFailed" });
       }).finally(() => { if (active) setLoading(false); });
     }, 350);
     return () => { active = false; window.clearTimeout(timer); };
@@ -115,11 +96,11 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
   const createPreview = async () => {
     if (!book || !type) return;
     setLoading(true);
-    setError("");
+    setErrorState(null);
     try {
       setPreview(await api.previewFileOperation(book, type, targetPath || undefined));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "无法生成预览");
+      setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "previewFailed" });
     } finally {
       setLoading(false);
     }
@@ -130,7 +111,7 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
     if (type !== "RENAME" && !preview) return;
     const requestRevision = revision.current;
     setExecuting(true);
-    setError("");
+    setErrorState(null);
     try {
       // 请求结果不确定时沿用原预览与幂等键，不能因到期创建第二个任务。
       // Retry uncertain submissions with their original preview and idempotency key.
@@ -144,7 +125,7 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
       if (!checked || checked.conflicts.length > 0) return;
       if (type === "RENAME" && !retryingRename && (!Number.isFinite(Date.parse(checked.expiresAt)) || Date.parse(checked.expiresAt) <= Date.now())) {
         setPreview(null);
-        setError("书名检查已过期，请重试");
+        setErrorState({ kind: "key", key: "renameExpired" });
         return;
       }
       if (type === "RENAME" && checked.targetPath === checked.sourcePath) {
@@ -153,29 +134,40 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
       if (type === "RENAME") attemptedRename.current = checked;
       const operation = await api.executeFileOperation(checked);
       if (requestRevision !== revision.current) return;
+      if (type === "RENAME" && operation.status !== "SUCCEEDED") {
+        attemptedRename.current = null;
+        setPreview(null);
+        setErrorState(operation.errorDetail ? { kind: "raw", message: operation.errorDetail } : { kind: "key", key: "executeFailed" });
+        return;
+      }
       onCompleted(operation);
       onClose();
     } catch (reason) {
       if (requestRevision === revision.current) {
-        if (type === "RENAME" && reason instanceof ApiRequestError && reason.code === "PREVIEW_EXPIRED") {
+        if (type === "RENAME" && reason instanceof ApiRequestError) {
           attemptedRename.current = null;
           setPreview(null);
         }
-        setError(reason instanceof Error ? reason.message : "执行失败，源文件保持不变");
+        setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "executeFailed" });
       }
     } finally {
       if (requestRevision === revision.current) setExecuting(false);
     }
   };
 
+  const labels = messages.metadata.fileOps.labels;
+  const actionLabels = messages.metadata.fileOps.actionLabels;
+  const progressLabels = messages.metadata.fileOps.progressLabels;
+  const error = !errorState ? "" : errorState.kind === "raw" ? errorState.message : t(`metadata.fileOps.errors.${errorState.key}`);
+
   return (
     <Dialog open={Boolean(book && type)} onClose={executing ? undefined : onClose} fullWidth maxWidth={type === "TRASH" || type === "RENAME" ? "sm" : "md"}>
       <DialogTitle sx={{ pb: 1 }}>
-        <Typography variant="h4" component="div">{type ? labels[type] : "文件操作"}</Typography>
+        <Typography variant="h4" component="div">{type ? labels[type] : t("metadata.fileOps.defaultTitle")}</Typography>
         {type !== "RENAME" && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
           {type === "TRASH"
-            ? "请确认是否将这本书移入回收站。"
-            : "先检查文件位置、可用空间和名称冲突，确认预览后再执行。"}
+            ? t("metadata.fileOps.confirmTrashSubtitle")
+            : t("metadata.fileOps.previewSubtitle")}
         </Typography>}
       </DialogTitle>
       <DialogContent>
@@ -194,12 +186,12 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
 
           {type === "RENAME" && (
             <TextField
-              label="新书名"
+              label={t("metadata.fileOps.newNameLabel")}
               value={targetPath}
               disabled={executing}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => { revision.current += 1; attemptedRename.current = null; setTargetPath(event.target.value); setPreview(null); setLoading(false); setError(""); }}
+              onChange={(event: ChangeEvent<HTMLInputElement>) => { revision.current += 1; attemptedRename.current = null; setTargetPath(event.target.value); setPreview(null); setLoading(false); setErrorState(null); }}
               error={Boolean(renameName && renameInvalid)}
-              helperText={renameName && renameInvalid ? '书名不能仅由句点组成，也不能包含斜杠、反斜杠、冒号、星号、问号、引号、尖括号或竖线。' : "只填写书名；原目录和文件格式会自动保留，无需填写路径或扩展名。"}
+              helperText={renameName && renameInvalid ? t("metadata.fileOps.newNameInvalidHelper") : t("metadata.fileOps.newNameHelper")}
               fullWidth
             />
           )}
@@ -209,46 +201,46 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
               {(loading || (!preview && !error)) && (
                 <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", color: "text.secondary" }}>
                   <CircularProgress size={18} />
-                  <Typography variant="body2">正在检查文件状态…</Typography>
+                  <Typography variant="body2">{t("metadata.fileOps.checkingStatus")}</Typography>
                 </Stack>
               )}
               {preview && preview.conflicts.length === 0 && (
-                <Typography variant="body2" color="text.secondary">文件保留 30 天，可从回收站恢复；阅读记录和笔记不会删除。</Typography>
+                <Typography variant="body2" color="text.secondary">{t("metadata.fileOps.trashRetentionNotice")}</Typography>
               )}
               {preview?.conflicts.map((conflict) => <Alert key={`${conflict.code}-${conflict.path}`} severity="error" icon={<ErrorOutlined />}>{conflict.message}</Alert>)}
-              {!loading && error && <Button variant="outlined" onClick={createPreview}>重试</Button>}
+              {!loading && error && <Button variant="outlined" onClick={createPreview}>{t("common.retry")}</Button>}
             </Stack>
           ) : type === "RENAME" ? (
             <Stack spacing={2}>
-              {loading && <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", color: "text.secondary" }}><CircularProgress size={18} /><Typography variant="body2">正在检查书名…</Typography></Stack>}
+              {loading && <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", color: "text.secondary" }}><CircularProgress size={18} /><Typography variant="body2">{t("metadata.fileOps.checkingName")}</Typography></Stack>}
               {preview?.warnings.map(warning => <Alert key={warning} severity="warning">{warning}</Alert>)}
               {!previewUnchanged && preview?.conflicts.map(conflict => <Alert key={`${conflict.code}-${conflict.path}`} severity="error">{conflict.message}</Alert>)}
             </Stack>
           ) : !preview ? (
             <Button variant="outlined" startIcon={loading ? <CircularProgress size={18} /> : undefined} onClick={createPreview} disabled={loading}>
-              {loading ? "检查中…" : "预览"}
+              {loading ? t("metadata.fileOps.previewing") : t("metadata.fileOps.previewButton")}
             </Button>
           ) : (
             <Stack spacing={2}>
               <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
-                <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}><CheckCircleOutlined color="success" /><Typography sx={{ fontWeight: 600 }}>预览已生成</Typography></Stack>
-                <Chip label={`5 分钟内有效`} size="small" />
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}><CheckCircleOutlined color="success" /><Typography sx={{ fontWeight: 600 }}>{t("metadata.fileOps.previewReady")}</Typography></Stack>
+                <Chip label={t("metadata.fileOps.previewValid")} size="small" />
               </Stack>
               <Divider />
-              <PathRow label="源路径" value={preview.sourcePath} />
-              {preview.targetPath && <PathRow label="目标路径" value={preview.targetPath} />}
-              <PathRow label="预期指纹" value={preview.expectedFingerprint} />
-              <PathRow label="空间需求" value={preview.requiredBytes ? `${(preview.requiredBytes / 1024 / 1024).toFixed(1)} MB` : "无需额外空间"} />
+              <PathRow label={t("metadata.fileOps.sourcePath")} value={preview.sourcePath} />
+              {preview.targetPath && <PathRow label={t("metadata.fileOps.targetPath")} value={preview.targetPath} />}
+              <PathRow label={t("metadata.fileOps.expectedFingerprint")} value={preview.expectedFingerprint} />
+              <PathRow label={t("metadata.fileOps.requiredSpace")} value={preview.requiredBytes ? t("metadata.fileOps.requiredSpaceValue", { mb: (preview.requiredBytes / 1024 / 1024).toFixed(1) }) : t("metadata.fileOps.noExtraSpace")} />
               {preview.warnings.map((warning) => <Alert key={warning} severity="warning" icon={<WarningAmberRounded />}>{warning}</Alert>)}
               {preview.conflicts.map((conflict) => <Alert key={`${conflict.code}-${conflict.path}`} severity="error" icon={<ErrorOutlined />}>{conflict.message}<br />{conflict.path}</Alert>)}
-              <Button variant="outlined" onClick={createPreview}>更新预览</Button>
+              <Button variant="outlined" onClick={createPreview}>{t("metadata.fileOps.updatePreview")}</Button>
             </Stack>
           )}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ p: 3, pt: 1 }}>
-        <Button onClick={onClose} color="inherit" disabled={executing}>取消</Button>
+        <Button onClick={onClose} color="inherit" disabled={executing}>{t("common.cancel")}</Button>
         <Button
           variant="contained"
           color={type === "TRASH" ? "error" : "primary"}
@@ -256,7 +248,7 @@ export function FileOperationDialog({ book, type: requestedType, onClose, onComp
           disabled={executing || loading || (type === "RENAME" ? !renameReady || previewUnchanged || Boolean(preview?.conflicts.length) : !preview || preview.conflicts.length > 0)}
           onClick={execute}
         >
-          {executing ? (type ? progressLabels[type] : "正在处理…") : type ? actionLabels[type] : "确认操作"}
+          {executing ? (type ? progressLabels[type] : t("metadata.fileOps.processing")) : type ? actionLabels[type] : t("metadata.fileOps.confirmDefault")}
         </Button>
       </DialogActions>
     </Dialog>

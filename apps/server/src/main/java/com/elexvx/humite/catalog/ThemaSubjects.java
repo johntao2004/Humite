@@ -101,7 +101,7 @@ public final class ThemaSubjects {
     }
 
     private static ApiException invalid() {
-        return ApiException.badRequest("INVALID_THEMA_SUBJECT", "请选择有效的 Thema 主题代码，最多四项；主栏目仅用于浏览。");
+        return ApiException.localizedBadRequest("INVALID_THEMA_SUBJECT", "error.thema.invalid_subject");
     }
 
     public static List<String> extract(List<String> codes) {

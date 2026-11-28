@@ -1,11 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { I18nProvider, useI18n } from '../i18n/I18nContext';
 import { HumiteThemeProvider } from '../theme/HumiteThemeProvider';
 import { AuthProvider, useAuth } from '../auth/AuthContext';
 import type { Book } from '../domain/types';
+import { ApiRequestError } from '../api/errors';
+import { SiteLanguageMenu } from '../components/SiteLanguageMenu';
 import { MingLibraryExperience, MING_LIBRARY_CHANNEL } from './MingLibraryExperience';
-import { VIRTUAL_LIBRARY_BOOKS_QUERY_KEY } from './virtual-library-query';
+import { virtualLibraryBooksQueryKey } from './virtual-library-query';
 
 const book: Book = {id: 'real-id', title: '真实馆藏', author: '作者', description: '', format: 'PDF',
   coverUrl: '/cover.png', status: 'AVAILABLE', progress: 0, addedAt: '', tags: [], libraryRoot: '', relativePath: '', fingerprint: ''};
@@ -42,7 +45,7 @@ it('sends real complete snapshots only after its own local frame is ready', asyn
   expect(post).not.toHaveBeenCalled();
   message(frame, {type: 'ready'});
   await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({type: 'catalog', books: [expect.objectContaining({id: 'real-id'})]}), window.location.origin));
-  act(() => client.setQueryData([...VIRTUAL_LIBRARY_BOOKS_QUERY_KEY, "user-owner"], {pages: [{items: []}], pageParams: [undefined]}));
+  act(() => client.setQueryData(virtualLibraryBooksQueryKey("user-owner", "zh-CN"), {pages: [{items: []}], pageParams: [undefined]}));
   await waitFor(() => expect(post).toHaveBeenLastCalledWith({channel: MING_LIBRARY_CHANNEL, type: 'catalog', books: [], view: null}, window.location.origin));
 });
 
@@ -94,4 +97,78 @@ it('replaces the private iframe on logout and rejects IDs outside the public sna
   expect(screen.getByLabelText('当前路径')).toHaveTextContent('/virtual-library');
   message(publicFrame, {type: 'read-book', bookId: 'public-id'});
   expect(screen.getByLabelText('当前路径')).toHaveTextContent('/reader/public-id');
+});
+
+it('renders English 3D scene labels and reposts localized catalog categories on live locale switch', async () => {
+  state.refresh.mockResolvedValue({ pages: [{ items: [{ ...book, subjectCodes: ['UM'] }] }], pageParams: [undefined] });
+  function LocaleToggle() {
+    const { setLanguage } = useI18n();
+    return <button type="button" onClick={() => void setLanguage('en')}>Switch to English</button>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/virtual-library']}>
+        <AuthProvider>
+          <I18nProvider browserLanguagesOverride={['zh-CN']}>
+            <HumiteThemeProvider>
+              <LocaleToggle />
+              <MingLibraryExperience />
+            </HumiteThemeProvider>
+          </I18nProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const frame = await sceneFrame();
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+  message(frame, { type: 'ready' });
+  await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'catalog' }), window.location.origin));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to English' }));
+  expect(await screen.findByTitle('Ming Library 3D Scene')).toBeInTheDocument();
+  await waitFor(() => expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: 'catalog',
+      books: [expect.objectContaining({ category: expect.stringContaining('(UM)') })],
+    }),
+    window.location.origin,
+  ));
+  const lastBooks = (post.mock.calls.at(-1)?.[0] as { books: { category: string }[] }).books;
+  expect(lastBooks[0].category).not.toMatch(/[\u4e00-\u9fff]/);
+});
+
+it('refetches and re-localizes 403 RequestErrorPage on live locale switch', async () => {
+  state.refresh.mockImplementation((_client, reqLocale: string) =>
+    Promise.reject(
+      new ApiRequestError(
+        reqLocale === 'en' ? 'You do not have permission to access the 3D library.' : '当前账户无权访问 3D 书库。',
+        403,
+        'PERMISSION_DENIED',
+      ),
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/virtual-library']}>
+        <AuthProvider>
+          <I18nProvider browserLanguagesOverride={['zh-CN']}>
+            <HumiteThemeProvider>
+              <SiteLanguageMenu />
+              <MingLibraryExperience />
+            </HumiteThemeProvider>
+          </I18nProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText('原因：当前账户无权访问 3D 书库。')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '切换界面语言' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'English' }));
+
+  expect(await screen.findByText('Reason: You do not have permission to access the 3D library.')).toBeInTheDocument();
+  expect(screen.queryByText(/当前账户无权访问/)).not.toBeInTheDocument();
 });

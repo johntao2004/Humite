@@ -1,10 +1,12 @@
 // 覆盖错误密钥、篡改、分块重排/截断和笔记归属认证，区分保密性与完整性校验。
 // Covers wrong keys, tampering, reordered/truncated chunks and note ownership authentication, separating secrecy from integrity.
-import { describe, it, expect, vi, afterAll } from "vitest";
+import { describe, it, expect, vi, afterAll, afterEach } from "vitest";
 import { webcrypto } from "node:crypto";
+import { setActiveLocale } from "../../i18n/active-locale";
 vi.stubGlobal("crypto", webcrypto);
+afterEach(() => setActiveLocale("zh-CN"));
 afterAll(() => vi.unstubAllGlobals());
-import { b64, unb64, seal, open, sealJson, openJson, fileKey, chunkAad, createDeviceEnvelope, unlock } from "./crypto";
+import { b64, unb64, seal, open, sealJson, openJson, fileKey, chunkAad, createDeviceEnvelope, unlock, checkPassword } from "./crypto";
 describe("vault authenticated encryption", () => {
   it("creates a password-free device vault with a portable recovery key", async () => {
     const created = await createDeviceEnvelope();
@@ -52,4 +54,12 @@ it("decrypts released recovery and file fixtures after the Humite rename", async
   const chunk = unb64("BwcHBwcHBwcHBwcHrKXSfw/S0em+Pu9I5EpyBQw2vByzFA==");
   expect(new TextDecoder().decode(await open(derived, chunk, chunkAad("legacy-book", 0, 1, 6)))).toBe("secret");
   await expect(open(derived, chunk, chunkAad("legacy-book", 1, 1, 6))).rejects.toThrow();
+});
+
+it("localizes crypto validation and decryption errors when active locale is en", async () => {
+  setActiveLocale("en");
+  expect(() => checkPassword("short")).toThrow("Secondary password must be 12–256 characters");
+  const created = await createDeviceEnvelope();
+  await expect(unlock(created.envelope, "bad", false)).rejects.toThrow("Please authorize this browser using your decryption recovery key.");
+  await expect(unlock(created.envelope, b64Key(), true)).rejects.toThrow("Incorrect decryption recovery key.");
 });

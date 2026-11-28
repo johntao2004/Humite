@@ -1,9 +1,9 @@
+import { Form, Input, Select } from "@/ui/antd";
 import { Alert } from "@/ui/feedback";
 import { Button } from "@/ui/buttons";
 import { Dialog, DialogActions, DialogContent, DialogTitle } from "@/ui/overlays";
-import { FormControl, InputLabel, MenuItem, Stack, Typography } from "@/ui/primitives";
-import { Select, TextField } from "@/ui/forms";
-import { useEffect, useState, type ChangeEvent } from "react";
+import { Stack, Typography } from "@/ui/primitives";
+import { useEffect, useState } from "react";
 import {
   articleCollectionError,
   articleCollections,
@@ -12,7 +12,14 @@ import {
   type ArticleCollectionDraft,
   type ArticleCollectionVisibility,
 } from "./api";
+import { useI18n } from "../../i18n/I18nContext";
 import { tokens } from "../../theme/tokens";
+
+interface ArticleCollectionFormValues {
+  title: string;
+  description: string;
+  visibility: ArticleCollectionVisibility;
+}
 
 export function ArticleCollectionFormDialog({ open, initial, hasPrivateArticles = false, onClose, onSaved, onDeleted, onConflictLatest }: {
   open: boolean;
@@ -23,6 +30,8 @@ export function ArticleCollectionFormDialog({ open, initial, hasPrivateArticles 
   onDeleted?: (message: string) => void;
   onConflictLatest?: (collection: ArticleCollectionDetail) => void;
 }) {
+  const { t } = useI18n();
+  const [form] = Form.useForm<ArticleCollectionFormValues>();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [visibility, setVisibility] = useState<ArticleCollectionVisibility>("PRIVATE");
@@ -33,13 +42,21 @@ export function ArticleCollectionFormDialog({ open, initial, hasPrivateArticles 
 
   useEffect(() => {
     if (!open) return;
-    setTitle(initial?.title ?? "");
-    setDescription(initial?.description ?? "");
-    setVisibility(initial?.visibility ?? "PRIVATE");
+    const nextTitle = initial?.title ?? "";
+    const nextDescription = initial?.description ?? "";
+    const nextVisibility = initial?.visibility ?? "PRIVATE";
+    form.setFieldsValue({
+      title: nextTitle,
+      description: nextDescription,
+      visibility: nextVisibility,
+    });
+    setTitle(nextTitle);
+    setDescription(nextDescription);
+    setVisibility(nextVisibility);
     setRevision(initial?.revision ?? 0);
     setError("");
     setConfirmDelete(false);
-  }, [open, initial?.id]);
+  }, [form, open, initial?.id, initial?.title, initial?.description, initial?.visibility, initial?.revision]);
 
   const refreshConflict = async () => {
     if (!initial) return;
@@ -48,27 +65,32 @@ export function ArticleCollectionFormDialog({ open, initial, hasPrivateArticles 
     onConflictLatest?.(latest);
   };
 
-  const save = async () => {
-    const cleanTitle = title.trim();
-    if (!cleanTitle || cleanTitle.length > 240 || description.length > 4000 || (visibility === "MEMBERS" && hasPrivateArticles)) return;
+  const save = async (values: ArticleCollectionFormValues) => {
+    const cleanTitle = (values.title ?? "").trim();
+    const nextDescription = values.description ?? "";
+    const nextVisibility = values.visibility ?? "PRIVATE";
+    if (!cleanTitle || cleanTitle.length > 240 || nextDescription.length > 4000 || (nextVisibility === "MEMBERS" && hasPrivateArticles)) return;
     setBusy(true);
     setError("");
-    const draft: ArticleCollectionDraft = { title: cleanTitle, description: description.trim(), visibility };
+    const draft: ArticleCollectionDraft = { title: cleanTitle, description: nextDescription.trim(), visibility: nextVisibility };
     try {
       const result = initial
         ? await articleCollections.update(initial.id, draft, revision)
         : await articleCollections.create(draft);
-      onSaved(result, initial ? "合集修改已保存" : "合集已创建");
+      onSaved(result, initial ? t("content.collections.form.savedUpdated") : t("content.collections.form.savedCreated"));
     } catch (reason) {
       if (isArticleCollectionRevisionConflict(reason)) {
         try {
           await refreshConflict();
-          setError("已加载合集的最新版本。你的草稿已保留，请核对后再次保存。");
+          setError(t("content.collections.form.conflictUpdate"));
         } catch (refreshError) {
-          setError(`${articleCollectionError(reason)} 无法加载最新版本。 ${articleCollectionError(refreshError)}`);
+          setError(t("content.collections.form.conflictLoadError", {
+            reason: articleCollectionError(reason),
+            refreshError: articleCollectionError(refreshError),
+          }));
         }
       } else {
-        setError(articleCollectionError(reason, "保存合集失败，请重试。"));
+        setError(articleCollectionError(reason, t("content.collections.form.saveFailed")));
       }
     } finally {
       setBusy(false);
@@ -81,17 +103,20 @@ export function ArticleCollectionFormDialog({ open, initial, hasPrivateArticles 
     setError("");
     try {
       await articleCollections.remove(initial.id, revision);
-      onDeleted("合集已删除，文章和阅读记录已保留");
+      onDeleted(t("content.collections.form.deleted"));
     } catch (reason) {
       if (isArticleCollectionRevisionConflict(reason)) {
         try {
           await refreshConflict();
-          setError("已加载合集的最新版本并保留你的草稿。请核对后再决定是否删除。");
+          setError(t("content.collections.form.conflictDelete"));
         } catch (refreshError) {
-          setError(`${articleCollectionError(reason)} 无法加载最新版本。 ${articleCollectionError(refreshError)}`);
+          setError(t("content.collections.form.conflictLoadError", {
+            reason: articleCollectionError(reason),
+            refreshError: articleCollectionError(refreshError),
+          }));
         }
       } else {
-        setError(articleCollectionError(reason, "删除合集失败，请重试。"));
+        setError(articleCollectionError(reason, t("content.collections.form.deleteFailed")));
       }
       setConfirmDelete(false);
     } finally {
@@ -105,38 +130,52 @@ export function ArticleCollectionFormDialog({ open, initial, hasPrivateArticles 
 
   return <>
     <Dialog open={open && !confirmDelete} onClose={busy ? undefined : onClose} fullWidth maxWidth="sm">
-      <DialogTitle>{initial ? "编辑合集" : "新建合集"}</DialogTitle>
+      <DialogTitle>{initial ? t("content.collections.form.editTitle") : t("content.collections.form.createTitle")}</DialogTitle>
       <DialogContent>
-        <Stack sx={{ gap: `${tokens.spacing[5]}px`, pt: `${tokens.spacing[2]}px` }}>
-          {error && <Alert severity="error">{error}</Alert>}
-          <TextField autoFocus label="合集名称" value={title} onChange={(event: ChangeEvent<HTMLInputElement>) => setTitle(event.target.value)} helperText={`${title.trim().length}/240`} slotProps={{ htmlInput: { maxLength: 240 } }} />
-          <TextField label="合集说明" value={description} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value)} multiline minRows={4} helperText={`${description.length}/4000`} slotProps={{ htmlInput: { maxLength: 4000 } }} />
-          <FormControl>
-            <InputLabel id="article-collection-visibility-label">谁可以看</InputLabel>
-            <Select labelId="article-collection-visibility-label" label="谁可以看" value={visibility} onChange={(event: { target: { value: string } }) => setVisibility(event.target.value as ArticleCollectionVisibility)}>
-              <MenuItem value="PRIVATE">仅自己可见</MenuItem>
-              <MenuItem value="MEMBERS">书库成员可见</MenuItem>
-            </Select>
-          </FormControl>
-          {visibility === "MEMBERS" && <Alert severity={lockedSharedVisibility ? "warning" : "info"}>{lockedSharedVisibility ? "请先从合集移出私密文章，再向书库成员共享。" : "共享合集只能包含书库成员可以阅读的文章。"}</Alert>}
-        </Stack>
+        <Form
+          form={form}
+          layout="vertical"
+          initialValues={{ title: "", description: "", visibility: "PRIVATE" }}
+          onFinish={(values) => void save(values)}
+        >
+          <Stack sx={{ gap: `${tokens.spacing[2]}px`, pt: `${tokens.spacing[2]}px` }}>
+            {error && <Alert severity="error">{error}</Alert>}
+            <Form.Item name="title" label={t("content.collections.form.nameLabel")} extra={`${title.trim().length}/240`}>
+              <Input autoFocus maxLength={240} onChange={(e) => setTitle(e.target.value)} />
+            </Form.Item>
+            <Form.Item name="description" label={t("content.collections.form.descriptionLabel")} extra={`${description.length}/4000`}>
+              <Input.TextArea rows={4} maxLength={4000} onChange={(e) => setDescription(e.target.value)} />
+            </Form.Item>
+            <Form.Item name="visibility" label={t("content.collections.form.visibilityLabel")}>
+              <Select
+                aria-label={t("content.collections.form.visibilityLabel")}
+                onChange={(value) => setVisibility(value as ArticleCollectionVisibility)}
+                options={[
+                  { value: "PRIVATE", label: t("content.collections.visibility.private") },
+                  { value: "MEMBERS", label: t("content.collections.visibility.members") },
+                ]}
+              />
+            </Form.Item>
+            {visibility === "MEMBERS" && <Alert severity={lockedSharedVisibility ? "warning" : "info"}>{lockedSharedVisibility ? t("content.collections.form.sharedLockedWarning") : t("content.collections.form.sharedInfo")}</Alert>}
+          </Stack>
+        </Form>
       </DialogContent>
       <DialogActions>
-        {initial && onDeleted && <Button color="error" disabled={busy} onClick={() => setConfirmDelete(true)} sx={{ mr: "auto" }}>删除合集</Button>}
-        <Button onClick={onClose} disabled={busy}>取消</Button>
-        <Button variant="contained" onClick={() => void save()} disabled={busy || titleError || descriptionError || lockedSharedVisibility}>{initial ? "保存" : "创建合集"}</Button>
+        {initial && onDeleted && <Button color="error" disabled={busy} onClick={() => setConfirmDelete(true)} sx={{ mr: "auto" }}>{t("content.collections.form.deleteButton")}</Button>}
+        <Button onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+        <Button variant="contained" onClick={() => form.submit()} disabled={busy || titleError || descriptionError || lockedSharedVisibility}>{initial ? t("content.collections.form.saveButton") : t("content.collections.form.createButton")}</Button>
       </DialogActions>
     </Dialog>
 
     <Dialog open={open && confirmDelete} onClose={busy ? undefined : () => setConfirmDelete(false)} fullWidth maxWidth="xs">
-      <DialogTitle>删除“{initial?.title}”？</DialogTitle>
+      <DialogTitle>{t("content.collections.form.deleteDialogTitle", { title: initial?.title ?? "" })}</DialogTitle>
       <DialogContent>
         {error && <Alert severity="error" sx={{ mb: `${tokens.spacing[4]}px` }}>{error}</Alert>}
-        <Typography>删除合集会清除其中的文章排序。文章、阅读记录和笔记会保留。</Typography>
+        <Typography>{t("content.collections.form.deleteDialogWarning")}</Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => setConfirmDelete(false)} disabled={busy}>取消</Button>
-        <Button color="error" variant="contained" onClick={() => void remove()} disabled={busy}>删除合集</Button>
+        <Button onClick={() => setConfirmDelete(false)} disabled={busy}>{t("common.cancel")}</Button>
+        <Button color="error" variant="contained" onClick={() => void remove()} disabled={busy}>{t("content.collections.form.deleteButton")}</Button>
       </DialogActions>
     </Dialog>
   </>;

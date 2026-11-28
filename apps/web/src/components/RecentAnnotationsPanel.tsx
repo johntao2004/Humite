@@ -1,6 +1,6 @@
 import { overviewCardSx, overviewContentSpacing } from "./overviewCardLayout";
-// 只回顾当前用户的书籍批注；原文入口携带精确定位，不混入文章或加密书库数据。
-// Reviews current-user book annotations and links to exact saved locations.
+// 只回顾当前用户的最新一条书籍批注；卡片链接携带精确定位，不展示“返回原文”操作标签。
+// Reviews the current user's latest book annotation with exact locator linking and no return-to-text label.
 import { Link } from "react-router-dom";
 import { NotesOutlined } from "@/ui/icons";
 import { Box, Stack, Typography } from "@/ui/primitives";
@@ -10,8 +10,10 @@ import { useMemo } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import type { Annotation } from "../domain/types";
+import { formatDate } from "../i18n/format";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
-import { EMPTY_ANNOTATIONS_TITLE } from "../ui/empty-state-copy";
+import { useEmptyStateCopy } from "../ui/empty-state-copy";
 import { OverviewCardHeader } from "./OverviewCardHeader";
 import { OverviewEmptyState } from "./OverviewEmptyState";
 import { annotationNotePlainText } from "./AnnotationNoteMarkdown";
@@ -19,6 +21,8 @@ import { annotationNotePlainText } from "./AnnotationNoteMarkdown";
 const annotationTimestamp = (annotation: Annotation) => Date.parse(annotation.updatedAt || annotation.createdAt);
 
 export function RecentAnnotationsPanel({ embedded = false }: { embedded?: boolean }) {
+  const { locale, t } = useI18n();
+  const emptyCopy = useEmptyStateCopy();
   const { user } = useAuth();
   const annotationsQuery = useQuery({
     queryKey: ["annotations", "review", user?.id],
@@ -26,48 +30,164 @@ export function RecentAnnotationsPanel({ embedded = false }: { embedded?: boolea
     enabled: Boolean(user),
     refetchInterval: 15_000,
   });
-  const recentAnnotations = useMemo(() => (annotationsQuery.data ?? [])
+  const latestAnnotation = useMemo(() => (annotationsQuery.data ?? [])
     .filter(annotation => annotation.type !== "BOOKMARK" && Boolean(annotation.quote?.trim() || annotation.note?.trim()))
-    .sort((left, right) => annotationTimestamp(right) - annotationTimestamp(left) || right.id.localeCompare(left.id))
-    .slice(0, 3), [annotationsQuery.data]);
+    .sort((left, right) => annotationTimestamp(right) - annotationTimestamp(left) || right.id.localeCompare(left.id))[0] ?? null, [annotationsQuery.data]);
 
   if (!user) return null;
+
+  const bookTitle = latestAnnotation?.bookTitle?.trim() || t("catalog.recentAnnotations.unknownBook");
+  const quote = latestAnnotation?.quote?.trim() || "";
+  const note = latestAnnotation?.note?.trim() ? annotationNotePlainText(latestAnnotation.note, locale) : "";
+  const hasDistinctNote = Boolean(note && note !== quote);
+  const locator = latestAnnotation?.locator?.trim();
+  const href = latestAnnotation && locator ? `/reader/${encodeURIComponent(latestAnnotation.bookId)}?locator=${encodeURIComponent(locator)}` : undefined;
+  const timestamp = latestAnnotation ? (latestAnnotation.updatedAt || latestAnnotation.createdAt) : "";
+  const dateLabel = timestamp ? formatDate(timestamp, locale) : "";
+
   return <Box component="section" aria-labelledby="recent-annotations-title" sx={{
     ...overviewCardSx,
     mb: embedded ? 0 : { xs: `${tokens.spacing[12]}px`, md: `${tokens.spacing[16]}px` },
     ...(embedded ? { display: "flex", flexDirection: "column", minHeight: 0, height: "100%" } : {}),
   }}>
-    <Box sx={{ flexShrink: 0 }}><OverviewCardHeader id="recent-annotations-title" icon={<NotesOutlined />}>批注回顾</OverviewCardHeader></Box>
-    {annotationsQuery.isPending ? <Box role="status" aria-label="正在整理批注回顾" sx={{ mt: overviewContentSpacing }}><Skeleton active paragraph={{ rows: 2 }} /></Box>
-      : annotationsQuery.isError ? <Stack sx={{ minHeight: `${tokens.spacing[16]}px`, alignItems: "flex-start", justifyContent: "center", mt: overviewContentSpacing }}>
-        <Typography variant="body2" color="text.secondary">暂时无法读取批注，不影响继续阅读。</Typography>
+    <Box sx={{ flexShrink: 0 }}><OverviewCardHeader id="recent-annotations-title" icon={<NotesOutlined />}>{t("catalog.recentAnnotations.title")}</OverviewCardHeader></Box>
+    {annotationsQuery.isPending ? <Box role="status" aria-label={t("catalog.recentAnnotations.loadingAriaLabel")} sx={{ mt: overviewContentSpacing }}><Skeleton active paragraph={{ rows: 3 }} /></Box>
+      : annotationsQuery.isError ? <Stack sx={{ minHeight: `${tokens.spacing[20]}px`, alignItems: "flex-start", justifyContent: "center", mt: overviewContentSpacing }}>
+        <Typography variant="body2" color="text.secondary">{t("catalog.recentAnnotations.loadError")}</Typography>
       </Stack>
-      : recentAnnotations.length === 0 ? <OverviewEmptyState title={EMPTY_ANNOTATIONS_TITLE} />
-      : <Box component="ul" aria-label="批注回顾记录" sx={{ listStyle: "none", p: 0, m: 0, mt: overviewContentSpacing, minHeight: 0, display: "grid", gap: "6px" }}>
-        {recentAnnotations.map(annotation => {
-          const bookTitle = annotation.bookTitle?.trim() || "藏书";
-          const quote = annotation.quote?.trim();
-          const note = annotation.note?.trim() ? annotationNotePlainText(annotation.note) : "";
-          const locator = annotation.locator?.trim();
-          const href = locator ? `/reader/${encodeURIComponent(annotation.bookId)}?locator=${encodeURIComponent(locator)}` : undefined;
-          return <Box component="li" key={annotation.id} sx={{ minWidth: 0, "&:not(:first-child)": { pt: "6px", borderTop: 1, borderColor: "divider" } }}>
-            <Box component="article" aria-label={`《${bookTitle}》的批注`} sx={{ minWidth: 0 }}>
-              <Box component={href ? Link : "div"} to={href} aria-label={href ? `返回《${bookTitle}》原文` : undefined} sx={{
-                display: "block", minWidth: 0, minHeight: embedded ? `${tokens.spacing[8]}px` : `${tokens.layout.touchTarget}px`,
-                color: "inherit", textDecoration: "none", borderRadius: `${tokens.radius.md}px`,
-                "&:hover .bk-annotation-return": { textDecoration: "underline" },
-                "&:focus-visible": { outline: `${tokens.spacing[1] / 2}px solid ${tokens.color.semantic.primary}`, outlineOffset: `${tokens.spacing[1]}px` },
-              }}>
-                <Stack direction="row" sx={{ alignItems: "baseline", justifyContent: "space-between", gap: `${tokens.spacing[2]}px`, minWidth: 0 }}>
-                  <Typography component="h3" variant="body2" noWrap title={bookTitle} sx={{ minWidth: 0, flex: 1, fontFamily: tokens.typography.fontFamily.body, fontSize: `${tokens.typography.fontSize.bodySm}px`, lineHeight: tokens.typography.lineHeight.ui, fontWeight: tokens.typography.fontWeight.semibold }}>{bookTitle}</Typography>
-                  <Typography component="span" variant="caption" className="bk-annotation-return" sx={{ flexShrink: 0, whiteSpace: "nowrap", fontSize: `${tokens.typography.fontSize.captionUppercase}px`, color: href ? "primary.main" : "text.secondary" }}>{href ? "返回原文" : "原文位置缺失"}</Typography>
-                </Stack>
-                {quote && <Typography component="blockquote" variant="caption" noWrap title={quote} sx={{ display: "block", m: 0, mt: "2px", lineHeight: 1.35 }}>{quote}</Typography>}
-                {note && note !== quote && <Typography variant="caption" color="text.secondary" noWrap title={note} sx={{ display: "block", mt: "1px", lineHeight: 1.35 }}>笔记：{note}</Typography>}
-              </Box>
-            </Box>
-          </Box>;
-        })}
+      : !latestAnnotation ? <OverviewEmptyState title={emptyCopy.annotations} />
+      : <Box component="article" aria-label={t("catalog.recentAnnotations.itemAriaLabel", { title: bookTitle })} sx={{ flex: 1, minWidth: 0, minHeight: 0, mt: overviewContentSpacing, display: "flex", flexDirection: "column" }}>
+        <Box component={href ? Link : "div"} to={href} aria-label={href ? t("catalog.recentAnnotations.returnAriaLabel", { title: bookTitle }) : undefined} sx={{
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          color: "inherit",
+          textDecoration: "none",
+          borderRadius: `${tokens.radius.md}px`,
+          ...(href ? { "&:hover .bk-annotation-book-title": { color: "primary.main" } } : {}),
+          "&:focus-visible": {
+            outline: `${tokens.spacing[1] / 2}px solid ${tokens.color.semantic.primary}`,
+            outlineOffset: `${tokens.spacing[1]}px`,
+          },
+        }}>
+          <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "flex-start", gap: `${tokens.spacing[3]}px`, overflow: "hidden" }}>
+            {quote ? <>
+              <Typography
+                component="blockquote"
+                variant="body2"
+                title={quote}
+                sx={{
+                  m: 0,
+                  pl: `${tokens.spacing[3]}px`,
+                  borderLeft: "2px solid",
+                  borderColor: "primary.main",
+                  fontSize: `${tokens.typography.fontSize.bodySm}px`,
+                  lineHeight: 1.65,
+                  color: "text.primary",
+                  display: "-webkit-box",
+                  WebkitBoxOrient: "vertical",
+                  WebkitLineClamp: hasDistinctNote ? 4 : 6,
+                  overflow: "hidden",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {quote}
+              </Typography>
+              {hasDistinctNote && <Box
+                sx={{
+                  px: `${tokens.spacing[3]}px`,
+                  py: `${tokens.spacing[2]}px`,
+                  borderRadius: `${tokens.radius.md}px`,
+                  bgcolor: "var(--color-surface-soft)",
+                  minWidth: 0,
+                }}
+              >
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  title={note}
+                  sx={{
+                    display: "-webkit-box",
+                    WebkitBoxOrient: "vertical",
+                    WebkitLineClamp: 2,
+                    overflow: "hidden",
+                    overflowWrap: "anywhere",
+                    fontSize: `${tokens.typography.fontSize.caption}px`,
+                    lineHeight: 1.55,
+                  }}
+                >
+                  {t("catalog.recentAnnotations.notePrefix", { note })}
+                </Typography>
+              </Box>}
+            </> : <Typography
+              variant="body2"
+              title={note}
+              sx={{
+                pl: `${tokens.spacing[3]}px`,
+                borderLeft: "2px solid",
+                borderColor: "primary.main",
+                fontSize: `${tokens.typography.fontSize.bodySm}px`,
+                lineHeight: 1.65,
+                color: "text.primary",
+                display: "-webkit-box",
+                WebkitBoxOrient: "vertical",
+                WebkitLineClamp: 6,
+                overflow: "hidden",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {t("catalog.recentAnnotations.notePrefix", { note })}
+            </Typography>}
+          </Box>
+          <Stack
+            direction="row"
+            sx={{
+              mt: "auto",
+              pt: `${tokens.spacing[3]}px`,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: `${tokens.spacing[2]}px`,
+              minWidth: 0,
+              flexShrink: 0,
+            }}
+          >
+            <Typography
+              component="h3"
+              variant="body2"
+              noWrap
+              title={bookTitle}
+              className="bk-annotation-book-title"
+              sx={{
+                minWidth: 0,
+                flex: 1,
+                fontFamily: tokens.typography.fontFamily.body,
+                fontSize: `${tokens.typography.fontSize.bodySm}px`,
+                lineHeight: 1.4,
+                fontWeight: tokens.typography.fontWeight.semibold,
+                color: "text.primary",
+                transition: "color 150ms ease",
+              }}
+            >
+              {bookTitle}
+            </Typography>
+            {(!href || dateLabel) && <Typography
+              component="span"
+              variant="caption"
+              sx={{
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+                fontSize: `${tokens.typography.fontSize.caption}px`,
+                color: "var(--color-text-muted)",
+              }}
+            >
+              {href ? dateLabel : t("catalog.recentAnnotations.missingLocator")}
+            </Typography>}
+          </Stack>
+        </Box>
       </Box>}
   </Box>;
 }

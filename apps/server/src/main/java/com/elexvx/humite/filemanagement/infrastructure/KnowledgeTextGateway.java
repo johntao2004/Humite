@@ -40,9 +40,14 @@ public class KnowledgeTextGateway {
         try {
             var root = roots.findById(file.libraryRootId()).orElseThrow();
             var path = paths.resolveExisting(Path.of(root.canonicalPath() == null ? root.configuredPath() : root.canonicalPath()), file.relativePath());
-            if (!fingerprints.sha256(path).equals(file.fingerprint())) throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "书籍文件已变化，请先重新扫描。");
+            if (!fingerprints.sha256(path).equals(file.fingerprint())) {
+                throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.file_changed");
+            }
             var sample = reader.read(path);
-            if (!fingerprints.sha256(path).equals(file.fingerprint())) throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "提取期间书籍文件发生变化，请重试。");
+            if (!fingerprints.sha256(path).equals(file.fingerprint())) {
+                throw ApiException.localizedConflict(
+                        "KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.file_changed_during_extraction");
+            }
             return sample;
         } finally { leases.release(lease); }
     }

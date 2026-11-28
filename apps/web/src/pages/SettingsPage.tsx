@@ -1,9 +1,10 @@
 import { usePermissions, settingsPermissions } from "../auth/permissions";
 import { AccessDeniedPage } from "./AccessDeniedPage";
-import { lazy, Suspense, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { RequireAuth } from "../auth/AuthContext";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
+import { useI18n } from "../i18n/I18nContext";
 import { Skeleton } from "../ui/antd";
 import {
   ArrowBackRounded,
@@ -13,10 +14,11 @@ import {
   PaletteOutlined,
   PeopleAltOutlined,
   PublicOutlined,
+  SyncRounded,
 } from "../ui/icons";
 import { Box, Stack } from "../ui/primitives";
 import { EmbeddedSettingsContext, PageContainer, PageHeader } from "../components/PageHeader";
-import { normalizeSettingsHash, settingsGroups } from "./settings-navigation";
+import { getSettingsGroups, normalizeSettingsHash, type SettingsGroupKey } from "./settings-navigation";
 import "./settings-page.css";
 
 const LibraryRoots = lazy(() => import("./LibraryRootsPage").then(m => ({ default: m.LibraryRootsPage })));
@@ -32,6 +34,8 @@ const MetadataProviders = lazy(() => import("./MetadataProviderSettingsPage").th
 const MailSettings = lazy(() => import("./MailSettingsPage").then(m => ({ default: m.MailSettingsPage })));
 const Personalization = lazy(() => import("./SiteSettingsPage").then(m => ({ default: m.SiteSettingsPage })));
 const Roles = lazy(() => import("./RolePermissionsPage").then(m => ({ default: m.RolePermissionsPage })));
+const SystemUpdates = lazy(() => import("./SystemUpdatesPage").then(m => ({ default: m.SystemUpdatesPage })));
+const SystemAbout = lazy(() => import("./SystemAboutPage").then(m => ({ default: m.SystemAboutPage })));
 
 const panels = {
   roots: LibraryRoots,
@@ -47,37 +51,47 @@ const panels = {
   ai: AiSettings,
   metadata: MetadataProviders,
   mail: MailSettings,
+  updates: SystemUpdates,
+  about: SystemAbout,
 };
 
-const groupIcons: Record<(typeof settingsGroups)[number]["key"], ReactNode> = {
+const groupIcons: Record<SettingsGroupKey, ReactNode> = {
   catalog: <FolderOutlined />,
   users: <PeopleAltOutlined />,
   security: <GppGoodOutlined />,
   website: <PaletteOutlined />,
   services: <PublicOutlined />,
+  system: <SyncRounded />,
 };
-
-const groups = settingsGroups.map(group => ({
-  ...group,
-  sections: group.sections.map(section => ({ ...section, component: panels[section.panel] })),
-}));
 
 function nextWrappedIndex(current: number, delta: number, length: number) {
   return (current + delta + length) % length;
 }
 
 export function SettingsPage() {
+  const { locale, t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const isMobile = useIsMobileViewport();
   const [showIndex, setShowIndex] = useState(() => !location.hash);
   const { can } = usePermissions();
+  const groups = useMemo(
+    () =>
+      getSettingsGroups(locale).map((group) => ({
+        ...group,
+        sections: group.sections.map((section) => ({ ...section, component: panels[section.panel] })),
+      })),
+    [locale],
+  );
+  const canAccessSettings = Object.values(settingsPermissions).some(can);
+  const isSectionAllowed = (hash: string) =>
+    settingsPermissions[hash] ? can(settingsPermissions[hash]) : canAccessSettings;
   const available = groups
-    .map(group => ({ ...group, sections: group.sections.filter(section => can(settingsPermissions[section.hash])) }))
+    .map(group => ({ ...group, sections: group.sections.filter(section => isSectionAllowed(section.hash)) }))
     .filter(group => group.sections.length > 0);
   const canManage = available.length > 0;
   const requestedHash = normalizeSettingsHash(location.hash);
-  const requestedAllowed = !settingsPermissions[requestedHash] || can(settingsPermissions[requestedHash]);
+  const requestedAllowed = isSectionAllowed(requestedHash);
   const activeGroup = available.find(group => group.sections.some(section => section.hash === requestedHash))
     ?? available.find(group => requestedHash === `#${group.key}` || requestedHash.startsWith(`#${group.key}/`))
     ?? available[0];
@@ -98,7 +112,7 @@ export function SettingsPage() {
 
   // Never mount administrative data while redirecting a member or a legacy account link.
   if (location.hash === "#recovery-email" || location.hash === "#display-books") return null;
-  if ((settingsPermissions[requestedHash] && !can(settingsPermissions[requestedHash])) || !canManage || !active || !activeGroup) {
+  if (!requestedAllowed || !canManage || !active || !activeGroup) {
     return <AccessDeniedPage reason="INSUFFICIENT_ROLE" returnTo={`/settings${location.hash}`} />;
   }
 
@@ -138,11 +152,11 @@ export function SettingsPage() {
 
   return (
     <PageContainer>
-      {!(isMobile && !showIndex) && <PageHeader title="管理设置" />}
-      <Box role="region" aria-label="设置分区" sx={{ minWidth: 0 }}>
+      {!(isMobile && !showIndex) && <PageHeader title={t("permissions.nodes.settings")} />}
+      <Box role="region" aria-label={t("settings.page.regionAriaLabel")} sx={{ minWidth: 0 }}>
         {isMobile ? (
           showIndex ? (
-            <Stack component="nav" aria-label="移动端设置导航" spacing={2.5}>
+            <Stack component="nav" aria-label={t("settings.page.mobileNavAriaLabel")} spacing={2.5}>
               {available.map(group => (
                 <section key={group.key} className="bk-settings-index-group">
                   <h2 className="bk-settings-index-heading">{group.label}</h2>
@@ -175,7 +189,7 @@ export function SettingsPage() {
                 <button
                   type="button"
                   className="bk-settings-mobile-back"
-                  aria-label="全部设置"
+                  aria-label={t("settings.page.backToIndexAriaLabel")}
                   onClick={() => setShowIndex(true)}
                 >
                   <ArrowBackRounded aria-hidden="true" />
@@ -183,7 +197,7 @@ export function SettingsPage() {
                 <h1 className="bk-settings-mobile-title">{activeGroup.label}</h1>
               </div>
               {activeGroup.sections.length > 1 && (
-                <nav aria-label={`${activeGroup.label}子分区`} className="bk-settings-mobile-subnav">
+                <nav aria-label={t("settings.page.subnavAriaLabel", { group: activeGroup.label })} className="bk-settings-mobile-subnav">
                   {activeGroup.sections.map(section => {
                     const isSectionActive = section.hash === active.hash;
                     return (
@@ -205,7 +219,7 @@ export function SettingsPage() {
           )
         ) : (
           <div className="bk-settings-shell">
-            <nav className="bk-settings-sidebar" aria-label="设置分组">
+            <nav className="bk-settings-sidebar" aria-label={t("settings.page.sidebarAriaLabel")}>
               <div role="tablist" aria-orientation="vertical" className="bk-settings-group-list">
                 {available.map((group, index) => {
                   const isGroupActive = group.key === activeGroup.key;
@@ -229,7 +243,7 @@ export function SettingsPage() {
             </nav>
 
             <Box component="section" aria-label={activeGroup.label} className="bk-settings-workspace">
-              <div role="tablist" aria-label={`${activeGroup.label}子分区`} className="bk-settings-subtabs">
+              <div role="tablist" aria-label={t("settings.page.subnavAriaLabel", { group: activeGroup.label })} className="bk-settings-subtabs">
                 {activeGroup.sections.map((section, index) => {
                   const isSectionActive = section.hash === active.hash;
                   return (

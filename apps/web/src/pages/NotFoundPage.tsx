@@ -1,8 +1,11 @@
 import { useNavigate } from "react-router-dom";
+import { useI18n } from "../i18n/I18nContext";
 import { Button } from "../ui/buttons";
 import { HttpErrorPage } from "./HttpErrorPage";
+
 export function NotFoundPage() {
   const navigate = useNavigate();
-  return <HttpErrorPage failure={{ status: 404, code: "PAGE_NOT_FOUND", reason: "访问的页面不存在，链接可能已失效或地址输入有误。" }}
-    actions={<Button variant="contained" onClick={() => navigate("/library")}>返回藏书</Button>} />;
+  const { t } = useI18n();
+  return <HttpErrorPage failure={{ status: 404, code: "PAGE_NOT_FOUND", reason: t("errors.notFound.reason") }}
+    actions={<Button variant="contained" onClick={() => navigate("/library")}>{t("errors.notFound.backToLibraryAction")}</Button>} />;
 }

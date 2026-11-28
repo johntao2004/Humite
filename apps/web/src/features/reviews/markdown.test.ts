@@ -18,4 +18,10 @@ describe("review Markdown", () => {
     expect([...doc.querySelectorAll("a")].some(link => link.getAttribute("href")?.startsWith("javascript:"))).toBe(false);
     expect(doc.querySelector('a[href="https://example.com/image.png"]')?.textContent).toBe("图示");
   });
+
+  it("localizes task-list checkbox labels in English", () => {
+    const doc = new DOMParser().parseFromString(reviewMarkdownToHtml("- [x] Done\n- [ ] Todo", "en"), "text/html");
+    expect(doc.querySelector('[aria-label="Completed"]')?.textContent).toBe("☑");
+    expect(doc.querySelector('[aria-label="Incomplete"]')?.textContent).toBe("☐");
+  });
 });

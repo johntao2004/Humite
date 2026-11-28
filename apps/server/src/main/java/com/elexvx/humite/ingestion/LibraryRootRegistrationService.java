@@ -19,6 +19,7 @@ public class LibraryRootRegistrationService {
     }
 
     private ApiException disabled() {
-        return ApiException.forbidden("LIBRARY_ROOT_REGISTRATION_DISABLED", "当前仅使用默认书库，暂不支持新增书库。");
+        return ApiException.localizedForbidden(
+                "LIBRARY_ROOT_REGISTRATION_DISABLED", "error.library_root.registration_disabled");
     }
 }

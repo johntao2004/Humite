@@ -38,3 +38,18 @@ it('retains English ancestor and leaf search alongside Chinese and standard-code
   expect(nodes.find(node => node.value === 'AKH')?.searchText).toContain('akh');
   expect(themaLabel('INVALID')).toBe('未收录代码（INVALID）');
 });
+
+it('renders English Thema labels and paths while keeping bilingual searchText', () => {
+  expect(themaLabel('INVALID', 'en')).toBe('Unknown code (INVALID)');
+  expect(themaLabel('AKH', 'en')).toBe('Book design and Bookbinding (AKH)');
+  expect(themaPath('AKH', 'en')).toContain('Book design and Bookbinding (AKH)');
+  expect(themaPath('AKH', 'en')).toContain('(A)');
+
+  const flatten = (nodes: ReturnType<typeof themaTree>): ReturnType<typeof themaTree> =>
+    nodes.flatMap(node => [node, ...flatten(node.children)]);
+  const enNodes = flatten(themaTree(false, 'en'));
+  const akh = enNodes.find(node => node.value === 'AKH');
+  expect(akh?.title).toBe('Book design and Bookbinding (AKH)');
+  expect(akh?.searchText).toContain('书籍设计与装帧');
+  expect(akh?.searchText).toContain('book design');
+});

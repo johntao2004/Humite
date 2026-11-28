@@ -1,6 +1,8 @@
 package com.elexvx.humite.filemanagement;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.LocalizedMessageException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -9,10 +11,13 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.pdfbox.Loader;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -22,6 +27,20 @@ public class FileInspector {
     private static final int MAX_XML_BYTES = 5 * 1024 * 1024;
     private static final int MAX_EPUB_ENTRIES = 20_000;
     private static final long MAX_EPUB_UNCOMPRESSED_BYTES = 4L * 1024 * 1024 * 1024;
+    private final HumiteMessages messages;
+
+    public FileInspector() {
+        this((HumiteMessages) null);
+    }
+
+    @Autowired
+    public FileInspector(ObjectProvider<HumiteMessages> messagesProvider) {
+        this(messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private FileInspector(HumiteMessages messages) {
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+    }
 
     public Inspection inspect(Path path, BookFormat format) throws IOException {
         return switch (format) {
@@ -32,7 +51,9 @@ public class FileInspector {
 
     public void assertReadable(Path path, BookFormat format) throws IOException {
         Inspection inspection = inspect(path, format);
-        if (!inspection.parseable()) throw new IOException("文件无法被解析");
+        if (!inspection.parseable()) {
+            throw new LocalizedIoException("error.inspector.unparseable", messages.get("error.inspector.unparseable"));
+        }
     }
 
     private Inspection inspectEpub(Path path) throws IOException {
@@ -51,11 +72,15 @@ public class FileInspector {
             while (enumeration.hasMoreElements()) {
                 var entry = enumeration.nextElement();
                 entries++;
-                if (entries > MAX_EPUB_ENTRIES) throw new IOException("EPUB 条目数量超过安全限制");
+                if (entries > MAX_EPUB_ENTRIES) {
+                    throw new LocalizedIoException("error.epub.too_many_entries",
+                            messages.get("error.epub.too_many_entries"));
+                }
                 if (entry.getSize() > 0) {
                     declaredBytes = Math.addExact(declaredBytes, entry.getSize());
                     if (declaredBytes > maxAllowedBytes) {
-                        throw new IOException("EPUB 解压大小超过安全限制");
+                        throw new LocalizedIoException("error.epub.uncompressed_too_large",
+                                messages.get("error.epub.uncompressed_too_large"));
                     }
                 }
                 if (entry.getName().toLowerCase(Locale.ROOT).contains("rights.xml")) {
@@ -64,7 +89,8 @@ public class FileInspector {
                 if (!entry.isDirectory()) {
                     try (InputStream input = zip.getInputStream(entry)) {
                         actualBytes += copyBounded(input, OutputStream.nullOutputStream(),
-                                maxAllowedBytes - actualBytes, "EPUB 解压大小超过安全限制", drainBuffer);
+                                maxAllowedBytes - actualBytes, "error.epub.uncompressed_too_large",
+                                messages.get("error.epub.uncompressed_too_large"), drainBuffer);
                     }
                 }
             }
@@ -76,13 +102,16 @@ public class FileInspector {
             if (container != null) {
                 try (var input = zip.getInputStream(container)) {
                     var factory = secureXmlFactory();
-                    byte[] bytes = readBounded(input, MAX_XML_BYTES, "EPUB container.xml 超过安全限制");
+                    byte[] bytes = readBounded(input, MAX_XML_BYTES, messages.get("error.epub.container_too_large"));
                     factory.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
                 } catch (Exception exception) {
                     parseable = false;
                 }
             }
             return new Inspection(parseable, encrypted, drm, signed);
+        } catch (ZipException exception) {
+            throw new LocalizedIoException("error.upload.invalid_epub_archive",
+                    messages.get("error.upload.invalid_epub_archive"), exception);
         }
     }
 
@@ -99,11 +128,19 @@ public class FileInspector {
 
     private static long copyBounded(InputStream input, OutputStream output, long maxBytes, String exceededMessage,
                                     byte[] buffer) throws IOException {
+        return copyBounded(input, output, maxBytes, null, exceededMessage, buffer);
+    }
+
+    private static long copyBounded(InputStream input, OutputStream output, long maxBytes, String exceededKey,
+                                    String exceededMessage, byte[] buffer) throws IOException {
         long total = 0;
         while (true) {
             int toRead = (int) Math.min(buffer.length, Math.max(0L, maxBytes - total));
             if (toRead == 0) {
                 if (input.read() != -1) {
+                    if (exceededKey != null) {
+                        throw new LocalizedIoException(exceededKey, exceededMessage);
+                    }
                     throw new IOException(exceededMessage);
                 }
                 return total;
@@ -124,6 +161,36 @@ public class FileInspector {
             return new Inspection(true, document.isEncrypted(), false, !document.getSignatureDictionaries().isEmpty());
         } catch (org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException exception) {
             return new Inspection(true, true, false, false);
+        } catch (IOException exception) {
+            throw new LocalizedIoException("error.upload.invalid_pdf_file",
+                    messages.get("error.upload.invalid_pdf_file"), exception);
+        }
+    }
+
+    public static final class LocalizedIoException extends IOException implements LocalizedMessageException {
+        private final String messageKey;
+        private final Object[] messageArgs;
+
+        public LocalizedIoException(String messageKey, String message, Object... args) {
+            super(message);
+            this.messageKey = messageKey;
+            this.messageArgs = args == null ? new Object[0] : args.clone();
+        }
+
+        public LocalizedIoException(String messageKey, String message, Throwable cause, Object... args) {
+            super(message, cause);
+            this.messageKey = messageKey;
+            this.messageArgs = args == null ? new Object[0] : args.clone();
+        }
+
+        @Override
+        public String messageKey() {
+            return messageKey;
+        }
+
+        @Override
+        public Object[] messageArgs() {
+            return messageArgs.clone();
         }
     }
 

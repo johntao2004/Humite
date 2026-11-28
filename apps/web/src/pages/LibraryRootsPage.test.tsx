@@ -1,7 +1,8 @@
 // 默认书库仅展示状态并允许复查，不再提供新增目录入口。
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { formatDateTime } from "../i18n/format";
 import { TestProviders } from "../test/TestProviders";
-import { describe, it, expect, vi } from "vitest";
 import { LibraryRootsPage } from "./LibraryRootsPage";
 import { api } from "../api/client";
 vi.mock("../api/client", () => ({ api: { isDemo: true, listLiveLibraryRoots: vi.fn().mockResolvedValue([
@@ -11,6 +12,10 @@ vi.mock("../api/client", () => ({ api: { isDemo: true, listLiveLibraryRoots: vi.
  {kind:"VAULT", canRead:true, canWrite:true, freeBytes:null, lastScanAt:null},
 ]), checkLibraryRoots: vi.fn().mockResolvedValue([]) } }));
 describe("library registration", () => {
+ afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+ });
  it("keeps capability rechecks without library registration controls", async () => {
   sessionStorage.setItem("humite-demo-session", JSON.stringify({ id: "admin", username: "admin", displayName: "管理员", role: "ADMIN", mustChangePassword: false }));
   render(<TestProviders><LibraryRootsPage /></TestProviders>);
@@ -44,5 +49,27 @@ describe("library registration", () => {
   expect(within(cards[2]).getByText("未知")).toBeVisible();
   expect(within(cards[2]).getByText("上次扫描 尚未扫描")).toBeVisible();
   expect(screen.queryByRole("button", {name:/新增/})).not.toBeInTheDocument();
+ });
+ it("localizes Book Library, Article Storage, Vault cards, SI sizes, and scan dates in English", async () => {
+  sessionStorage.setItem("humite-demo-session", JSON.stringify({ id: "admin", username: "admin", displayName: "Admin", role: "ADMIN", mustChangePassword: false }));
+  render(<TestProviders locale="en"><LibraryRootsPage /></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "Book Library" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Article Storage" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Vault" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Recheck" })).toBeInTheDocument();
+
+  const cards = ["Book Library", "Article Storage", "Vault"].map((name) => screen.getByRole("heading", { name }).closest(".bk-card") as HTMLElement);
+  for (const card of cards) {
+   expect(within(card).getByText("Read / Write")).toBeVisible();
+   expect(within(card).getByText(/Available space/)).toBeVisible();
+   expect(within(card).getByText(/Last scan:/)).toBeVisible();
+   expect(card.querySelector("svg")).toBeNull();
+  }
+  const expectedScan = formatDateTime("2026-10-23T01:00:00Z", "en", { dateStyle: "short", timeStyle: "short" });
+  expect(within(cards[0]).getByText(`Last scan: ${expectedScan}`)).toBeVisible();
+  expect(within(cards[0]).getByText("3.0 GB")).toBeVisible();
+  expect(within(cards[1]).getByText("2.0 GB")).toBeVisible();
+  expect(within(cards[2]).getByText("Unknown")).toBeVisible();
+  expect(within(cards[2]).getByText("Last scan: Not scanned yet")).toBeVisible();
  });
 });

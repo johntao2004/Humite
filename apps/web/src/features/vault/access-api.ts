@@ -1,6 +1,6 @@
 import { request } from "../../api/client";
 export interface VaultPolicy { enabled: boolean; configured: boolean; revision: number }
-export interface TwoFactorStatus { enabled: boolean; configured: boolean; bound: boolean; verified: boolean; expiresAt: number }
+export interface TwoFactorStatus { enabled: boolean; configured: boolean; bound: boolean; verified: boolean; expiresAt: number; loginTwoFactorEnabled?: boolean }
 export interface Enrollment { id: string; secret: string; uri: string; expiresAt: number }
 export const vaultAccessApi = {
   policy: () => request<VaultPolicy>("/users/vault-policy"),

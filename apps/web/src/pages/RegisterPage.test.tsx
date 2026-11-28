@@ -6,7 +6,10 @@ import { TestProviders } from "../test/TestProviders";
 import { RegisterPage } from "./RegisterPage";
 import { api } from "../api/client";
 vi.mock('../auth/AuthContext',async importOriginal=>({...await importOriginal<object>(),useAuth:()=>({user:null})}));
-beforeEach(()=>vi.restoreAllMocks());
+beforeEach(() => {
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
 it('does not render a registration form when policy is closed',async()=>{
  vi.spyOn(api,'registrationStatus').mockResolvedValue({registrationEnabled:false});
  render(<TestProviders><RegisterPage /></TestProviders>);
@@ -28,4 +31,27 @@ it('submits member registration only after passwords match',async()=>{
  await waitFor(()=>expect(submit).toHaveBeenCalledWith({username:'reader',displayName:'Reader',password:'long-password-123'}));
  // Wait for Ant Design's delayed validation feedback before jsdom teardown.
  await waitFor(()=>expect(screen.queryByText('两次密码不一致')).not.toBeInTheDocument());
+});
+
+it('renders English closed/form copy and re-validates visible errors on language switch', async () => {
+ vi.spyOn(api, 'registrationStatus').mockResolvedValue({ registrationEnabled: false });
+ const closedView = render(<TestProviders locale="en"><RegisterPage /></TestProviders>);
+ expect(await screen.findByText('Registration is currently closed.')).toBeInTheDocument();
+ expect(screen.queryByRole('button', { name: 'Sign up' })).not.toBeInTheDocument();
+ closedView.unmount();
+
+ vi.spyOn(api, 'registrationStatus').mockResolvedValue({ registrationEnabled: true });
+ render(<TestProviders locale="zh-CN"><RegisterPage /></TestProviders>);
+ fireEvent.change(await screen.findByLabelText('密码', { exact: true }), { target: { value: 'long-password-123' } });
+ fireEvent.change(screen.getByLabelText('确认密码', { exact: true }), { target: { value: 'mismatch-password' } });
+ fireEvent.click(screen.getByRole('button', { name: '注册' }));
+ expect(await screen.findByText('两次密码不一致')).toBeInTheDocument();
+
+ fireEvent.click(screen.getByRole('button', { name: '切换界面语言' }));
+ fireEvent.click(await screen.findByRole('menuitem', { name: 'English' }));
+
+ expect(await screen.findByText('Passwords do not match', undefined, { timeout: 5000 })).toBeInTheDocument();
+ expect(screen.getByRole('heading', { name: 'Sign Up' })).toBeInTheDocument();
+ expect(screen.getByLabelText('Nickname')).toBeInTheDocument();
+ expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/login');
 });

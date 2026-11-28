@@ -22,12 +22,12 @@ public class ProfileService {
     }
     @Transactional
     public HumiteUser update(String actor, String username, String displayName, String currentPassword) {
-        var user = users.findByUsername(actor).orElseThrow(() -> ApiException.forbidden("AUTH_REQUIRED", "请重新登录。"));
+        var user = users.findByUsername(actor).orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.relogin_required"));
         if (!passwords.matches(currentPassword, user.passwordHash()))
-            throw ApiException.forbidden("CURRENT_PASSWORD_INVALID", "当前密码不正确。");
+            throw ApiException.localizedForbidden("CURRENT_PASSWORD_INVALID", "error.auth.current_password_invalid");
         String normalized = username.toLowerCase(Locale.ROOT);
         if (users.findByUsername(normalized).filter(other -> !other.id().equals(user.id())).isPresent())
-            throw ApiException.conflict("USERNAME_EXISTS", "用户名已被使用，请选择其他用户名。");
+            throw ApiException.localizedConflict("USERNAME_EXISTS", "error.profile.username_exists");
         var updated = users.updateProfile(user.id(), normalized, displayName.trim());
         if (!user.username().equals(normalized)) users.revokeSessionsByUsername(user.username());
         audit.record(user.id(), "PROFILE_UPDATED", "USER", user.id().toString(), null, null, null, null, "SUCCEEDED", "{}");

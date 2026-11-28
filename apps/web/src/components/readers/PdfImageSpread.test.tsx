@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { vi } from "vitest";
+import { TestProviders } from "../../test/TestProviders";
 import { PdfImageSpread, pdfImageSpreadLayout } from "./PdfImageSpread";
 
 describe("pdfImageSpreadLayout", () => {
@@ -54,4 +55,14 @@ it("centers two adjacent pages as a group and expands the final single page", as
     if (widthDescriptor) Object.defineProperty(HTMLElement.prototype, "clientWidth", widthDescriptor);
     if (heightDescriptor) Object.defineProperty(HTMLElement.prototype, "clientHeight", heightDescriptor);
   }
+});
+
+it("renders English PDF image alt and loading labels when locale is en", async () => {
+  const page = {
+    getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
+    render: () => ({ promise: new Promise(() => undefined), cancel: vi.fn() }),
+  } as unknown as PDFPageProxy;
+  const document = { numPages: 1, getPage: vi.fn(async () => page) } as unknown as PDFDocumentProxy;
+  render(<TestProviders locale="en"><PdfImageSpread document={document} pageNumber={1} spread={false} muted="gray" /></TestProviders>);
+  expect(await screen.findByRole("img", { name: "PDF page 1 image" })).toBeInTheDocument();
 });

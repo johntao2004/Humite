@@ -6,6 +6,7 @@ import { RequireAuth, useAuth } from "./auth/AuthContext";
 import { SetupGate } from "./auth/SetupGate";
 import { AppLoading } from "./components/AppLoading";
 import { AppShell } from "./components/AppShell";
+import { useI18n } from "./i18n/I18nContext";
 import { normalizeSettingsHash } from "./pages/settings-navigation";
 
 const ArticlesPage = lazy(() => import("./pages/ArticlesPage").then(m => ({ default: m.ArticlesPage })));
@@ -33,11 +34,18 @@ const NotFoundPage = lazy(() => import("./pages/NotFoundPage").then((module) => 
 const ReaderPage = lazy(() => import("./pages/ReaderPage").then((module) => ({ default: module.ReaderPage })));
 const SetupPage = lazy(() => import("./pages/SetupPage").then((module) => ({ default: module.SetupPage })));
 
+function RootPageFallback() {
+  const { t } = useI18n();
+  return <AppLoading label={t("common.openingPage")} />;
+}
+
 function ShellPageFallback() {
+  const { t } = useI18n();
+  const label = t("common.openingPage");
   return (
-    <div className="bk-app-loading" role="status" aria-label="正在打开页面…" aria-live="polite" aria-atomic="true" aria-busy="true" style={{ minHeight: "40vh" }}>
+    <div className="bk-app-loading" role="status" aria-label={label} aria-live="polite" aria-atomic="true" aria-busy="true" style={{ minHeight: "40vh" }}>
       <span className="bk-app-loading__indicator" aria-hidden="true" />
-      <span className="bk-app-loading__label">正在打开页面…</span>
+      <span className="bk-app-loading__label">{label}</span>
     </div>
   );
 }
@@ -52,9 +60,10 @@ function PublicShell() {
 
 function LegacyCategoryRedirect() {
   const { ready } = useAuth();
+  const { t } = useI18n();
   const location = useLocation();
   const { categoryId } = useParams();
-  if (!ready) return <AppLoading label="正在确认登录状态…" />;
+  if (!ready) return <AppLoading label={t("auth.sessionChecking")} />;
 
   const params = new URLSearchParams(location.search);
   if (categoryId) params.set("category", categoryId);
@@ -104,7 +113,7 @@ function RecoverRedirect() {
 
 export default function App() {
   return (
-    <Suspense fallback={<AppLoading label="正在打开页面…" />}>
+    <Suspense fallback={<RootPageFallback />}>
       <SetupGate>
       <Routes>
         <Route path="/recover" element={<RecoverRedirect />} />
@@ -151,6 +160,7 @@ export default function App() {
           <Route path="/admin/file-operations" element={<Navigate to="/settings#catalog/operations" replace />} />
           <Route path="/admin/reader-fonts" element={<Navigate to="/settings#services/reader-fonts" replace />} />
           <Route path="/admin/recycle-bin" element={<RequireAuth roles={["OWNER", "ADMIN"]}><Navigate to="/settings#catalog/recycle-bin" replace /></RequireAuth>} />
+          <Route path="/admin/updates" element={<RequireAuth roles={["OWNER", "ADMIN"]}><Navigate to="/settings#system/updates" replace /></RequireAuth>} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
         <Route path="/" element={<Navigate to="/library" replace />} />

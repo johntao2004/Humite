@@ -2,6 +2,7 @@ package com.elexvx.humite.catalog;
 
 import com.elexvx.humite.audit.AuditService;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.filemanagement.FileFingerprints;
 import com.elexvx.humite.ingestion.LibraryRoot;
@@ -52,9 +53,11 @@ public class BookCoverService {
 
     public void upload(UUID bookId, byte[] input, Principal principal) {
         UUID actor = users.findByUsername(principal.getName()).orElseThrow().id();
-        var file = books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        var file = books.findPreferredFile(bookId).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         LibraryRoot root = roots.findById(file.libraryRootId()).orElseThrow();
-        if (root.status() != LibraryRoot.RootStatus.ONLINE || !root.canWrite()) throw ApiException.conflict("ROOT_READ_ONLY", "书库当前不可写。");
+        if (root.status() != LibraryRoot.RootStatus.ONLINE || !root.canWrite()) {
+            throw ApiException.localizedConflict("ROOT_READ_ONLY", "error.cover.root_read_only");
+        }
         byte[] jpeg = normalize(input);
         Path temporary = null;
         try {
@@ -70,7 +73,7 @@ public class BookCoverService {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                 if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
                         || !fingerprint.equals(fingerprints.sha256(target))) {
-                    throw new IllegalArgumentException("封面目标文件存在冲突");
+                    throw new CoverProcessingException("error.cover.target_conflict");
                 }
                 Files.delete(temporary);
             } else {
@@ -80,8 +83,10 @@ public class BookCoverService {
                     800, 1200, actor);
             audit.record(actor, "BOOK_COVER_CHANGED", "BOOK", bookId.toString(), null,
                     rootPath.relativize(target).toString(), null, fingerprint, "SUCCEEDED", "{}");
+        } catch (CoverProcessingException exception) {
+            throw ApiException.localizedBadRequest("COVER_SAVE_FAILED", exception.messageKey());
         } catch (Exception exception) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "COVER_SAVE_FAILED", message(exception));
+            throw ApiException.localizedBadRequest("COVER_SAVE_FAILED", "error.cover.processing_failed");
         } finally {
             if (temporary != null) {
                 try {
@@ -95,17 +100,19 @@ public class BookCoverService {
 
     public void reset(UUID bookId, Principal principal) {
         UUID actor = users.findByUsername(principal.getName()).orElseThrow().id();
-        books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        books.findPreferredFile(bookId).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         covers.reset(bookId);
         audit.record(actor, "BOOK_COVER_RESET", "BOOK", bookId.toString(), null, null, null, null, "SUCCEEDED", "{}");
     }
 
     private byte[] normalize(byte[] bytes) {
-        if (bytes == null || bytes.length == 0 || bytes.length > properties.upload().maxCoverSize()) throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "COVER_SIZE_LIMIT", "封面为空或超过大小限制。");
+        if (bytes == null || bytes.length == 0 || bytes.length > properties.upload().maxCoverSize()) {
+            throw ApiException.localized(HttpStatus.PAYLOAD_TOO_LARGE, "COVER_SIZE_LIMIT", "error.cover.size_limit");
+        }
         try (ImageInputStream stream = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
             Iterator<ImageReader> readers = stream == null ? java.util.Collections.emptyIterator() : ImageIO.getImageReaders(stream);
             if (!readers.hasNext()) {
-                throw new IllegalArgumentException("封面格式不支持或像素过大");
+                throw new CoverProcessingException("error.cover.unsupported_or_too_large");
             }
             ImageReader reader = readers.next();
             BufferedImage source;
@@ -116,14 +123,14 @@ public class BookCoverService {
                 if (sourceWidth <= 0 || sourceHeight <= 0
                         || sourceWidth > 12_000 || sourceHeight > 12_000
                         || (long) sourceWidth * sourceHeight > 80_000_000L) {
-                    throw new IllegalArgumentException("封面格式不支持或像素过大");
+                    throw new CoverProcessingException("error.cover.unsupported_or_too_large");
                 }
                 source = reader.read(0);
             } finally {
                 reader.dispose();
             }
             if (source == null) {
-                throw new IllegalArgumentException("封面格式不支持或像素过大");
+                throw new CoverProcessingException("error.cover.unsupported_or_too_large");
             }
             double ratio = 2.0 / 3.0;
             int width = source.getWidth(); int height = source.getHeight();
@@ -137,7 +144,13 @@ public class BookCoverService {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             ImageIO.write(target, "JPEG", output);
             return output.toByteArray();
-        } catch (Exception exception) { throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_COVER", message(exception)); }
+        } catch (ApiException exception) {
+            throw exception;
+        } catch (CoverProcessingException exception) {
+            throw ApiException.localizedBadRequest("INVALID_COVER", exception.messageKey());
+        } catch (Exception exception) {
+            throw ApiException.localizedBadRequest("INVALID_COVER", "error.cover.processing_failed");
+        }
     }
 
     private Path safeDirectories(Path root, Path target) throws Exception {
@@ -145,11 +158,27 @@ public class BookCoverService {
         for (Path segment : root.relativize(target.normalize())) {
             current = current.resolve(segment);
             if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(current) || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("封面目录不安全");
+                if (Files.isSymbolicLink(current) || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new CoverProcessingException("error.cover.unsafe_dir");
+                }
             } else Files.createDirectory(current);
-            if (!current.toRealPath().startsWith(root)) throw new IllegalArgumentException("封面目录越过书库");
+            if (!current.toRealPath().startsWith(root)) {
+                throw new CoverProcessingException("error.cover.dir_outside_root");
+            }
         }
         return current;
     }
-    private String message(Exception exception) { return exception.getMessage() == null ? "封面处理失败" : exception.getMessage(); }
+
+    private static final class CoverProcessingException extends RuntimeException {
+        private final String messageKey;
+
+        CoverProcessingException(String messageKey) {
+            super(HumiteMessages.defaultInstance().get(messageKey));
+            this.messageKey = messageKey;
+        }
+
+        String messageKey() {
+            return messageKey;
+        }
+    }
 }

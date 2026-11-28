@@ -5,9 +5,10 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { useEffect, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Book, BookKnowledgeDraft, BookMetadata, FileOperation, FileOperationPreview, ReadingOverview } from "../domain/types";
-import { api } from "../api/client";
+import { api, ApiRequestError } from "../api/client";
 import { demoBooks } from "../data/demo";
 import { TestProviders } from "../test/TestProviders";
+import { useI18n } from "../i18n/I18nContext";
 import { BookMetadataEditor } from "./BookMetadataEditor";
 
 function CacheFixture({capture}: {capture: (client: QueryClient) => void}) {
@@ -277,7 +278,7 @@ describe("BookMetadataEditor", () => {
     expect(screen.getByRole("textbox", { name: "书名" })).toHaveValue("未保存的书名草稿");
   });
 
-  it("uses the safe rename preview and refreshes book caches without calling a queued task complete", async () => {
+  it("executes synchronous rename after preview confirmation and refreshes book caches", async () => {
     let client: QueryClient | undefined;
     const capture = (value: QueryClient) => { client = value; };
     const previewRequest = vi.spyOn(api, "previewFileOperation").mockResolvedValue({
@@ -294,7 +295,7 @@ describe("BookMetadataEditor", () => {
     vi.spyOn(api, "executeFileOperation").mockResolvedValue({
       id: "rename-operation",
       type: "RENAME",
-      status: "PLANNED",
+      status: "SUCCEEDED",
       sourcePath: `${demoBooks[0].libraryRoot}/${demoBooks[0].relativePath}`,
       targetPath: `${demoBooks[0].libraryRoot}/新书名.${demoBooks[0].format.toLowerCase()}`,
       createdAt: new Date().toISOString(),
@@ -315,7 +316,7 @@ describe("BookMetadataEditor", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "确认重命名" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "确认重命名" }));
 
-    await waitFor(() => expect(completed).toHaveBeenCalledWith("重命名任务已提交，可在「文件操作记录」中查看进度"));
+    await waitFor(() => expect(completed).toHaveBeenCalledWith("原文件已重命名"));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["book", demoBooks[0].id] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["book-metadata", demoBooks[0].id] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["books"] });
@@ -323,7 +324,7 @@ describe("BookMetadataEditor", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["file-task-history"] });
   });
 
-  it("reports failed rename tasks through the persistent error callback", async () => {
+  it("keeps the rename dialog open and shows the failure message when synchronous rename fails", async () => {
     const previewRequest = vi.spyOn(api, "previewFileOperation").mockResolvedValue({
       previewToken: "rename-preview-failed",
       type: "RENAME",
@@ -335,13 +336,7 @@ describe("BookMetadataEditor", () => {
       conflicts: [],
       warnings: [],
     } satisfies FileOperationPreview);
-    vi.spyOn(api, "executeFileOperation").mockResolvedValue({
-      id: "rename-operation-failed",
-      type: "RENAME",
-      status: "FAILED",
-      sourcePath: `${demoBooks[0].libraryRoot}/${demoBooks[0].relativePath}`,
-      createdAt: new Date().toISOString(),
-    } satisfies FileOperation);
+    vi.spyOn(api, "executeFileOperation").mockRejectedValue(new ApiRequestError("目标路径已存在", 409, "TARGET_EXISTS"));
     const completed = vi.fn();
     const failed = vi.fn();
     render(
@@ -357,8 +352,10 @@ describe("BookMetadataEditor", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "确认重命名" })).toBeEnabled(), { timeout: 5000 });
     fireEvent.click(screen.getByRole("button", { name: "确认重命名" }));
 
-    await waitFor(() => expect(failed).toHaveBeenCalledWith("重命名任务未完成，可在「文件操作记录」中查看结果"));
+    expect(await screen.findByText("目标路径已存在")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /重命名书籍/ })).toBeInTheDocument();
     expect(completed).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it("waits for an ordinary metadata edit to persist before reporting success and closing", async () => {
@@ -490,4 +487,49 @@ it('preserves deep subject codes during unrelated edits and saves expanded bibli
   expect(screen.queryByRole('textbox', { name: '目录' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(save).toHaveBeenCalledWith(demoBooks[0], expect.objectContaining({ subjectCodes: ['RNKH2'], authorBiography: '新的作者介绍', tableOfContents: '原目录', manualFields: ['authorBiography'] })));
+});
+
+it("re-formats unedited authors, translators, and tags listSeparator when switching locale live while keeping edited fields intact", async () => {
+  const original = await api.getBookMetadata(demoBooks[0].id);
+  vi.spyOn(api, "getBookMetadata").mockResolvedValue({
+    ...original,
+    title: "Mountains and Lanterns",
+    authors: ["Gu Yuan", "Lin Qichi"],
+    translators: ["Translator A", "Translator B"],
+    tags: ["Literature", "Favorites"],
+  });
+  function LocaleToggle() {
+    const { setLanguage } = useI18n();
+    return <button type="button" onClick={() => void setLanguage("en")}>switch-to-en</button>;
+  }
+  render(
+    <TestProviders locale="zh-CN">
+      <LocaleToggle />
+      <BookMetadataEditor
+        book={demoBooks[0]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+        onSavedImmediately={vi.fn()}
+        onSaveFailed={vi.fn()}
+      />
+    </TestProviders>,
+  );
+
+  const titleInput = await screen.findByRole("textbox", { name: "书名" });
+  expect(screen.getByRole("textbox", { name: "作者" })).toHaveValue("Gu Yuan，Lin Qichi");
+  expect(screen.getByRole("textbox", { name: "译者" })).toHaveValue("Translator A，Translator B");
+  expect(screen.getByRole("combobox", { name: "标签" })).toBeInTheDocument();
+  expect(screen.getByText("Literature")).toBeInTheDocument();
+  expect(screen.getByText("Favorites")).toBeInTheDocument();
+
+  fireEvent.change(titleInput, { target: { value: "Edited Title Draft" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "译者" }), { target: { value: "Custom Translator，Kept" } });
+  fireEvent.click(screen.getByRole("button", { name: "switch-to-en" }));
+
+  expect(await screen.findByRole("textbox", { name: "Authors" })).toHaveValue("Gu Yuan, Lin Qichi");
+  expect(screen.getByRole("combobox", { name: "Tags" })).toBeInTheDocument();
+  expect(screen.getByText("Literature")).toBeInTheDocument();
+  expect(screen.getByText("Favorites")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Edited Title Draft");
+  expect(screen.getByRole("textbox", { name: "Translators" })).toHaveValue("Custom Translator，Kept");
 });

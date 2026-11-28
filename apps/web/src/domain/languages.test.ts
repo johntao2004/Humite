@@ -1,4 +1,4 @@
-import { formatLanguages, languageOption, parseLanguages, serializeLanguages } from "./languages";
+import { formatLanguages, getLanguageOptions, languageOption, parseLanguages, serializeLanguages } from "./languages";
 
 describe("language metadata", () => {
   it("normalizes BCP 47 and ISO aliases to one canonical language", () => {
@@ -26,5 +26,16 @@ describe("language metadata", () => {
     expect(serializeLanguages(["zh-CN", "eng", "zho"])).toBe("zh,en");
     expect(serializeLanguages(["x".repeat(1024)])).toHaveLength(1024);
     expect(() => serializeLanguages(["x".repeat(1025)])).toThrow(RangeError);
+  });
+
+  it("formats and builds language options in English", () => {
+    expect(formatLanguages("zh-CN,en-US,eng,zho", "en")).toBe("Chinese, English");
+    expect(formatLanguages("x-legacy, zzy", "en")).toBe("Unrecognized language, Unrecognized language");
+    expect(formatLanguages("ang", "en")).toBe("Old English");
+    expect(languageOption("qzx", undefined, "en").label).toBe("Unrecognized language");
+    expect(languageOption("x-legacy", undefined, "en").label).toBe("Unrecognized language");
+    expect(languageOption("x-legacy", undefined, "zh-CN").label).toBe("未识别语言");
+    expect(languageOption("客家语", undefined, "en").label).toBe("客家语");
+    expect(getLanguageOptions("en").find(option => option.value === "und")?.label).toBe("Unspecified language");
   });
 });

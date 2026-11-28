@@ -10,14 +10,17 @@ import { Box, Stack, Typography } from "../../ui/primitives";
 import { PostEditor } from "../notes/ReadingPosts";
 import { readingPosts, type PostPage, type ReadingPost } from "../notes/posts-api";
 import { reviewMarkdownToHtml } from "./markdown";
+import { formatDate } from "../../i18n/format";
+import { useI18n } from "../../i18n/I18nContext";
 import "../content/content.css";
 
-export function BookReviewsPanel({ bookId, bookTitle = "书籍" }: { bookId: string; bookTitle?: string }) {
+export function BookReviewsPanel({ bookId, bookTitle }: { bookId: string; bookTitle?: string }) {
+  const { locale, t } = useI18n();
   const { user } = useAuth();
   const { can } = usePermissions();
   const queryClient = useQueryClient();
   const headingId = useId();
-  const queryKey = ["reading-posts", "BOOK", bookId, user?.id] as const;
+  const queryKey = ["reading-posts", "BOOK", bookId, user?.id, locale] as const;
   const query = useQuery({
     queryKey,
     queryFn: () => readingPosts.listBySource("BOOK", bookId),
@@ -31,33 +34,33 @@ export function BookReviewsPanel({ bookId, bookTitle = "书籍" }: { bookId: str
   if (!user || !can("notes.view")) return null;
   return <Box component="section" aria-labelledby={headingId} sx={{ mt: `${tokens.spacing[10]}px`, pt: `${tokens.spacing[6]}px`, borderTop: 1, borderColor: "divider" }}>
     <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: `${tokens.spacing[3]}px`, mb: `${tokens.spacing[5]}px` }}>
-      <Typography id={headingId} variant="h4" component="h2">随笔</Typography>
-      {can("notes.edit") && <Button variant="outlined" onClick={() => open()}>写随笔</Button>}
+      <Typography id={headingId} variant="h4" component="h2">{t("notes.reviews.heading")}</Typography>
+      {can("notes.edit") && <Button variant="outlined" onClick={() => open()}>{t("notes.reviews.writeButton")}</Button>}
     </Stack>
     {notice && <Typography role="status" color="text.secondary" sx={{ mb: `${tokens.spacing[3]}px` }}>{notice}</Typography>}
-    {query.isPending ? <Skeleton active /> : query.isError ? <Stack spacing={2} sx={{ alignItems: "flex-start" }}><Alert severity="error">无法加载随笔</Alert><Button onClick={() => void query.refetch()}>重试</Button></Stack>
-      : !posts.length ? <Typography color="text.secondary">暂无随笔</Typography>
+    {query.isPending ? <Skeleton active /> : query.isError ? <Stack spacing={2} sx={{ alignItems: "flex-start" }}><Alert severity="error">{t("notes.reviews.loadError")}</Alert><Button onClick={() => void query.refetch()}>{t("common.retry")}</Button></Stack>
+      : !posts.length ? <Typography color="text.secondary">{t("notes.reviews.empty")}</Typography>
         : <Stack spacing={3}>{posts.map(review => <Box component="article" key={review.id} sx={{ p: { xs: `${tokens.spacing[4]}px`, md: `${tokens.spacing[6]}px` }, border: 1, borderColor: "divider", borderRadius: `${tokens.radius.md}px`, minWidth: 0 }}>
           <Stack direction="row" sx={{ alignItems: "flex-start", justifyContent: "space-between", gap: `${tokens.spacing[3]}px` }}>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="h5" component="h3" sx={{ overflowWrap: "anywhere" }}>{review.title}</Typography>
               <Stack direction="row" sx={{ flexWrap: "wrap", alignItems: "center", gap: `${tokens.spacing[2]}px`, mt: `${tokens.spacing[2]}px` }}>
-                <Typography variant="caption" color="text.secondary">{review.authorName} · {new Date(review.updatedAt).toLocaleDateString("zh-CN")}</Typography>
-                <Chip size="small" variant="outlined" label={review.visibility === "PRIVATE" ? "仅自己" : "书库共享"} />
+                <Typography variant="caption" color="text.secondary">{review.authorName} · {formatDate(review.updatedAt, locale)}</Typography>
+                <Chip size="small" variant="outlined" label={review.visibility === "PRIVATE" ? t("notes.reviews.visibilityPrivate") : t("notes.reviews.visibilityLibrary")} />
               </Stack>
             </Box>
-            {review.userId === user.id && can("notes.edit") && <Button variant="outlined" aria-label={`编辑随笔：${review.title}`} onClick={() => open(review)}>编辑</Button>}
+            {review.userId === user.id && can("notes.edit") && <Button variant="outlined" aria-label={t("notes.reviews.editAriaLabel", { title: review.title })} onClick={() => open(review)}>{t("notes.reviews.editButton")}</Button>}
           </Stack>
-          <Box className="bk-content-prose bk-markdown-prose bk-article-markdown-preview" sx={{ maxWidth: `${tokens.layout.readingMax}px` }} dangerouslySetInnerHTML={{ __html: reviewMarkdownToHtml(review.markdown ?? "") }} />
+          <Box className="bk-content-prose bk-markdown-prose bk-article-markdown-preview" sx={{ maxWidth: `${tokens.layout.readingMax}px` }} dangerouslySetInnerHTML={{ __html: reviewMarkdownToHtml(review.markdown ?? "", locale) }} />
         </Box>)}</Stack>}
-    {editor && <PostEditor initialKind="BOOK" initialSourceId={bookId} sourceTitle={bookTitle} saved={editor.saved}
+    {editor && <PostEditor initialKind="BOOK" initialSourceId={bookId} sourceTitle={bookTitle ?? t("notes.common.book")} saved={editor.saved}
       onClose={() => setEditor(null)} onSaved={(savedPost) => {
         queryClient.setQueryData<PostPage>(queryKey, current => ({
           items: [savedPost, ...(current?.items ?? []).filter(item => item.id !== savedPost.id)],
           nextCursor: current?.nextCursor ?? null,
         }));
         setEditor(null);
-        setNotice("已保存");
+        setNotice(t("notes.reviews.savedNotice"));
         void queryClient.invalidateQueries({ queryKey: ["reading-posts", "BOOK", bookId] });
         void queryClient.invalidateQueries({ queryKey: ["reading-posts"] });
       }} />}

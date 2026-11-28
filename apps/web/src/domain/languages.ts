@@ -1,3 +1,7 @@
+import { compareLocaleText } from "../i18n/format";
+import { translate } from "../i18n/messages";
+import type { AppLocale } from "../i18n/types";
+
 const LANGUAGE_TAG = /^([a-z]{2,3})(?:-[a-z0-9]{1,8})*$/i;
 const LANGUAGE_SEPARATORS = /[,，、;；|/\r\n]+/;
 export const MAX_SERIALIZED_LANGUAGE_LENGTH = 1024;
@@ -53,8 +57,14 @@ function canonicalLocaleLanguage(code: string): string {
   }
 }
 
-function twoLetterEntries(): Array<{ code: string; englishName: string; label: string }> {
-  const entries: Array<{ code: string; englishName: string; label: string }> = [];
+interface BaseLanguageEntry {
+  code: string;
+  englishName: string;
+  chineseName: string;
+}
+
+function twoLetterEntries(): BaseLanguageEntry[] {
+  const entries: BaseLanguageEntry[] = [];
   for (let first = 97; first <= 122; first += 1) {
     for (let second = 97; second <= 122; second += 1) {
       const code = String.fromCharCode(first, second);
@@ -65,28 +75,18 @@ function twoLetterEntries(): Array<{ code: string; englishName: string; label: s
       entries.push({
         code,
         englishName,
-        label: code === "zh" ? "中文" : code === "en" ? "英文" : chineseName,
+        chineseName: code === "zh" ? "中文" : code === "en" ? "英文" : chineseName,
       });
     }
   }
-  const preferredIndex = new Map(preferredCodes.map((code, index) => [code, index]));
-  return entries.sort((left, right) => {
-    const leftIndex = preferredIndex.get(left.code);
-    const rightIndex = preferredIndex.get(right.code);
-    if (leftIndex !== undefined || rightIndex !== undefined) {
-      if (leftIndex === undefined) return 1;
-      if (rightIndex === undefined) return -1;
-      return leftIndex - rightIndex;
-    }
-    return left.label.localeCompare(right.label, "zh-CN");
-  });
+  return entries;
 }
 
 const baseLanguages = twoLetterEntries();
 const baseLanguageByCode = new Map(baseLanguages.map((language) => [language.code, language]));
 const canonicalByName = new Map<string, string>();
 for (const language of baseLanguages) {
-  for (const name of [language.label, language.englishName]) {
+  for (const name of [language.chineseName, language.englishName]) {
     const key = nameKey(name);
     if (!canonicalByName.has(key)) canonicalByName.set(key, language.code);
   }
@@ -104,34 +104,68 @@ export interface LanguageOption {
   searchText: string;
 }
 
-function optionFor(code: string, englishName: string, label: string): LanguageOption {
+function optionFor(code: string, englishName: string, chineseName: string, locale: AppLocale): LanguageOption {
+  const label = locale === "en" ? englishName : chineseName;
   return {
     value: code,
     label,
-    searchText: [label, englishName, code, ...(aliasesByCode.get(code) ?? [])].join(" "),
+    searchText: [...new Set([label, englishName, chineseName, code, ...(aliasesByCode.get(code) ?? [])])].join(" "),
   };
 }
 
-const optionsByCode = new Map<string, LanguageOption>();
-for (const language of baseLanguages) {
-  optionsByCode.set(language.code, optionFor(language.code, language.englishName, language.label));
+const preferredIndex = new Map(preferredCodes.map((code, index) => [code, index]));
+
+function buildOptionsByCode(locale: AppLocale): Map<string, LanguageOption> {
+  const sortedBase = [...baseLanguages].sort((left, right) => {
+    const leftIndex = preferredIndex.get(left.code);
+    const rightIndex = preferredIndex.get(right.code);
+    if (leftIndex !== undefined || rightIndex !== undefined) {
+      if (leftIndex === undefined) return 1;
+      if (rightIndex === undefined) return -1;
+      return leftIndex - rightIndex;
+    }
+    const leftLabel = locale === "en" ? left.englishName : left.chineseName;
+    const rightLabel = locale === "en" ? right.englishName : right.chineseName;
+    return compareLocaleText(leftLabel, rightLabel, locale);
+  });
+
+  const map = new Map<string, LanguageOption>();
+  for (const language of sortedBase) {
+    map.set(language.code, optionFor(language.code, language.englishName, language.chineseName, locale));
+  }
+  for (const code of rareThreeLetterCodes) {
+    const englishName = displayName(englishNames, code);
+    const chineseName = displayName(chineseNames, code);
+    if (!englishName || !chineseName || englishName.toLocaleLowerCase() === code || chineseName.toLocaleLowerCase() === code) continue;
+    map.set(code, optionFor(code, englishName, chineseName, locale));
+  }
+  const unspecifiedLabel = translate(locale, "domain.languageUnspecified");
+  map.set("und", {
+    value: "und",
+    label: unspecifiedLabel,
+    searchText: locale === "en" ? `${unspecifiedLabel} 未指定语言 und` : "未指定语言 Unspecified language und",
+  });
+  return map;
 }
+
+const optionsByLocale: Record<AppLocale, Map<string, LanguageOption>> = {
+  "zh-CN": buildOptionsByCode("zh-CN"),
+  en: buildOptionsByCode("en"),
+};
+
 for (const code of rareThreeLetterCodes) {
-  const englishName = displayName(englishNames, code);
-  const chineseName = displayName(chineseNames, code);
-  if (!englishName || !chineseName || englishName.toLocaleLowerCase() === code || chineseName.toLocaleLowerCase() === code) continue;
-  optionsByCode.set(code, optionFor(code, englishName, chineseName));
-}
-optionsByCode.set("und", { value: "und", label: "未指定语言", searchText: "未指定语言 und" });
-for (const code of rareThreeLetterCodes) {
-  const option = optionsByCode.get(code);
+  const option = optionsByLocale["zh-CN"].get(code);
   if (!option) continue;
   for (const name of [option.label, displayName(englishNames, code)]) {
     if (name) canonicalByName.set(nameKey(name), code);
   }
 }
 
-export const languageOptions: LanguageOption[] = [...optionsByCode.values()];
+export function getLanguageOptions(locale: AppLocale = "zh-CN"): LanguageOption[] {
+  return [...optionsByLocale[locale].values()];
+}
+
+export const languageOptions: LanguageOption[] = getLanguageOptions("zh-CN");
 
 function canonicalize(value: string): string {
   const normalized = value.normalize("NFKC").trim();
@@ -176,20 +210,27 @@ export function parseLanguages(value?: string): string[] {
   return languages;
 }
 
-function chineseLanguageName(value: string): string {
+function localizedLanguageName(value: string, locale: AppLocale = "zh-CN"): string {
   const code = canonicalize(value);
-  if (code === "zh") return "中文";
-  if (code === "en") return "英文";
-  if (code === "und") return "未指定语言";
-  const existingOption = optionsByCode.get(code);
+  if (code === "und") return translate(locale, "domain.languageUnspecified");
+  if (locale === "zh-CN") {
+    if (code === "zh") return "中文";
+    if (code === "en") return "英文";
+  }
+  const existingOption = optionsByLocale[locale].get(code);
   if (existingOption) return existingOption.label;
-  const localizedName = displayName(chineseNames, code);
-  return localizedName && localizedName.toLocaleLowerCase() !== code ? localizedName : (LANGUAGE_TAG.test(code) || /^x-/i.test(code)) ? "未识别语言" : code;
+  const localizedName = displayName(locale === "en" ? englishNames : chineseNames, code);
+  if (localizedName && localizedName.toLocaleLowerCase() !== code) return localizedName;
+  return (LANGUAGE_TAG.test(code) || /^x-/i.test(code))
+    ? translate(locale, "domain.languageUnknown")
+    : code;
 }
 
 /** Format recognized codes and custom language names without displaying unknown code tokens. */
-export function formatLanguages(value?: string): string {
-  return parseLanguages(value).map(chineseLanguageName).join("、");
+export function formatLanguages(value?: string, locale: AppLocale = "zh-CN"): string {
+  return parseLanguages(value)
+    .map((item) => localizedLanguageName(item, locale))
+    .join(translate(locale, "domain.languageListSeparator"));
 }
 
 /** Serialize all selected values for the existing comma-separated API field. */
@@ -202,10 +243,10 @@ export function serializeLanguages(values: string[]): string {
 }
 
 /** Localized option for a selected legacy value, including values outside the picker catalog. */
-export function languageOption(value: string, sharedLabel?: string): LanguageOption {
+export function languageOption(value: string, sharedLabel?: string, locale: AppLocale = "zh-CN"): LanguageOption {
   const normalized = value.normalize("NFKC").trim();
   const code = canonicalize(normalized);
-  const knownOption = optionsByCode.get(code);
+  const knownOption = optionsByLocale[locale].get(code);
   const label = sharedLabel?.normalize("NFKC").trim();
   if (label) {
     const englishName = displayName(englishNames, code);
@@ -213,15 +254,17 @@ export function languageOption(value: string, sharedLabel?: string): LanguageOpt
   }
   if (knownOption) return knownOption;
   // A non-code legacy value is a custom language name, so preserve it for display.
-  // Short-looking unknown codes stay generic instead of being shown as invented names.
-  if (normalized && !LANGUAGE_TAG.test(normalized.replace(/_/g, "-"))) {
+  // Short-looking unknown codes and private-use x-* tags stay generic instead of being shown as invented names.
+  const tag = normalized.replace(/_/g, "-");
+  if (normalized && !LANGUAGE_TAG.test(tag) && !/^x-/i.test(tag)) {
     return { value: code, label: normalized, searchText: [normalized, code].join(" ") };
   }
   const englishName = displayName(englishNames, code);
-  const localizedName = chineseLanguageName(code);
+  const localizedName = localizedLanguageName(code, locale);
+  const unknownLabel = translate(locale, "domain.languageUnknown");
   return {
     value: code,
     label: localizedName,
-    searchText: localizedName === "未识别语言" ? localizedName : [localizedName, englishName ?? "", code].join(" "),
+    searchText: localizedName === unknownLabel ? localizedName : [localizedName, englishName ?? "", code].join(" "),
   };
 }

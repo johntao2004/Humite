@@ -108,3 +108,13 @@ it.each(["book", "font"] as const)("reports an aborted %s upload", async kind =>
   request.dispatchEvent(new Event("abort"));
   expect(await result).toMatchObject({ error: expect.objectContaining({ message: "上传已中止" }) });
 });
+
+it("sends X-Humite-Locale and uses English upload error messages when active locale is en", async () => {
+  const { setActiveLocale } = await import("../i18n/active-locale");
+  setActiveLocale("en");
+  const { request, result } = await startUpload("book");
+  expect(request.setRequestHeader).toHaveBeenCalledWith("X-Humite-Locale", "en");
+  request.dispatchEvent(new Event("abort"));
+  expect(await result).toMatchObject({ error: expect.objectContaining({ message: "Upload aborted" }) });
+  setActiveLocale("zh-CN");
+});

@@ -3,7 +3,8 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { Book } from "../domain/types";
-import { fetchVirtualLibraryBooks, refreshVirtualLibraryBooks, VIRTUAL_LIBRARY_BOOKS_QUERY_KEY, fetchPublicVirtualLibraryBooks, PUBLIC_VIRTUAL_LIBRARY_BOOKS_QUERY_KEY, virtualLibraryBooksQueryKey } from "./virtual-library-query";
+import { setActiveLocale } from "../i18n/active-locale";
+import { fetchVirtualLibraryBooks, refreshVirtualLibraryBooks, VIRTUAL_LIBRARY_BOOKS_QUERY_KEY, fetchPublicVirtualLibraryBooks, PUBLIC_VIRTUAL_LIBRARY_BOOKS_QUERY_KEY, publicVirtualLibraryBooksQueryKey, virtualLibraryBooksQueryKey } from "./virtual-library-query";
 
 const book = (id: string, title = id): Book => ({
   id, title, author: "作者", description: "", format: "EPUB", coverUrl: `/covers/${id}.jpg`,
@@ -11,7 +12,7 @@ const book = (id: string, title = id): Book => ({
   fingerprint: id, status: "AVAILABLE", tags: [],
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { setActiveLocale("zh-CN"); vi.restoreAllMocks(); });
 
 it("checks the revision without refetching pages until the catalog changes", async () => {
   const client = new QueryClient();
@@ -20,12 +21,12 @@ it("checks the revision without refetching pages until the catalog changes", asy
   const list = vi.spyOn(api, "listBooks").mockResolvedValueOnce({ items: [book("a")] })
     .mockResolvedValueOnce({ items: [book("a"), book("b")] });
 
-  const first = await refreshVirtualLibraryBooks(client);
-  client.setQueryData(VIRTUAL_LIBRARY_BOOKS_QUERY_KEY, first);
-  expect(await refreshVirtualLibraryBooks(client)).toBe(first);
+  const first = await refreshVirtualLibraryBooks(client, "zh-CN");
+  client.setQueryData(virtualLibraryBooksQueryKey(undefined, "zh-CN"), first);
+  expect(await refreshVirtualLibraryBooks(client, "zh-CN")).toBe(first);
   expect(list).toHaveBeenCalledTimes(1);
   revision = 2;
-  const second = await refreshVirtualLibraryBooks(client);
+  const second = await refreshVirtualLibraryBooks(client, "zh-CN");
   expect(second.pages[0].items.map((item) => item.id)).toEqual(["a", "b"]);
   expect(list).toHaveBeenCalledTimes(2);
   expect(version).toHaveBeenCalledTimes(5);
@@ -40,8 +41,8 @@ it("keeps the prior snapshot if the revision changes during pagination", async (
     revision = 2;
     return { items: [book("new")] };
   });
-  await expect(refreshVirtualLibraryBooks(client)).rejects.toThrow("藏书在同步期间发生变化");
-  expect(client.getQueryData(VIRTUAL_LIBRARY_BOOKS_QUERY_KEY)).toBeUndefined();
+  await expect(refreshVirtualLibraryBooks(client, "zh-CN")).rejects.toThrow("藏书在同步期间发生变化");
+  expect(client.getQueryData(virtualLibraryBooksQueryKey(undefined, "zh-CN"))).toBeUndefined();
   client.clear();
 });
 
@@ -117,14 +118,29 @@ it("rejects a public snapshot if publication changes during pagination", async (
 });
 
 
-it("isolates signed-in catalog snapshots by user while preserving books-prefix invalidation", async () => {
+it("isolates signed-in catalog snapshots by user and locale while preserving books-prefix invalidation", async () => {
   const client = new QueryClient();
   vi.spyOn(api, "catalogRevision").mockResolvedValue({ userId: "user-b", revision: 1 });
-  const list = vi.spyOn(api, "listBooks").mockResolvedValue({ items: [book("b")] });
-  client.setQueryData(virtualLibraryBooksQueryKey("user-a"), { pages: [{ items: [book("a")] }], pageParams: [undefined], catalogRevision: "user-b:1:" });
-  const snapshot = await refreshVirtualLibraryBooks(client, undefined, "user-b");
-  expect(snapshot.pages[0].items.map(item => item.id)).toEqual(["b"]);
-  expect(list).toHaveBeenCalledOnce();
-  expect(virtualLibraryBooksQueryKey("user-b").slice(0, 2)).toEqual(VIRTUAL_LIBRARY_BOOKS_QUERY_KEY);
+  const list = vi.spyOn(api, "listBooks")
+    .mockResolvedValueOnce({ items: [book("b-zh")] })
+    .mockResolvedValueOnce({ items: [book("b-en")] });
+  client.setQueryData(virtualLibraryBooksQueryKey("user-a", "zh-CN"), { pages: [{ items: [book("a")] }], pageParams: [undefined], catalogRevision: "user-b:1:" });
+  const zhSnapshot = await refreshVirtualLibraryBooks(client, "zh-CN", undefined, "user-b");
+  expect(zhSnapshot.pages[0].items.map(item => item.id)).toEqual(["b-zh"]);
+  client.setQueryData(virtualLibraryBooksQueryKey("user-b", "zh-CN"), zhSnapshot);
+
+  // Different locale with identical revision must not short-circuit on the zh-CN cache
+  const enSnapshot = await refreshVirtualLibraryBooks(client, "en", undefined, "user-b");
+  expect(enSnapshot.pages[0].items.map(item => item.id)).toEqual(["b-en"]);
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(virtualLibraryBooksQueryKey("user-b", "zh-CN").slice(0, 2)).toEqual(VIRTUAL_LIBRARY_BOOKS_QUERY_KEY);
+  expect(virtualLibraryBooksQueryKey("user-b", "en")).not.toEqual(virtualLibraryBooksQueryKey("user-b", "zh-CN"));
+  expect(publicVirtualLibraryBooksQueryKey("en")).not.toEqual(publicVirtualLibraryBooksQueryKey("zh-CN"));
   client.clear();
+});
+
+it("throws localized English sync errors when active locale is en", async () => {
+  setActiveLocale("en");
+  vi.spyOn(api, "listDisplayBooks").mockResolvedValueOnce({ items: [], nextCursor: "next", revision: 1 }).mockResolvedValueOnce({ items: [], revision: 2 });
+  await expect(fetchPublicVirtualLibraryBooks()).rejects.toThrow("Public catalog changed during sync. Please retry.");
 });

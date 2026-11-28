@@ -16,8 +16,8 @@
   <div id="app">
     <header class="topbar">
       <div class="top-actions">
-        <button class="top-button" id="back-button" type="button" aria-label="返回">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg><span>返回</span>
+        <button class="icon-button" id="back-button" type="button" aria-label="返回" title="返回">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg>
         </button>
       </div>
       <div class="top-actions">
@@ -159,7 +159,7 @@
             <header class="reading-card-header">
               <div class="reading-card-header-left">
                 <span class="reading-card-kicker" id="reading-card-date">今日读书签</span>
-                <span class="reading-card-subdate" id="reading-card-subdate">冬月吉日 · 晴昼日光</span>
+                <span class="reading-card-subdate" id="reading-card-subdate">冬月吉日</span>
               </div>
               <span class="reading-card-lot" id="reading-card-lot">上上签 · 晨窗展卷</span>
             </header>
@@ -170,13 +170,10 @@
                 <strong class="reading-card-emblem-spine" id="reading-card-spine">观文典藏</strong>
               </div>
               <div class="reading-card-heading">
-                <p class="reading-card-badge" id="reading-card-badge">今日首签 · 观文拾签亭 · 第 01 签</p>
                 <h3 id="reading-card-book-title">《天工开物》</h3>
                 <p class="reading-card-author" id="reading-card-author">〔明〕宋应星 著</p>
                 <div class="reading-card-tags">
                   <span class="reading-card-tag" id="reading-card-tag-cat">科技</span>
-                  <span class="reading-card-tag" id="reading-card-tag-format">精装典藏</span>
-                  <span class="reading-card-tag" id="reading-card-tag-shelf">1F · F1-05 架</span>
                 </div>
                 <p class="reading-card-advice" id="reading-card-advice">宜：晨起精读 · 批注摘句</p>
               </div>
@@ -184,21 +181,18 @@
             <section class="reading-card-quote-card">
               <div class="reading-card-section-bar">
                 <span class="reading-card-section-title">书中拾句</span>
-                <span class="reading-card-section-pill" id="reading-card-quote-source">摘自馆藏书林</span>
               </div>
               <blockquote class="reading-card-quote" id="reading-card-quote"></blockquote>
             </section>
             <section class="reading-card-blessing-card">
               <div class="reading-card-section-bar">
                 <span class="reading-card-section-title is-blessing">岁时祝颂</span>
-                <span class="reading-card-section-pill is-blessing" id="reading-card-blessing-title">顺遂清欢</span>
               </div>
               <p class="reading-card-blessing" id="reading-card-blessing"></p>
             </section>
             <footer class="reading-card-footer">
               <div class="reading-card-meta">
                 <span id="reading-card-shelf">1F · F1-05 架</span>
-                <span id="reading-card-pages">320 页</span>
                 <span id="reading-card-lucky">吉宜 · 展卷生辉</span>
               </div>
               <span class="reading-card-seal" id="reading-card-seal">開卷大吉</span>
@@ -229,8 +223,6 @@
     <nav class="bottom-panel" aria-label="书籍分类">
       <div class="view-buttons" id="shelf-category-buttons" aria-label="书架分类"></div>
     </nav>
-
-    <div id="toast" role="status" aria-live="polite"></div>
   </div>
 
   <div class="loading" id="loading" role="status" aria-live="polite">

@@ -3,11 +3,14 @@ package com.elexvx.humite.catalog.knowledge;
 import com.elexvx.humite.ai.AiMetadataService.KnowledgePoint;
 import com.elexvx.humite.catalog.BookFile;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.ObjectMapper;
 
@@ -17,7 +20,22 @@ import tools.jackson.databind.ObjectMapper;
 public class KnowledgeRepository {
     private final DSLContext dsl;
     private final ObjectMapper json;
-    public KnowledgeRepository(DSLContext dsl, ObjectMapper json) { this.dsl = dsl; this.json = json; }
+    private final HumiteMessages messages;
+
+    public KnowledgeRepository(DSLContext dsl, ObjectMapper json) {
+        this(dsl, json, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public KnowledgeRepository(DSLContext dsl, ObjectMapper json, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(dsl, json, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    KnowledgeRepository(DSLContext dsl, ObjectMapper json, HumiteMessages messages) {
+        this.dsl = dsl;
+        this.json = json;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
+    }
 
     public List<KnowledgeBook> list() {
         return dsl.fetch("""
@@ -34,7 +52,9 @@ public class KnowledgeRepository {
                 for (var point : json.readTree(row.get("points_text", String.class))) {
                     points.add(new KnowledgePoint(point.path("name").asText(), point.path("quote").asText(), point.path("locator").asText()));
                 }
-            } catch (Exception invalid) { throw new IllegalStateException("知识点存储格式无效", invalid); }
+            } catch (Exception invalid) {
+                throw new IllegalStateException(messages.get("error.knowledge.storage_format_invalid"), invalid);
+            }
             String status = row.get("status", String.class);
             if ("GENERATING".equals(status) && row.get("started_at", OffsetDateTime.class).isBefore(OffsetDateTime.now().minusMinutes(5))) status = "FAILED";
             return new KnowledgeBook(row.get("book_id", UUID.class), status,
@@ -61,7 +81,7 @@ public class KnowledgeRepository {
                     points = case when book_knowledge.fingerprint = excluded.fingerprint then book_knowledge.points else '[]'::jsonb end
                 where book_knowledge.status <> 'GENERATING' or book_knowledge.started_at < now() - interval '5 minutes'
                 """, file.bookId(), file.id(), file.fingerprint(), operation);
-        if (updated == 0) throw ApiException.conflict("KNOWLEDGE_BUSY", "这本书正在提取知识点，请稍后刷新。");
+        if (updated == 0) throw ApiException.localizedConflict("KNOWLEDGE_BUSY", "error.knowledge.busy");
         return operation;
     }
     public void complete(UUID bookId, UUID operation, String provider, int samples, int total, List<KnowledgePoint> points) throws Exception {
@@ -69,14 +89,16 @@ public class KnowledgeRepository {
                 update book_knowledge set status = 'READY', provider_id = ?, sampled_sections = ?, total_sections = ?,
                     points = ?::jsonb, generated_at = now() where book_id = ? and operation_id = ? and status = 'GENERATING'
                 """, provider, samples, total, json.writeValueAsString(points), bookId, operation);
-        if (updated != 1) throw ApiException.conflict("KNOWLEDGE_SUPERSEDED", "提取任务已被更新，请刷新图谱。");
+        if (updated != 1) throw ApiException.localizedConflict("KNOWLEDGE_SUPERSEDED", "error.knowledge.superseded");
     }
 
     /** Explicitly adopted metadata points supersede any older in-flight generation for this book. */
     public void saveSelected(BookFile file, List<KnowledgePoint> points, int sampledSections, int totalSections) {
         String serialized;
         try { serialized = json.writeValueAsString(points); }
-        catch (Exception invalid) { throw new IllegalStateException("知识点无法序列化", invalid); }
+        catch (Exception invalid) {
+            throw new IllegalStateException(messages.get("error.knowledge.serialization_failed"), invalid);
+        }
         dsl.execute("""
                 insert into book_knowledge(book_id, file_id, fingerprint, status, operation_id, started_at,
                     generated_at, provider_id, sampled_sections, total_sections, points)
@@ -98,7 +120,9 @@ public class KnowledgeRepository {
             for (var point : json.readTree(row.get("points_text", String.class))) {
                 points.add(new KnowledgePoint(point.path("name").asText(), point.path("quote").asText(), point.path("locator").asText()));
             }
-        } catch (Exception invalid) { throw new IllegalStateException("知识点存储格式无效", invalid); }
+        } catch (Exception invalid) {
+            throw new IllegalStateException(messages.get("error.knowledge.storage_format_invalid"), invalid);
+        }
         String status = row.get("status", String.class);
         if ("GENERATING".equals(status) && row.get("started_at", OffsetDateTime.class).isBefore(OffsetDateTime.now().minusMinutes(5))) status = "FAILED";
         return new KnowledgeBook(row.get("book_id", UUID.class), status, row.get("provider_id", String.class),

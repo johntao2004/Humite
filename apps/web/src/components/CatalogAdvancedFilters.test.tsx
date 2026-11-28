@@ -79,4 +79,27 @@ describe("catalog advanced filters", () => {
     await waitFor(() => expect(api.listDisplayBooks).toHaveBeenCalledWith(expect.objectContaining({ subjectCode: "UNCLASSIFIED" })));
     expect(api.listBooks).not.toHaveBeenCalled();
   });
+
+  it("renders English advanced filters, Thema label, and Unspecified subject option when locale is en, and matches UNCLASSIFIED searches in both locales", async () => {
+    const zhView = render(<TestProviders locale="zh-CN" initialPath="/library/all"><LibraryPage /></TestProviders>);
+    fireEvent.click(screen.getByRole("button", { name: "高级筛选" }));
+    const zhPanel = screen.getByRole("region", { name: "高级筛选" });
+    const zhSelect = await within(zhPanel).findByRole("combobox", { name: "学科分类" });
+    fireEvent.mouseDown(zhSelect);
+    fireEvent.change(zhSelect, { target: { value: "未指定" } });
+    fireEvent.click(await screen.findByText("未指定学科分类"));
+    await waitFor(() => expect(api.listBooks).toHaveBeenLastCalledWith(expect.objectContaining({ subjectCode: "UNCLASSIFIED" })));
+    zhView.unmount();
+
+    render(<TestProviders locale="en" initialPath="/library/all"><LibraryPage /></TestProviders>);
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const panel = screen.getByRole("region", { name: "Filters" });
+    expect(within(panel).getByRole("button", { name: "Reset" })).toBeInTheDocument();
+    const select = await within(panel).findByRole("combobox", { name: "Subjects" });
+    fireEvent.mouseDown(select);
+    for (const term of ["unspecified", "uncategorized", "unclassified"]) {
+      fireEvent.change(select, { target: { value: term } });
+      expect(await screen.findByText("Unspecified subject")).toBeInTheDocument();
+    }
+  });
 });

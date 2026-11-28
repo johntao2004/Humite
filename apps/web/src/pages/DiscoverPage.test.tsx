@@ -511,4 +511,21 @@ describe("DiscoverPage", () => {
     expect(listBooklistsSpy).not.toHaveBeenCalled();
     expect(listCollectionsSpy).not.toHaveBeenCalled();
   });
+
+  it("renders English discover tabs, sections, and empty states when locale is en", async () => {
+    sessionStorage.setItem("humite-demo-session", JSON.stringify(owner));
+    vi.spyOn(api, "listBooklists").mockResolvedValue({ items: [] });
+    vi.spyOn(articleCollections, "list").mockResolvedValue({ items: [] });
+
+    render(<TestProviders locale="en" initialPath="/discover"><DiscoverPage /></TestProviders>);
+
+    expect(await screen.findByRole("heading", { name: "Discover", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Booklists" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Collections" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New Booklist" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "No booklists yet" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "No family-shared booklists yet" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "No public booklists yet" })).toBeInTheDocument();
+  });
 });

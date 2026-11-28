@@ -35,7 +35,11 @@ beforeEach(() => {
   }));
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+});
 
 it("renders minimalist font cards with only displayName and switch, stripping preview copy, chips and license notes", async () => {
   vi.spyOn(api, "listReaderFontsForAdmin").mockResolvedValue(fontsFixture);
@@ -77,4 +81,68 @@ it("toggles custom font status cleanly", async () => {
   const toggle = await screen.findByRole("switch", { name: "停用霞鹜文楷" });
   fireEvent.click(toggle);
   await waitFor(() => expect(setStatus).toHaveBeenCalledWith("custom-serif", "DISABLED"));
+});
+
+it("localizes ReaderFontsPage upload form, preset name, and switch aria-labels in English without extra status text", async () => {
+  vi.spyOn(api, "listReaderFontsForAdmin").mockResolvedValue(fontsFixture);
+  render(<TestProviders locale="en"><ReaderFontsPage /></TestProviders>);
+
+  expect(await screen.findByRole("heading", { name: "Upload Custom Font" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Installed Fonts" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Choose Font File" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Display Name (Optional)")).toBeInTheDocument();
+  expect(screen.getByLabelText("Font Style")).toBeInTheDocument();
+  expect(screen.getByLabelText("Source / License Note (Optional)")).toBeInTheDocument();
+
+  const presetCard = await screen.findByTestId("reader-font-card-source-han-sans-sc");
+  const customCard = screen.getByTestId("reader-font-card-custom-serif");
+  expect(within(presetCard).getByRole("heading", { name: "Source Han Sans SC" })).toBeInTheDocument();
+  expect(within(presetCard).getByRole("switch", { name: "Source Han Sans SC is a preset font and is enabled" })).toBeDisabled();
+  expect(within(customCard).getByRole("switch", { name: "Disable 霞鹜文楷" })).toBeEnabled();
+
+  // AGENTS.md:143-145: no visible Enabled/Disabled copy beside switches and no trailing divider/explanation.
+  for (const card of [presetCard, customCard]) {
+    expect(within(card).queryByText("Enabled")).not.toBeInTheDocument();
+    expect(within(card).queryByText("Disabled")).not.toBeInTheDocument();
+  }
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+
+  // Unsupported font extension validation in English.
+  const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+  const badFile = new File(["bad"], "bad.txt", { type: "text/plain" });
+  fireEvent.change(fileInput, { target: { files: [badFile] } });
+  expect(await screen.findByText("Only WOFF2, WOFF, TTF, and OTF font files are supported.")).toBeInTheDocument();
+});
+
+it("clears file input value in finally when upload fails so the same font file can be re-selected", async () => {
+  vi.spyOn(api, "listReaderFontsForAdmin").mockResolvedValue(fontsFixture);
+  const createSpy = vi.spyOn(api, "createReaderFont")
+    .mockRejectedValueOnce(new Error("Upload failed"))
+    .mockResolvedValueOnce({ ...fontsFixture[1], id: "retry-font", displayName: "retry" });
+  vi.spyOn(api, "uploadReaderFontContent").mockResolvedValue({ ...fontsFixture[1], id: "retry-font", displayName: "retry" });
+
+  render(<TestProviders locale="en"><ReaderFontsPage /></TestProviders>);
+  await screen.findByRole("button", { name: "Choose Font File" });
+
+  const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+  const valueSetter = vi.fn();
+  let currentValue = "C:\\fakepath\\retry.woff2";
+  Object.defineProperty(fileInput, "value", {
+    configurable: true,
+    get: () => currentValue,
+    set: (next: string) => {
+      valueSetter(next);
+      currentValue = next;
+    },
+  });
+
+  const fontFile = new File(["wOF2data"], "retry.woff2", { type: "font/woff2" });
+  fireEvent.change(fileInput, { target: { files: [fontFile] } });
+  expect(await screen.findByText("Upload failed")).toBeInTheDocument();
+  expect(valueSetter).toHaveBeenCalledWith("");
+  expect(fileInput.value).toBe("");
+
+  fireEvent.change(fileInput, { target: { files: [fontFile] } });
+  expect(await screen.findByText("Font uploaded and enabled. It is now available in the reader.")).toBeInTheDocument();
+  expect(createSpy).toHaveBeenCalledTimes(2);
 });

@@ -22,6 +22,6 @@ public class VaultAccessConfiguration implements WebMvcConfigurer {
             @Override public boolean preHandle(HttpServletRequest request,HttpServletResponse response,Object handler) {
                 response.setHeader("Cache-Control","no-store"); return true;
             }
-        }).addPathPatterns("/api/v1/auth/two-factor/**");
+        }).addPathPatterns("/api/v1/auth/two-factor/**", "/api/v1/auth/login/two-factor/**");
     }
 }

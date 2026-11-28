@@ -34,12 +34,12 @@ public class LoginRateLimiter {
 
     public synchronized void consumeRegistration(String address) {
         String key = "registration:" + address;
-        recordOrReject(key, "REGISTRATION_RATE_LIMITED", "注册尝试过于频繁，请稍后再试。");
+        recordOrReject(key, "REGISTRATION_RATE_LIMITED", "error.rate_limit.registration");
     }
 
     public synchronized void consumeRecovery(String value) {
         String key = "recovery:" + value;
-        recordOrReject(key, "RECOVERY_RATE_LIMITED", "邮件操作过于频繁，请稍后再试。");
+        recordOrReject(key, "RECOVERY_RATE_LIMITED", "error.rate_limit.recovery");
     }
 
     public synchronized void check(String key) {
@@ -51,7 +51,20 @@ public class LoginRateLimiter {
             return;
         }
         if (attempts.size() >= LIMIT) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "LOGIN_RATE_LIMITED", "登录尝试过于频繁，请稍后再试。");
+            throw ApiException.localized(HttpStatus.TOO_MANY_REQUESTS, "LOGIN_RATE_LIMITED", "error.rate_limit.login");
+        }
+    }
+
+    public synchronized void checkTwoFactorRecovery(String key) {
+        Deque<Instant> attempts = failures.get(key);
+        if (attempts == null) return;
+        evict(attempts);
+        if (attempts.isEmpty()) {
+            failures.remove(key);
+            return;
+        }
+        if (attempts.size() >= LIMIT) {
+            throw ApiException.localized(HttpStatus.TOO_MANY_REQUESTS, "TWO_FACTOR_RATE_LIMITED", "error.two_factor.rate_limited");
         }
     }
 
@@ -70,12 +83,12 @@ public class LoginRateLimiter {
         return failures.size();
     }
 
-    private void recordOrReject(String key, String code, String message) {
+    private void recordOrReject(String key, String code, String messageKey) {
         pruneIfNeeded(key);
         Deque<Instant> attempts = failures.computeIfAbsent(key, ignored -> new ArrayDeque<>());
         evict(attempts);
         if (attempts.size() >= LIMIT) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, code, message);
+            throw ApiException.localized(HttpStatus.TOO_MANY_REQUESTS, code, messageKey);
         }
         attempts.addLast(clock.instant());
     }

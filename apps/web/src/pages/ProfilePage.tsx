@@ -1,7 +1,7 @@
 // 个人账户资料与凭据操作集中入口，修改使用当前用户身份。
 // Central entry for personal profile/credential operations under the current user identity.
-import { useState, type FormEvent } from "react";
-import { TextField } from "../ui/forms";
+import { useEffect, useState } from "react";
+import { Form, Input, Select } from "../ui/antd";
 import { Alert } from "../ui/feedback";
 import { ChangePasswordPage } from "./ChangePasswordPage";
 import { useAuth } from "../auth/AuthContext";
@@ -9,43 +9,132 @@ import { FormActions, PageContainer, PageHeader } from "../components/PageHeader
 import { Stack, Typography } from "../ui/primitives";
 import { Button } from "../ui/buttons";
 import { RecoveryEmailPage } from "./RecoveryEmailPage";
+import { AccountTwoFactorSection } from "./AccountTwoFactorSection";
 import { tokens } from "../theme/tokens";
+import { useI18n } from "../i18n/I18nContext";
+import { normalizeAppLocale } from "../i18n/locale-resolution";
+import type { AppLocale } from "../domain/types";
+
+const AUTO_LANGUAGE_SENTINEL = "AUTO";
+
+interface AccountFormValues {
+  username: string;
+  displayName: string;
+  password: string;
+}
 
 export function ProfilePage() {
-  const { user, updateProfile } = useAuth();
-  const [username, setUsername] = useState(user?.username ?? "");
-  const [displayName, setDisplayName] = useState(user?.displayName ?? "");
-  const [password, setPassword] = useState("");
+  const { user, updateProfile, updateLanguagePreference } = useAuth();
+  const { t } = useI18n();
+  const [accountForm] = Form.useForm<AccountFormValues>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  async function save(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError(""); setSaved(false);
-    try { await updateProfile({username, displayName, currentPassword: password}); setUsername(username.toLowerCase()); setDisplayName(displayName.trim()); setPassword(""); setSaved(true); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "保存失败，请重试。"); }
-    finally { setBusy(false); }
+
+  const [langBusy, setLangBusy] = useState(false);
+  const [langError, setLangError] = useState("");
+  const [langSaved, setLangSaved] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    accountForm.setFieldsValue({
+      username: user.username,
+      displayName: user.displayName,
+      password: "",
+    });
+  }, [accountForm, user]);
+
+  async function save(values: AccountFormValues) {
+    setBusy(true); setError(""); setSaved(false);
+    try {
+      await updateProfile({ username: values.username, displayName: values.displayName, currentPassword: values.password });
+      accountForm.setFieldsValue({
+        username: values.username.toLowerCase(),
+        displayName: values.displayName.trim(),
+        password: "",
+      });
+      setSaved(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("profile.saveError"));
+    } finally {
+      setBusy(false);
+    }
   }
+
+  async function handleLanguageChange(nextValue: string) {
+    setLangBusy(true);
+    setLangError("");
+    setLangSaved(false);
+    const nextLocale: AppLocale | null = nextValue === AUTO_LANGUAGE_SENTINEL ? null : normalizeAppLocale(nextValue);
+    try {
+      await updateLanguagePreference(nextLocale);
+      setLangSaved(true);
+    } catch (reason) {
+      setLangError(reason instanceof Error ? reason.message : t("profile.language.saveError"));
+    } finally {
+      setLangBusy(false);
+    }
+  }
+
   if (!user) return null;
-  const role = { OWNER: "站点所有者", ADMIN: "管理员", MEMBER: "成员" }[user.role];
+  const role = {
+    OWNER: t("profile.roles.OWNER"),
+    ADMIN: t("profile.roles.ADMIN"),
+    MEMBER: t("profile.roles.MEMBER"),
+  }[user.role];
+  const currentPreference = normalizeAppLocale(user.preferredLanguage) ?? AUTO_LANGUAGE_SENTINEL;
+
   return <PageContainer>
-    <PageHeader title="个人信息" />
+    <PageHeader title={t("profile.title")} />
     <Stack spacing={3} sx={{ maxWidth: tokens.layout.readingMax, minWidth: 0 }}>
-      <Stack component="section" className="bk-form-section" spacing={2} aria-label="账户资料">
-        <Typography component="h2" variant="h4">账户资料</Typography>
-        <Typography>账户角色：{role}</Typography>
-        <Stack component="form" spacing={2} onSubmit={save}>
-          <TextField label="用户名" value={username} required disabled={busy} helperText="3–80 位字母、数字、点、下划线或短横线；保存后使用新用户名登录。" slotProps={{htmlInput:{pattern:"[a-zA-Z0-9._-]{3,80}",maxLength:80}}} onChange={(e: React.ChangeEvent<HTMLInputElement>)=>setUsername(e.target.value)} />
-          <TextField label="显示名称" value={displayName} required disabled={busy} slotProps={{htmlInput:{maxLength:120}}} onChange={(e: React.ChangeEvent<HTMLInputElement>)=>setDisplayName(e.target.value)} />
-          <TextField label="当前密码（用于确认修改）" type="password" autoComplete="current-password" value={password} required disabled={busy} onChange={(e: React.ChangeEvent<HTMLInputElement>)=>setPassword(e.target.value)} />
-          {error && <Alert severity="error">{error}</Alert>}
-          {saved && <Alert severity="success">账户资料已保存。</Alert>}
-          <FormActions><Button type="submit" variant="contained" disabled={busy} sx={{ width: { xs: "100%", sm: "auto" } }}>{busy ? "正在保存…" : "保存"}</Button></FormActions>
-        </Stack>
+      <Stack component="section" className="bk-form-section" spacing={2} aria-label={t("profile.language.sectionTitle")}>
+        <Typography component="h2" variant="h4">{t("profile.language.sectionTitle")}</Typography>
+        <Form layout="vertical">
+          <Form.Item label={t("profile.language.label")} extra={t("profile.language.helper")} style={{ marginBottom: 0 }}>
+            <Select
+              aria-label={t("profile.language.label")}
+              value={currentPreference}
+              disabled={langBusy}
+              onChange={(value) => void handleLanguageChange(value)}
+              options={[
+                { value: AUTO_LANGUAGE_SENTINEL, label: t("common.locales.auto") },
+                { value: "zh-CN", label: t("common.locales.zhCN") },
+                { value: "en", label: t("common.locales.en") },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+        {langError && <Alert severity="error">{langError}</Alert>}
+        {langSaved && <Alert severity="success">{t("profile.language.saved")}</Alert>}
+      </Stack>
+      <Stack component="section" className="bk-form-section" spacing={2} aria-label={t("profile.accountSection")}>
+        <Typography component="h2" variant="h4">{t("profile.accountSection")}</Typography>
+        <Typography>{t("profile.roleLabel", { role })}</Typography>
+        <Form
+          form={accountForm}
+          layout="vertical"
+          initialValues={{ username: user.username, displayName: user.displayName, password: "" }}
+          onFinish={(values) => void save(values)}
+        >
+          <Form.Item name="username" label={t("profile.username")} extra={t("profile.usernameHelper")} required>
+            <Input disabled={busy} pattern="[a-zA-Z0-9._-]{3,80}" maxLength={80} />
+          </Form.Item>
+          <Form.Item name="displayName" label={t("profile.displayName")} required>
+            <Input disabled={busy} maxLength={120} />
+          </Form.Item>
+          <Form.Item name="password" label={t("profile.currentPassword")} required>
+            <Input.Password autoComplete="current-password" disabled={busy} />
+          </Form.Item>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {saved && <Alert severity="success" sx={{ mb: 2 }}>{t("profile.saved")}</Alert>}
+          <FormActions><Button type="submit" variant="contained" disabled={busy} sx={{ width: { xs: "100%", sm: "auto" } }}>{busy ? t("common.saving") : t("common.save")}</Button></FormActions>
+        </Form>
       </Stack>
       <RecoveryEmailPage />
-      <Stack component="section" className="bk-form-section" spacing={2} aria-label="登录密码">
-        <Typography component="h2" variant="h4">登录密码</Typography>
-        <Typography color="text.secondary">修改密码时，需要输入当前密码。</Typography>
+      <AccountTwoFactorSection />
+      <Stack component="section" className="bk-form-section" spacing={2} aria-label={t("profile.passwordSection")}>
+        <Typography component="h2" variant="h4">{t("profile.passwordSection")}</Typography>
+        <Typography color="text.secondary">{t("profile.passwordDescription")}</Typography>
         <ChangePasswordPage embedded />
       </Stack>
     </Stack>

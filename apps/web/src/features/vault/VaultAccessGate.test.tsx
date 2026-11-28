@@ -60,9 +60,9 @@ it("offers one-use recovery and authenticated rebinding", async () => {
   expect(screen.getByRole("button", { name: "改用备用验证码" })).toHaveAttribute("data-intent", "warning");
   fireEvent.click(rebind); fireEvent.click(screen.getByRole("button", { name: "改用备用验证码" }));
   expect(screen.getByRole("button", { name: "验证并重新绑定" })).toHaveClass("ant-btn-dangerous");
-  const recoveryCells = within(screen.getByRole("group", { name: "32 位备用验证码" })).getAllByRole("textbox");
+  const recoveryInput = screen.getByRole("textbox", { name: "32 位备用验证码" });
   expect(screen.getByRole("button", { name: "验证并重新绑定" })).toBeDisabled();
-  fireEvent.paste(recoveryCells[0], { clipboardData: { getData: () => "01234567-89abcdef-01234567-89abcdef" } });
+  fireEvent.paste(recoveryInput, { clipboardData: { getData: () => "01234567-89abcdef-01234567-89abcdef" } });
   fireEvent.change(screen.getByLabelText("当前登录密码"), { target: { value: "login-password" } });
   status.mockResolvedValue(state({ bound: false })); fireEvent.click(screen.getByRole("button", { name: "验证并重新绑定" }));
   expect(await screen.findByRole("button", { name: "获取绑定二维码" })).toBeVisible(); expect(reset).toHaveBeenCalledWith("login-password", "0123456789ABCDEF0123456789ABCDEF", true);
@@ -73,16 +73,25 @@ it("keeps recovery submission explicit and blocks incomplete codes", async () =>
   const verify = vi.spyOn(vaultAccessApi, "verify").mockRejectedValue(new Error("备用码无效")); show();
   fireEvent.click(await screen.findByRole("button", { name: "改用备用验证码" }));
   await waitFor(() => expect(screen.getByText("请输入已保存的 32 位备用验证码，可整段粘贴")).toBeVisible());
-  const group = screen.getByRole("group", { name: "32 位备用验证码" });
-  await waitFor(() => expect(group).toBeVisible());
-  fireEvent.input(within(group).getAllByRole("textbox")[0], { target: { value: "123456" } });
+  const recoveryInput = screen.getByRole("textbox", { name: "32 位备用验证码" });
+  await waitFor(() => expect(recoveryInput).toBeVisible());
+  fireEvent.change(recoveryInput, { target: { value: "123456" } });
   expect(screen.getByRole("button", { name: "验证并进入" })).toBeDisabled();
   expect(verify).not.toHaveBeenCalled();
-  fireEvent.paste(within(group).getAllByRole("textbox")[0], { clipboardData: { getData: () => "01234567-89abcdef-01234567-89abcdef" } });
+  fireEvent.paste(recoveryInput, { clipboardData: { getData: () => "01234567-89abcdef-01234567-89abcdef" } });
   expect(screen.getByRole("button", { name: "验证并进入" })).toBeEnabled();
   expect(verify).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "验证并进入" }));
   await waitFor(() => expect(screen.getByText("备用码无效")).toBeVisible());
   expect(verify).toHaveBeenCalledWith("0123456789ABCDEF0123456789ABCDEF", true);
-  await waitFor(() => expect(within(group).getAllByRole("textbox").every(input => !(input as HTMLInputElement).value)).toBe(true));
+  await waitFor(() => expect(recoveryInput).toHaveValue(""));
+});
+
+it("localizes vault two-factor gate labels in English", async () => {
+  vi.spyOn(vaultAccessApi, "status").mockResolvedValue(state());
+  render(<TestProviders locale="en"><ConfigProvider theme={{ token: { motion: false } }}><VaultAccessGate><div>Vault Content</div></VaultAccessGate></ConfigProvider></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "Vault" })).toBeInTheDocument();
+  expect(await screen.findByText("Verify Identity")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use Backup Code Instead" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Rebind Authenticator" })).toBeInTheDocument();
 });

@@ -2,7 +2,9 @@ package com.elexvx.humite.config;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 // 集中绑定运行配置；空值默认值不是对所有显式配置值的完整校验。
 // Central runtime configuration binding; null defaults are not full validation of every supplied value.
@@ -18,8 +20,10 @@ public record HumiteProperties(
         Upload upload,
         Fonts fonts,
         MetadataProviders metadataProviders,
-        Ai ai) {
+        Ai ai,
+        Updates updates) {
 
+    @ConstructorBinding
     public HumiteProperties {
         fileOperationPreviewTtl = fileOperationPreviewTtl == null ? Duration.ofMinutes(5) : fileOperationPreviewTtl;
         fileLeaseTimeout = fileLeaseTimeout == null ? Duration.ofSeconds(30) : fileLeaseTimeout;
@@ -31,6 +35,23 @@ public record HumiteProperties(
         fonts = fonts == null ? new Fonts("/var/lib/humite/fonts", 25L * 1024 * 1024) : fonts;
         metadataProviders = metadataProviders == null ? new MetadataProviders(true) : metadataProviders;
         ai = ai == null ? new Ai(false, true, 4, Duration.ofSeconds(20), List.of(), "") : ai;
+        updates = updates == null ? new Updates(null, null, null, null, null, null, null, null, null, null, null, null) : updates;
+    }
+
+    public HumiteProperties(
+            String publicBaseUrl,
+            Duration fileOperationPreviewTtl,
+            Duration fileLeaseTimeout,
+            Retention retention,
+            Scan scan,
+            Storage storage,
+            Worker worker,
+            Upload upload,
+            Fonts fonts,
+            MetadataProviders metadataProviders,
+            Ai ai) {
+        this(publicBaseUrl, fileOperationPreviewTtl, fileLeaseTimeout, retention, scan, storage, worker,
+                upload, fonts, metadataProviders, ai, null);
     }
 
     public record Retention(Duration recycleBin, Duration fileVersions) {}
@@ -67,4 +88,106 @@ public record HumiteProperties(
     }
 
     public enum AiProviderType { OPENAI_COMPATIBLE, ANTHROPIC, GEMINI }
+
+    public record Updates(
+            String githubOwner,
+            String githubRepo,
+            String githubApiBaseUrl,
+            String githubToken,
+            String currentVersion,
+            String dockerImage,
+            Duration requestTimeout,
+            Duration autoCheckPollDelay,
+            String upgradeMode,
+            String upgradeCommand,
+            String dockerSocketPath,
+            String runtimeOverride) {
+
+        private static final String DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
+        private static final String DEFAULT_DOCKER_IMAGE = "ghcr.io/johntao2004/humite";
+
+        public Updates {
+            githubOwner = isBlank(githubOwner) ? "johntao2004" : githubOwner.strip();
+            githubRepo = isBlank(githubRepo) ? "Humite" : githubRepo.strip();
+            String normalizedApiBaseUrl = isBlank(githubApiBaseUrl)
+                    ? ""
+                    : stripTrailingSlashes(githubApiBaseUrl.strip());
+            githubApiBaseUrl = normalizedApiBaseUrl.isEmpty()
+                    ? DEFAULT_GITHUB_API_BASE_URL
+                    : normalizedApiBaseUrl;
+            githubToken = githubToken == null ? "" : githubToken.strip();
+            currentVersion = currentVersion == null ? "" : currentVersion.strip();
+            dockerImage = isBlank(dockerImage)
+                    ? DEFAULT_DOCKER_IMAGE
+                    : normalizeDockerRepository(dockerImage.strip());
+            requestTimeout = requestTimeout == null || requestTimeout.isZero() || requestTimeout.isNegative()
+                    ? Duration.ofSeconds(10)
+                    : requestTimeout;
+            autoCheckPollDelay = autoCheckPollDelay == null || autoCheckPollDelay.isZero() || autoCheckPollDelay.isNegative()
+                    ? Duration.ofMinutes(15)
+                    : autoCheckPollDelay;
+            upgradeMode = isBlank(upgradeMode) ? "auto" : upgradeMode.strip().toLowerCase(Locale.ROOT);
+            upgradeCommand = upgradeCommand == null ? "" : upgradeCommand.strip();
+            dockerSocketPath = isBlank(dockerSocketPath) ? "/var/run/docker.sock" : dockerSocketPath.strip();
+            runtimeOverride = runtimeOverride == null ? "" : runtimeOverride.strip().toLowerCase(Locale.ROOT);
+        }
+
+        public String dockerImageWithTag(String targetTag) {
+            String tag = isBlank(targetTag) ? "latest" : targetTag.strip();
+            return dockerImage + ":" + tag;
+        }
+
+        private static boolean isBlank(String value) {
+            return value == null || value.isBlank();
+        }
+
+        private static String stripTrailingSlashes(String value) {
+            int end = value.length();
+            while (end > 0 && value.charAt(end - 1) == '/') {
+                end--;
+            }
+            return end == 0 ? "" : value.substring(0, end);
+        }
+
+        private static String normalizeDockerRepository(String raw) {
+            String candidate = raw == null ? "" : raw.strip();
+            if (candidate.isEmpty()) {
+                return DEFAULT_DOCKER_IMAGE;
+            }
+            int digestIdx = candidate.indexOf('@');
+            if (digestIdx >= 0) {
+                candidate = candidate.substring(0, digestIdx);
+            }
+            candidate = stripTrailingSlashes(candidate);
+            if (candidate.isEmpty()) {
+                return DEFAULT_DOCKER_IMAGE;
+            }
+            int lastSlash = candidate.lastIndexOf('/');
+            int tagColon = candidate.indexOf(':', lastSlash + 1);
+            if (tagColon > lastSlash) {
+                String afterColon = candidate.substring(tagColon + 1);
+                if (lastSlash < 0 && !afterColon.isEmpty() && isAllDigits(afterColon)) {
+                    return DEFAULT_DOCKER_IMAGE;
+                }
+                candidate = candidate.substring(0, tagColon);
+            }
+            candidate = stripTrailingSlashes(candidate);
+            if (candidate.isEmpty()
+                    || candidate.startsWith("/")
+                    || candidate.contains("//")
+                    || candidate.chars().anyMatch(Character::isWhitespace)) {
+                return DEFAULT_DOCKER_IMAGE;
+            }
+            return candidate;
+        }
+
+        private static boolean isAllDigits(String value) {
+            for (int i = 0; i < value.length(); i++) {
+                if (!Character.isDigit(value.charAt(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
 }

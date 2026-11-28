@@ -3,6 +3,7 @@ import { usePermissions } from "../auth/permissions";
 // Maps managed books/actions to the shared card while parent workflows own file operations.
 import { BookCardPresentation, type BookCardAction } from "./BookCardPresentation";
 import type { Book, FileOperationType } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
 
 interface BookCardProps {
   book: Book;
@@ -14,10 +15,11 @@ interface BookCardProps {
 }
 
 export function BookCard({ book, onOpen, onRead, onEditMetadata, onFileOperation, onAddToBooklist }: BookCardProps) {
+  const { t } = useI18n();
   const { can, canVisit } = usePermissions();
   const actions: BookCardAction[] = [];
-  if (onAddToBooklist) actions.push({ label: "加入书单", onClick: () => onAddToBooklist(book) });
-  if (onEditMetadata) actions.push({ label: "编辑元信息", onClick: () => onEditMetadata(book) });
-  if (onFileOperation && can("library.trash")) actions.push({ label: "移入回收站", danger: true, onClick: () => onFileOperation(book, "TRASH") });
+  if (onAddToBooklist) actions.push({ label: t("catalog.card.addToBooklist"), onClick: () => onAddToBooklist(book) });
+  if (onEditMetadata) actions.push({ label: t("catalog.card.editMetadata"), onClick: () => onEditMetadata(book) });
+  if (onFileOperation && can("library.trash")) actions.push({ label: t("catalog.card.moveToTrash"), danger: true, onClick: () => onFileOperation(book, "TRASH") });
   return <BookCardPresentation book={book} onOpen={() => onOpen(book)} onRead={canVisit(`/reader/${book.id}`) ? () => onRead(book) : undefined} actions={actions} />;
 }

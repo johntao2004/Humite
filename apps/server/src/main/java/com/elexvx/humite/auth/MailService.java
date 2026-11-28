@@ -32,7 +32,7 @@ public class MailService {
     public Settings save(Settings input) {
         validate(input);
         if (input.password() != null && !input.password().isBlank() && !crypto.isConfigured())
-            throw ApiException.badRequest("MAIL_ENCRYPTION_MISSING", "实例尚未配置密钥加密，请先配置 HUMITE_AI_SETTINGS_ENCRYPTION_KEY。");
+            throw ApiException.localizedBadRequest("MAIL_ENCRYPTION_MISSING", "error.mail.encryption_missing");
         String secret = input.password() == null || input.password().isEmpty() ?
             db.fetchOptional("select password_ciphertext from mail_settings where id=1").map(r -> r.get(0,String.class)).orElse(null) : crypto.encrypt(input.password());
         db.execute("""
@@ -46,20 +46,20 @@ public class MailService {
     }
     static void validate(Settings input) {
         if (!Set.of("STARTTLS","TLS","LOCAL").contains(input.security()) || input.host().matches(".*[\\s/@:]+.*"))
-            throw ApiException.badRequest("MAIL_CONFIG_INVALID", "请检查 SMTP 主机和加密方式。");
+            throw ApiException.localizedBadRequest("MAIL_CONFIG_INVALID", "error.mail.config_invalid");
         try {
             URI uri = URI.create(input.publicUrl());
             boolean local = Set.of("localhost","127.0.0.1","[::1]").contains(uri.getHost());
             if (uri.getHost() == null || uri.getUserInfo()!=null || uri.getQuery()!=null || uri.getFragment()!=null
                     || !("https".equals(uri.getScheme()) || (local && "http".equals(uri.getScheme())))
                     || !(uri.getPath().isEmpty() || uri.getPath().equals("/"))) throw new IllegalArgumentException();
-        } catch (Exception e) { throw ApiException.badRequest("MAIL_URL_INVALID", "站点地址需要 HTTPS；本机测试可使用 http://127.0.0.1:4173。"); }
+        } catch (Exception e) { throw ApiException.localizedBadRequest("MAIL_URL_INVALID", "error.mail.url_invalid"); }
         if (input.security().equals("LOCAL") && !Set.of("localhost","127.0.0.1").contains(input.host()))
-            throw ApiException.badRequest("MAIL_TLS_REQUIRED", "不加密模式仅允许连接本机测试邮件服务。");
+            throw ApiException.localizedBadRequest("MAIL_TLS_REQUIRED", "error.mail.tls_required");
     }
     public void send(String recipient, String subject, String body) {
         var s = settings();
-        if (!s.enabled()) throw ApiException.badRequest("MAIL_DISABLED", "站点所有者尚未启用邮件服务。");
+        if (!s.enabled()) throw ApiException.localizedBadRequest("MAIL_DISABLED", "error.mail.disabled");
         var mail = new JavaMailSenderImpl();
         mail.setHost(s.host()); mail.setPort(s.port()); mail.setUsername(s.username());
         var row = db.fetchOne("select password_ciphertext from mail_settings where id=1");
@@ -74,6 +74,6 @@ public class MailService {
         var message = new SimpleMailMessage(); message.setFrom(s.sender()); message.setTo(recipient);
         message.setSubject(subject); message.setText(body);
         try { mail.send(message); }
-        catch (Exception e) { throw ApiException.badRequest("MAIL_SEND_FAILED", "邮件未能发送，请检查邮件服务配置后重试。"); }
+        catch (Exception e) { throw ApiException.localizedBadRequest("MAIL_SEND_FAILED", "error.mail.send_failed"); }
     }
 }

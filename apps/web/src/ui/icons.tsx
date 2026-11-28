@@ -11,12 +11,14 @@ import {
   BoldOutlined,
   BookFilled,
   BookOutlined,
+  BugOutlined,
   CheckCircleOutlined as AntCheckCircleOutlined,
   CheckOutlined,
   ClockCircleOutlined,
   CloseOutlined,
   CloudUploadOutlined as AntCloudUploadOutlined,
   CopyOutlined,
+  CopyrightOutlined as AntCopyrightOutlined,
   DatabaseOutlined,
   DeleteOutlined as AntDeleteOutlined,
   DesktopOutlined,
@@ -25,6 +27,7 @@ import {
   EditOutlined as AntEditOutlined,
   EnterOutlined,
   ExclamationCircleOutlined,
+  ExportOutlined,
   FileAddOutlined,
   FileOutlined,
   FileTextOutlined,
@@ -32,11 +35,14 @@ import {
   FolderOpenOutlined,
   FolderOutlined as AntFolderOutlined,
   FontSizeOutlined,
+  GithubOutlined,
   GlobalOutlined,
   HomeOutlined as AntHomeOutlined,
+  InfoCircleOutlined,
   LeftOutlined,
   LockOutlined as AntLockOutlined,
   LogoutOutlined as AntLogoutOutlined,
+  MailOutlined as AntMailOutlined,
   MenuOutlined,
   MinusOutlined,
   MoonOutlined,
@@ -183,11 +189,11 @@ function createIcon(Component: unknown): HumiteIcon {
 
 const ant = {
   AppstoreAddOutlined, AppstoreOutlined, ArrowDownOutlined, ArrowLeftOutlined, ArrowRightOutlined, ArrowUpOutlined,
-  BgColorsOutlined, BlockOutlined, BoldOutlined, BookFilled, BookOutlined, CheckCircleOutlined: AntCheckCircleOutlined, CheckOutlined,
-  ClockCircleOutlined, CloseOutlined, CloudUploadOutlined: AntCloudUploadOutlined, CopyOutlined, DatabaseOutlined, DeleteOutlined: AntDeleteOutlined, DesktopOutlined,
-  DragOutlined, DownOutlined, EditOutlined: AntEditOutlined, EnterOutlined, ExclamationCircleOutlined, FileAddOutlined, FileOutlined,
-  FileTextOutlined, FilterOutlined, FolderOpenOutlined, FolderOutlined: AntFolderOutlined, FontSizeOutlined, GlobalOutlined,
-  HomeOutlined: AntHomeOutlined, LeftOutlined, LockOutlined: AntLockOutlined, LogoutOutlined: AntLogoutOutlined, MenuOutlined, MinusOutlined, MoonOutlined, MoreOutlined,
+  BgColorsOutlined, BlockOutlined, BoldOutlined, BookFilled, BookOutlined, BugOutlined, CheckCircleOutlined: AntCheckCircleOutlined, CheckOutlined,
+  ClockCircleOutlined, CloseOutlined, CloudUploadOutlined: AntCloudUploadOutlined, CopyOutlined, CopyrightOutlined: AntCopyrightOutlined, DatabaseOutlined, DeleteOutlined: AntDeleteOutlined, DesktopOutlined,
+  DragOutlined, DownOutlined, EditOutlined: AntEditOutlined, EnterOutlined, ExclamationCircleOutlined, ExportOutlined, FileAddOutlined, FileOutlined,
+  FileTextOutlined, FilterOutlined, FolderOpenOutlined, FolderOutlined: AntFolderOutlined, FontSizeOutlined, GithubOutlined, GlobalOutlined,
+  HomeOutlined: AntHomeOutlined, InfoCircleOutlined, LeftOutlined, LockOutlined: AntLockOutlined, LogoutOutlined: AntLogoutOutlined, MailOutlined: AntMailOutlined, MenuOutlined, MinusOutlined, MoonOutlined, MoreOutlined,
   PictureOutlined, PlayCircleOutlined, PlusOutlined, QuestionOutlined, ReadOutlined, ReloadOutlined, RightOutlined,
   RollbackOutlined, RotateLeftOutlined, SafetyCertificateOutlined, ScheduleOutlined, SearchOutlined, SecurityScanOutlined,
   SettingOutlined, SlidersOutlined, StarOutlined, SunOutlined, SyncOutlined, TeamOutlined, UnderlineOutlined,
@@ -242,6 +248,7 @@ export const FormatUnderlinedRounded = icon("UnderlineOutlined");
 export const GppGoodOutlined = icon("SecurityScanOutlined");
 export const GridOnRounded = icon("AppstoreOutlined");
 export const HomeOutlined = icon("HomeOutlined");
+export const InfoOutlined = icon("InfoCircleOutlined");
 export const ImageOutlined = icon("PictureOutlined");
 export const InsertDriveFileOutlined = icon("FileOutlined");
 export const KeyboardArrowUpRounded = icon("UpOutlined");
@@ -284,3 +291,8 @@ export const UploadFileOutlined = icon("UploadOutlined");
 export const VisibilityOffOutlined = icon("EyeInvisibleOutlined");
 export const VisibilityOutlined = icon("EyeOutlined");
 export const WarningAmberRounded = icon("WarningOutlined");
+export const GitHubOutlined = icon("GithubOutlined");
+export const OpenInNewOutlined = icon("ExportOutlined");
+export const BugReportOutlined = icon("BugOutlined");
+export const CopyrightOutlined = icon("CopyrightOutlined");
+export const MailOutlined = icon("MailOutlined");

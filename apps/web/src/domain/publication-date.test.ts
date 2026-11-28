@@ -61,4 +61,11 @@ describe("formatPublicationDate", () => {
       expect(formatPublicationDate(value)).toBe(value);
     },
   );
+
+  it("formats known dates in English while preserving unknown legacy text", () => {
+    expect(formatPublicationDate("2024-03", "en")).toBe("2024-03");
+    expect(formatPublicationDate("2024年3月", "en")).toBe("2024-03");
+    expect(formatPublicationDate("2024", "en")).toBe("2024");
+    expect(formatPublicationDate("出版年份不详", "en")).toBe("出版年份不详");
+  });
 });

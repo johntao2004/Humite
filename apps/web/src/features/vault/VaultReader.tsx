@@ -29,6 +29,19 @@ import { type ReadingState } from "../content/api";
 import { type Annotation } from "../../domain/types";
 import { tokens } from "../../theme/tokens";
 import { type ReaderSelection } from "../../components/readers/types";
+import { useI18n } from "../../i18n/I18nContext";
+import type { MessageKey } from "../../i18n/messages";
+
+type VaultReaderErrorState =
+  | { kind: "key"; key: MessageKey }
+  | { kind: "raw"; message: string }
+  | null;
+
+function toVaultReaderError(reason: unknown, fallbackKey: MessageKey): VaultReaderErrorState {
+  return reason instanceof Error && reason.message.trim()
+    ? { kind: "raw", message: reason.message }
+    : { kind: "key", key: fallbackKey };
+}
 const Epub = lazy(() => import("../../components/readers/EpubDocumentReader"));
 const Pdf = lazy(() => import("../../components/readers/PdfDocumentReader"));
 const noNavigation = () => {};
@@ -48,6 +61,7 @@ export function VaultReader({
   onClose: () => void;
   onState: (state: ReadingState, revision: number) => void;
 }) {
+  const { t } = useI18n();
   const savingKey = useRef(new Uint8Array(master));
   const revision = useRef(item.revision);
   const observer = useRef(onState);
@@ -85,7 +99,7 @@ export function VaultReader({
     [target, setTarget] = useState(item.reading.locator || undefined);
   const [url, setUrl] = useState(""),
     [range, setRange] = useState<PDFDataRangeTransport>(),
-    [error, setError] = useState("");
+    [error, setError] = useState<VaultReaderErrorState>(null);
   useEffect(() => {
     let disposed = false,
       objectUrl = "";
@@ -157,7 +171,7 @@ export function VaultReader({
             }
           })().catch((e) => {
             if (!disposed)
-              setError(e instanceof Error ? e.message : "解密失败");
+              setError(toVaultReaderError(e, "vault.reader.decryptFailed"));
           });
         };
         transport.abort = () => controller.abort();
@@ -165,7 +179,7 @@ export function VaultReader({
       }
     };
     void load().catch((e) => {
-      if (!disposed) setError(e instanceof Error ? e.message : "解密失败");
+      if (!disposed) setError(toVaultReaderError(e, "vault.reader.decryptFailed"));
     });
     return () => {
       disposed = true;
@@ -175,6 +189,7 @@ export function VaultReader({
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [item.id, item.metadata.format, item.metadata.size, master]);
+  const errorMessage = !error ? "" : error.kind === "raw" ? error.message : t(error.key);
   const annotations = useMemo<Annotation[]>(
     () =>
       state.annotations.map((x) => ({
@@ -209,19 +224,19 @@ export function VaultReader({
           onClick={() =>
             void flush()
               .then(onClose)
-              .catch((e) => setError(e.message))
+              .catch((e) => setError(toVaultReaderError(e, "vault.reader.decryptFailed")))
           }
         >
-          保存并返回
+          {t("vault.reader.saveAndBack")}
         </Button>
-        <Button onClick={() => void flush().catch((e) => setError(e.message))}>
-          保存记录
+        <Button onClick={() => void flush().catch((e) => setError(toVaultReaderError(e, "vault.reader.decryptFailed")))}>
+          {t("vault.reader.saveProgress")}
         </Button>
       </div>
-      {(error || saveError) && (
-        <Alert type="error" title={error || saveError} />
+      {(errorMessage || saveError) && (
+        <Alert type="error" title={errorMessage || saveError} />
       )}
-      {!error && (
+      {!errorMessage && (
         <div className="bk-private-reader">
           <Suspense fallback={<Skeleton active />}>
             {item.metadata.format === "EPUB" ? (

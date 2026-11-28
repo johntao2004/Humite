@@ -30,3 +30,13 @@ it("shares mobile page slices, resets page size and clamps a removed last page",
   fireEvent.click(screen.getByRole("button", { name: "缩小列表" })); expect(screen.getByText("测试行 1")).toBeInTheDocument();
   expect(within(screen.getByTestId("mobile-rows")).getAllByText(/测试行/)).toHaveLength(3);
 });
+
+it("renders English pagination totals and controls when locale is en", () => {
+  render(
+    <TestProviders locale="en">
+      <DataTable rowKey="id" aria-label="Test table" dataSource={records} columns={[{ title: "Title", dataIndex: "title" }]} />
+    </TestProviders>,
+  );
+  expect(screen.getByText("25 items")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: /Page/i })).toBeInTheDocument();
+});

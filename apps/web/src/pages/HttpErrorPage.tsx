@@ -6,29 +6,57 @@ import { ApiRequestError } from "../api/errors";
 import { setupStatusQueryKey } from "../auth/setup-status";
 import { useAuth } from "../auth/use-auth";
 import { pageWidthSx } from "../components/PageHeader";
+import { getActiveLocale } from "../i18n/active-locale";
+import { useI18n } from "../i18n/I18nContext";
+import { translate } from "../i18n/messages";
+import type { AppLocale } from "../i18n/types";
 import { Button } from "../ui/buttons";
 import { Stack, Typography } from "../ui/primitives";
 import { tokens } from "../theme/tokens";
 import './http-error-page.css';
 
 export interface PageFailure { status?: number; code: string; reason: string; traceId?: string }
-export function pageFailure(error: unknown): PageFailure {
-  if (error instanceof ApiRequestError) return { status: error.status, code: error.code ?? `HTTP_${error.status}`, reason: error.message, traceId: error.traceId };
-  return { code: "CONNECTION_ERROR", reason: error instanceof Error ? error.message : "暂时无法连接书库服务，请稍后重试。" };
+
+export function pageFailure(error: unknown, locale: AppLocale = getActiveLocale()): PageFailure {
+  if (error instanceof ApiRequestError) {
+    return {
+      status: error.status,
+      code: error.code ?? `HTTP_${error.status}`,
+      reason: error.message.trim() || translate(locale, "errors.httpFallback"),
+      traceId: error.traceId,
+    };
+  }
+  const fallbackReason = translate(locale, "errors.page.connectionFallbackReason");
+  return {
+    code: "CONNECTION_ERROR",
+    reason: error instanceof Error && error.message.trim() ? error.message : fallbackReason,
+  };
 }
-const statusLabels: Record<number, string> = { 400: "请求有误", 401: "需要登录", 403: "权限受限", 404: "页面不存在", 405: "请求方式不支持", 408: "请求超时", 409: "内容已变化", 413: "文件过大", 415: "格式不支持", 422: "内容无法处理", 429: "请求过于频繁", 500: "服务器异常", 502: "服务连接异常", 503: "服务暂不可用", 504: "服务响应超时" };
+
+const knownStatusCodes = [400, 401, 403, 404, 405, 408, 409, 413, 415, 422, 429, 500, 502, 503, 504] as const;
+type KnownHttpStatus = (typeof knownStatusCodes)[number];
+const knownStatusSet = new Set<number>(knownStatusCodes);
+
+function isKnownHttpStatus(status: number): status is KnownHttpStatus {
+  return knownStatusSet.has(status);
+}
 
 /** Page-level failures retain their diagnostics until recovery. */
 export function HttpErrorPage({ failure, title, actions, recovery, back, fullHeight = false, onReturnToLogin }: {
   failure: PageFailure; title?: string; actions?: ReactNode; recovery?: string; back?: ReactNode; fullHeight?: boolean;
   onReturnToLogin?: () => void;
 }) {
+  const { t } = useI18n();
   const requiresLogin = failure.code === "PASSWORD_CHANGE_REQUIRED";
-  const label = requiresLogin ? "需要重新登录" : failure.status
-    ? statusLabels[failure.status] ?? (failure.status >= 500 ? "服务器异常" : "请求无法完成")
-    : "连接异常";
+  const label = requiresLogin
+    ? t("errors.page.passwordChangeRequired")
+    : failure.status
+      ? isKnownHttpStatus(failure.status)
+        ? t(`errors.page.statuses.${failure.status}`)
+        : (failure.status >= 500 ? t("errors.page.serverErrorFallback") : t("errors.page.requestErrorFallback"))
+      : t("errors.page.connectionError");
   const heading = statusTitle(title ?? label);
-  return <Stack component="section" aria-label="错误页面" role="alert" sx={{ ...pageWidthSx,
+  return <Stack component="section" aria-label={t("errors.page.ariaLabel")} role="alert" sx={{ ...pageWidthSx,
     minHeight: fullHeight ? "100dvh" : `calc(100dvh - ${tokens.layout.navHeight}px)`,
     py: `${tokens.spacing[10]}px`, alignItems: "center", textAlign: "center", bgcolor: "background.default", color: "text.primary" }}>
     {back && <Stack sx={{ width: "100%", alignItems: "flex-start" }}>{back}</Stack>}
@@ -44,10 +72,10 @@ export function HttpErrorPage({ failure, title, actions, recovery, back, fullHei
       {failure.status && title && heading !== label && (
         <Typography className="http-error-subtitle" color="text.secondary">{heading}</Typography>
       )}
-      <Typography className="http-error-reason">原因：{failure.reason}</Typography>
+      <Typography className="http-error-reason">{t("errors.page.reasonLabel", { reason: failure.reason })}</Typography>
       <Stack className="http-error-diagnostics" spacing={1}>
-        <Typography className="http-error-code">错误代码：{failure.code}</Typography>
-        {failure.traceId && <Typography className="http-error-code">请求标识：{failure.traceId}</Typography>}
+        <Typography className="http-error-code">{t("errors.page.codeLabel", { code: failure.code })}</Typography>
+        {failure.traceId && <Typography className="http-error-code">{t("errors.page.traceLabel", { traceId: failure.traceId })}</Typography>}
       </Stack>
       {recovery && <Typography color="text.secondary">{recovery}</Typography>}
       {requiresLogin ? <ReturnToLogin onReturned={onReturnToLogin} /> : actions && (
@@ -59,6 +87,7 @@ export function HttpErrorPage({ failure, title, actions, recovery, back, fullHei
 
 function ReturnToLogin({ onReturned }: { onReturned?: () => void }) {
   const { logout } = useAuth();
+  const { t } = useI18n();
   const { pathname, search, hash, state } = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -71,7 +100,7 @@ function ReturnToLogin({ onReturned }: { onReturned?: () => void }) {
     try {
       await logout();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "退出当前会话失败，请重试。");
+      setError(reason instanceof Error && reason.message ? reason.message : t("errors.page.logoutFailed"));
       setPending(false);
       return;
     }
@@ -88,12 +117,13 @@ function ReturnToLogin({ onReturned }: { onReturned?: () => void }) {
   return <Stack spacing={2} sx={{ alignItems: "center" }}>
     {error && <Typography role="alert" color="error.main">{error}</Typography>}
     <Button variant="contained" onClick={() => void returnToLogin()} disabled={pending}>
-      {pending ? "正在返回登录…" : "返回登录"}
+      {pending ? t("errors.page.returningToLogin") : t("errors.page.returnToLogin")}
     </Button>
   </Stack>;
 }
 
 export function RequestErrorPage({ error, onRetry, retrying = false, recovery, back }: { error: unknown; onRetry: () => void; retrying?: boolean; recovery?: string; back?: ReactNode }) {
-  return <HttpErrorPage failure={pageFailure(error)} recovery={recovery} back={back}
-    actions={<Button disabled={retrying} onClick={onRetry}>{retrying ? "正在重试…" : "重试"}</Button>} />;
+  const { locale, t } = useI18n();
+  return <HttpErrorPage failure={pageFailure(error, locale)} recovery={recovery} back={back}
+    actions={<Button disabled={retrying} onClick={onRetry}>{retrying ? t("common.retrying") : t("common.retry")}</Button>} />;
 }

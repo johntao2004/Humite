@@ -1,5 +1,8 @@
 import type { Annotation } from "../../domain/types";
 import { groupAnnotations } from "../../domain/annotation-groups";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
+import type { AppLocale } from "../../i18n/types";
 import type { ArticleNoteGroup } from "./api";
 import type { PostKind } from "./posts-api";
 
@@ -8,14 +11,19 @@ export interface NoteRecord {
   quote: string; note: string; locator: string; createdAt: string; updatedAt: string;
   style?: string; color?: string;
 }
-export function collectNotes(books: Annotation[], articles: ArticleNoteGroup[]): NoteRecord[] {
+export function collectNotes(
+  books: Annotation[],
+  articles: ArticleNoteGroup[],
+  locale: AppLocale = getActiveLocale(),
+): NoteRecord[] {
+  const defaultBookTitle = translate(locale, "notes.common.book");
   return [
     ...groupBookAnnotations(books).flatMap(({ annotations, groups }) => groups.flatMap(group => {
       const annotation = group.annotation;
       if (annotation.type === "BOOKMARK" || !(annotation.quote?.trim() || group.notes.some(note => note.trim()))) return [];
       const dates = groupDates(group.ids, annotations, annotation.createdAt);
       return [{
-        id: annotation.id, kind: "BOOK" as const, sourceId: annotation.bookId, sourceTitle: annotation.bookTitle || "书籍", author: annotation.bookAuthor || "",
+        id: annotation.id, kind: "BOOK" as const, sourceId: annotation.bookId, sourceTitle: annotation.bookTitle || defaultBookTitle, author: annotation.bookAuthor || "",
         quote: annotation.quote || "", note: group.notes.join("\n\n"), locator: annotation.locator || "", style: annotation.style, color: annotation.color,
         ...dates,
       }];
@@ -62,14 +70,32 @@ function groupDates<T extends { id: string; createdAt: string; updatedAt?: strin
 }
 export const noteSourceHref = (note: NoteRecord) => `${note.kind === "BOOK" ? "/reader" : "/articles"}/${encodeURIComponent(note.sourceId)}${note.locator ? `?locator=${encodeURIComponent(note.locator)}` : ""}`;
 const csvCell = (value: string) => `"${(/^[\s]*[=+@-]/u.test(value) ? `'${value}` : value).replaceAll('"', '""')}"`;
-export function notesExport(notes: NoteRecord[], format: "md" | "csv") {
-  if (format === "csv") return "\uFEFF" + [["来源类型", "来源", "作者", "摘录", "笔记", "记录时间", "原文位置"], ...notes.map(note => [note.kind === "BOOK" ? "书籍" : "文章", note.sourceTitle, note.author, note.quote, note.note, note.createdAt, noteSourceHref(note)])].map(row => row.map(csvCell).join(",")).join("\r\n");
-  return "# 阅读笔记\n\n" + notes.map(note => `## ${note.sourceTitle}\n\n${note.kind === "BOOK" ? "书籍" : "文章"} · ${note.createdAt}\n\n${note.quote ? `> ${note.quote.replaceAll("\n", "\n> ")}\n\n` : ""}${note.note}\n\n[返回原文](${noteSourceHref(note)})`).join("\n\n---\n\n");
+export function notesExport(notes: NoteRecord[], format: "md" | "csv", locale: AppLocale = getActiveLocale()) {
+  const bookLabel = translate(locale, "notes.common.book");
+  const articleLabel = translate(locale, "notes.common.article");
+  if (format === "csv") {
+    const headers = [
+      translate(locale, "notes.export.csvHeaders.kind"),
+      translate(locale, "notes.export.csvHeaders.source"),
+      translate(locale, "notes.export.csvHeaders.author"),
+      translate(locale, "notes.export.csvHeaders.quote"),
+      translate(locale, "notes.export.csvHeaders.note"),
+      translate(locale, "notes.export.csvHeaders.createdAt"),
+      translate(locale, "notes.export.csvHeaders.location"),
+    ];
+    return "\uFEFF" + [
+      headers,
+      ...notes.map(note => [note.kind === "BOOK" ? bookLabel : articleLabel, note.sourceTitle, note.author, note.quote, note.note, note.createdAt, noteSourceHref(note)]),
+    ].map(row => row.map(csvCell).join(",")).join("\r\n");
+  }
+  const title = translate(locale, "notes.export.markdownTitle");
+  const returnToText = translate(locale, "notes.common.returnToText");
+  return `# ${title}\n\n` + notes.map(note => `## ${note.sourceTitle}\n\n${note.kind === "BOOK" ? bookLabel : articleLabel} · ${note.createdAt}\n\n${note.quote ? `> ${note.quote.replaceAll("\n", "\n> ")}\n\n` : ""}${note.note}\n\n[${returnToText}](${noteSourceHref(note)})`).join("\n\n---\n\n");
 }
-export function downloadNotes(notes: NoteRecord[], format: "md" | "csv") {
-  const url = URL.createObjectURL(new Blob([notesExport(notes, format)], { type: format === "csv" ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8" }));
+export function downloadNotes(notes: NoteRecord[], format: "md" | "csv", locale: AppLocale = getActiveLocale()) {
+  const url = URL.createObjectURL(new Blob([notesExport(notes, format, locale)], { type: format === "csv" ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8" }));
   const link = document.createElement("a");
-  link.href = url; link.download = `阅读笔记-${new Date().toISOString().slice(0, 10)}.${format}`;
+  link.href = url; link.download = `${translate(locale, "notes.export.filenamePrefix")}-${new Date().toISOString().slice(0, 10)}.${format}`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

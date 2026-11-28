@@ -76,4 +76,32 @@ describe("ReaderTopBar", () => {
     expect(screen.getByRole("navigation", { name: "阅读器顶部导航" })).toHaveStyle({ width: "100%", maxWidth: "none" });
     expect(screen.getByText("山川与灯火").parentElement).toHaveStyle({ flex: "1 1 0%" });
   });
+
+  it("renders English reader top bar navigation and menu items when locale is en", () => {
+    render(
+      <TestProviders locale="en">
+        <ReaderTopBar
+          title="Sample Book"
+          subtitle="Author · EPUB · 12% read"
+          format="EPUB"
+          progressPercent={12}
+          tableOfContentsAvailable
+          bookmarked={false}
+          bookmarkBusy={false}
+          onBack={vi.fn()}
+          onOpenTableOfContents={vi.fn()}
+          onToggleBookmark={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onOpenNotes={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByRole("navigation", { name: "Reader top navigation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to Library" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reading settings" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More reading actions" }));
+    expect(screen.getByRole("menuitem", { name: "Contents" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Add bookmark" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Book Notes" })).toBeInTheDocument();
+  });
 });

@@ -1,13 +1,17 @@
 package com.elexvx.humite.auth;
 
-import com.elexvx.humite.common.ApiException;
 import com.elexvx.humite.audit.AuditService;
+import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.users.UserRepository;
 import com.elexvx.humite.users.UserRole;
 import jakarta.validation.constraints.*;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Locale;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,7 +22,28 @@ public class PasswordPolicyService {
     private final DSLContext db;
     private final UserRepository users;
     private final AuditService audit;
-    public PasswordPolicyService(DSLContext db, UserRepository users, AuditService audit) { this.db=db; this.users=users; this.audit=audit; }
+    private final HumiteMessages messages;
+
+    public PasswordPolicyService(DSLContext db, UserRepository users, AuditService audit) {
+        this(db, users, audit, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public PasswordPolicyService(
+            DSLContext db,
+            UserRepository users,
+            AuditService audit,
+            ObjectProvider<HumiteMessages> messagesProvider) {
+        this(db, users, audit, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    PasswordPolicyService(DSLContext db, UserRepository users, AuditService audit, HumiteMessages messages) {
+        this.db = db;
+        this.users = users;
+        this.audit = audit;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
+    }
+
     public record Policy(@Min(8) @Max(MAX_PASSWORD_LENGTH) int minLength, @NotNull Boolean requireUppercase,
         @NotNull Boolean requireLowercase, @NotNull Boolean requireDigit, @NotNull Boolean requireSpecial) {}
     public Policy policy() {
@@ -29,7 +54,9 @@ public class PasswordPolicyService {
     @Transactional
     public Policy save(String username, Policy policy) {
         var actor=users.findByUsername(username).orElseThrow();
-        if(actor.role()!=UserRole.OWNER) throw ApiException.forbidden("OWNER_REQUIRED","仅站点所有者可修改密码规则。");
+        if (actor.role() != UserRole.OWNER) {
+            throw ApiException.localizedForbidden("OWNER_REQUIRED", "error.password_policy.owner_required");
+        }
         db.execute("update password_policy set min_length=?,require_uppercase=?,require_lowercase=?,require_digit=?,require_special=? where id=1",
             policy.minLength(),policy.requireUppercase(),policy.requireLowercase(),policy.requireDigit(),policy.requireSpecial());
         audit.record(actor.id(),"PASSWORD_POLICY_CHANGED","SECURITY","password-policy",null,null,null,null,"SUCCEEDED","{}");
@@ -37,19 +64,46 @@ public class PasswordPolicyService {
     }
     // 新密码入口共用当前规则；登录验证已有哈希，不在这里重新判定旧密码复杂度。
     // New-password entry points share current rules; login verifies existing hashes rather than rechecking old-password complexity here.
-    public void validate(String password) { validate(password,policy()); }
-    static void validate(String password,Policy policy) {
-        var errors=new ArrayList<String>();
+    public void validate(String password) { validate(password, policy(), messages); }
+
+    static void validate(String password, Policy policy) {
+        validate(password, policy, HumiteMessages.defaultInstance());
+    }
+
+    static void validate(String password, Policy policy, HumiteMessages messages) {
+        HumiteMessages resolvedMessages = messages != null ? messages : HumiteMessages.defaultInstance();
+        Locale locale = resolvedMessages.currentLocale();
+        var errors = new ArrayList<String>();
         if (password == null || password.length() < policy.minLength() || password.length() > MAX_PASSWORD_LENGTH) {
-            errors.add("长度需为 " + policy.minLength() + "–" + MAX_PASSWORD_LENGTH + " 个字符");
+            errors.add(resolvedMessages.get(
+                    locale,
+                    "error.password_policy.rule.length",
+                    String.valueOf(policy.minLength()),
+                    String.valueOf(MAX_PASSWORD_LENGTH)));
         }
-        String value=password==null?"":password;
-        if(value.isBlank()) errors.add("不能仅使用空白字符");
-        if(policy.requireUppercase() && !value.matches("(?s).*[A-Z].*")) errors.add("包含大写字母 A–Z");
-        if(policy.requireLowercase() && !value.matches("(?s).*[a-z].*")) errors.add("包含小写字母 a–z");
-        if(policy.requireDigit() && !value.matches("(?s).*[0-9].*")) errors.add("包含数字 0–9");
-        if(policy.requireSpecial() && !value.matches("(?s).*[\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e].*")) errors.add("包含英文标点或符号");
-        if(!errors.isEmpty()) throw ApiException.badRequest("PASSWORD_POLICY_VIOLATION","密码需满足："+String.join("；",errors)+"。");
+        String value = password == null ? "" : password;
+        if (value.isBlank()) {
+            errors.add(resolvedMessages.get(locale, "error.password_policy.rule.not_blank"));
+        }
+        if (policy.requireUppercase() && !value.matches("(?s).*[A-Z].*")) {
+            errors.add(resolvedMessages.get(locale, "error.password_policy.rule.uppercase"));
+        }
+        if (policy.requireLowercase() && !value.matches("(?s).*[a-z].*")) {
+            errors.add(resolvedMessages.get(locale, "error.password_policy.rule.lowercase"));
+        }
+        if (policy.requireDigit() && !value.matches("(?s).*[0-9].*")) {
+            errors.add(resolvedMessages.get(locale, "error.password_policy.rule.digit"));
+        }
+        if (policy.requireSpecial() && !value.matches("(?s).*[\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e].*")) {
+            errors.add(resolvedMessages.get(locale, "error.password_policy.rule.special"));
+        }
+        if (!errors.isEmpty()) {
+            String joined = errors.get(0);
+            for (int i = 1; i < errors.size(); i++) {
+                joined = resolvedMessages.get(locale, "error.password_policy.join", joined, errors.get(i));
+            }
+            throw ApiException.localizedBadRequest("PASSWORD_POLICY_VIOLATION", "error.password_policy.violation", joined);
+        }
     }
     public String temporaryPassword() {
         var policy=policy(); var random=new SecureRandom(); var value=new StringBuilder("Aa7!");

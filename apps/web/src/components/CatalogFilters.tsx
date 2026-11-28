@@ -5,6 +5,7 @@ import { Drawer } from "@/ui/overlays";
 import { Box, FormControl, MenuItem, Stack } from "@/ui/primitives";
 import { Select } from "@/ui/forms";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 
 interface CatalogSelect {
@@ -22,6 +23,7 @@ export function CatalogFilters({ actions, filter, sort, extraTools, extraFilterC
   sort?: CatalogSelect;
   extraFilterCount?: number;
 }) {
+  const { t } = useI18n();
   const isMobile = useIsMobileViewport();
   const [sheetOpen, setSheetOpen] = useState(false);
   const controls = [filter, sort].filter((control): control is CatalogSelect => Boolean(control));
@@ -42,13 +44,13 @@ export function CatalogFilters({ actions, filter, sort, extraTools, extraFilterC
               onClick={() => setSheetOpen(true)}
               sx={{ minHeight: `${tokens.layout.touchTarget}px`, flexShrink: actions ? 0 : 1, width: actions ? "auto" : "100%" }}
             >
-              {badgeCount > 0 ? `筛选 (${badgeCount})` : "筛选"}
+              {badgeCount > 0 ? t("catalog.filters.buttonWithCount", { count: badgeCount }) : t("catalog.filters.button")}
             </Button>
             <Drawer
               anchor="bottom"
               open={sheetOpen}
               onClose={() => setSheetOpen(false)}
-              title="筛选与排序"
+              title={t("catalog.filters.sheetTitle")}
               slotProps={{ paper: { sx: { height: "auto", maxHeight: "80dvh", borderRadius: "16px 16px 0 0" } } }}
             >
               <Stack spacing={3} sx={{ p: `${tokens.spacing[4]}px` }}>
@@ -71,7 +73,7 @@ export function CatalogFilters({ actions, filter, sort, extraTools, extraFilterC
                   onClick={() => setSheetOpen(false)}
                   sx={{ minHeight: `${tokens.layout.touchTarget}px` }}
                 >
-                  完成
+                  {t("catalog.filters.done")}
                 </Button>
               </Stack>
             </Drawer>

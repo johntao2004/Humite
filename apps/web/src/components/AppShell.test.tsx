@@ -5,18 +5,27 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { api, DEFAULT_SITE_SETTINGS } from "../api/client";
+import { api, DEFAULT_SITE_SETTINGS, resetDemoSystemUpdateState, setDemoSystemUpdateState } from "../api/client";
+import { AuthContext, type AuthContextValue } from "../auth/use-auth";
 import { vaultAccessApi } from "../features/vault/access-api";
+import { I18nProvider } from "../i18n/I18nContext";
+import { GUEST_LANGUAGE_STORAGE_KEY } from "../i18n/locale-resolution";
 import { VaultPolicySettings } from "../pages/VaultPolicySettings";
 import { AppShell } from "./AppShell";
 import { HumiteThemeProvider } from "../theme/HumiteThemeProvider";
 
-const authState = vi.hoisted(() => ({ signedIn: true, role: "OWNER" as "OWNER" | "MEMBER" }));
+const authState = vi.hoisted(() => ({
+  signedIn: true,
+  role: "OWNER" as "OWNER" | "MEMBER",
+  logout: vi.fn<() => Promise<void>>(),
+  updateLanguagePreference: vi.fn<(locale: "zh-CN" | "en" | null) => Promise<void>>(),
+}));
 
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
     user: authState.signedIn ? { id: "user-owner", username: "owner", displayName: "林", role: authState.role, mustChangePassword: false } : null,
-    logout: vi.fn(),
+    logout: authState.logout,
+    updateLanguagePreference: authState.updateLanguagePreference,
     ready: true,
   }),
 }));
@@ -32,18 +41,45 @@ function RouteProbe() {
   return <output data-testid="search-route">{location.pathname}{location.search}</output>;
 }
 
-function renderShell(initialPath: string, virtualLibraryEnabled = true, extraContent?: ReactNode) {
+function renderShell(
+  initialPath: string,
+  virtualLibraryEnabled = true,
+  extraContent?: ReactNode,
+  forcedLocale?: "zh-CN" | "en",
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   queryClient.setQueryData(['site-settings'], {...DEFAULT_SITE_SETTINGS, virtualLibraryEnabled});
   vi.spyOn(api, "siteSettings").mockResolvedValue({...DEFAULT_SITE_SETTINGS, virtualLibraryEnabled});
+  const authValue: AuthContextValue = {
+    user: authState.signedIn ? { id: "user-owner", username: "owner", displayName: "林", role: authState.role, mustChangePassword: false, preferredLanguage: null } : null,
+    ready: true,
+    sessionError: null,
+    sessionFailure: null,
+    retrySession: vi.fn(),
+    login: vi.fn(),
+    verifyLoginTwoFactor: vi.fn(),
+    completeTwoFactorLogin: vi.fn(),
+    setupOwner: vi.fn(),
+    logout: authState.logout,
+    updateProfile: vi.fn(),
+    updateLanguagePreference: authState.updateLanguagePreference as unknown as AuthContextValue["updateLanguagePreference"],
+    changePassword: vi.fn(),
+  };
+  const shell = <AppShell><div>正文</div><RouteProbe />{extraContent}</AppShell>;
   const view = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialPath]}>
-        <HumiteThemeProvider>
-          <AppShell><div>正文</div><RouteProbe />{extraContent}</AppShell>
-        </HumiteThemeProvider>
+        <AuthContext.Provider value={authValue}>
+          {forcedLocale ? (
+            <I18nProvider forcedLocale={forcedLocale}>
+              <HumiteThemeProvider>{shell}</HumiteThemeProvider>
+            </I18nProvider>
+          ) : (
+            <HumiteThemeProvider>{shell}</HumiteThemeProvider>
+          )}
+        </AuthContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -73,12 +109,16 @@ describe("AppShell", () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
+    resetDemoSystemUpdateState();
     authState.signedIn = true;
     authState.role = "OWNER";
+    authState.logout.mockReset().mockResolvedValue(undefined);
+    authState.updateLanguagePreference.mockReset().mockResolvedValue(undefined);
     mockMobileViewport(false);
     vi.spyOn(vaultAccessApi, "status").mockResolvedValue({ enabled: true, configured: true, bound: true, verified: true, expiresAt: Date.now() + 1000 });
   });
   afterEach(() => {
+    resetDemoSystemUpdateState();
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       configurable: true,
@@ -323,7 +363,7 @@ describe("AppShell", () => {
 
     const bottomNav = screen.getByRole("navigation", { name: "底部导航" });
     await waitFor(() => expect(vaultAccessApi.status).toHaveBeenCalled());
-    expect(within(bottomNav).getAllByRole("link").map((link) => link.textContent)).toEqual(["藏书", "发现", "文章", "笔记", "设置"]);
+    expect(within(bottomNav).getAllByRole("link").map((link) => link.textContent)).toEqual(["藏书", "文章", "发现", "笔记", "设置"]);
     expect(within(bottomNav).getByRole("link", { name: "藏书" })).toHaveAttribute("aria-current", "page");
 
     const subNav = screen.getByRole("navigation", { name: "分区导航" });
@@ -348,7 +388,7 @@ describe("AppShell", () => {
     renderShell("/library");
     const memberBottomNav = screen.getByRole("navigation", { name: "底部导航" });
     await within(memberBottomNav).findByRole("link", { name: "加密库" });
-    expect(within(memberBottomNav).getAllByRole("link").map((link) => link.textContent)).toEqual(["藏书", "发现", "文章", "笔记", "加密库"]);
+    expect(within(memberBottomNav).getAllByRole("link").map((link) => link.textContent)).toEqual(["藏书", "文章", "发现", "笔记", "加密库"]);
     fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
     const memberMenu = screen.getByRole("menu");
     expect(within(memberMenu).queryByRole("menuitem", { name: "加密书库" })).not.toBeInTheDocument();
@@ -509,8 +549,9 @@ describe("AppShell", () => {
     const desktopNav = screen.getByRole("navigation", { name: "全站导航" });
     const navLinks = within(desktopNav).getAllByRole("link").map((link) => link.textContent);
     expect(navLinks).toContain("发现");
-    expect(navLinks.indexOf("发现")).toBeGreaterThan(navLinks.indexOf("藏书楼"));
-    expect(navLinks.indexOf("发现")).toBeLessThan(navLinks.indexOf("文章"));
+    expect(navLinks.indexOf("文章")).toBeGreaterThan(navLinks.indexOf("藏书楼"));
+    expect(navLinks.indexOf("文章")).toBeLessThan(navLinks.indexOf("发现"));
+    expect(navLinks.indexOf("发现")).toBeLessThan(navLinks.indexOf("阅读笔记"));
     expect(within(desktopNav).getByRole("link", { name: "发现" })).toHaveAttribute("aria-current", "page");
 
     authState.signedIn = false;
@@ -579,5 +620,208 @@ describe("AppShell", () => {
       expect(document.documentElement).toHaveAttribute("data-humite-theme", "paper");
       expect(localStorage.getItem("humite-theme-preference")).toBeNull();
     });
+  });
+
+  it("renders English desktop, dropdown, search, theme, language, and account chrome", async () => {
+    renderShell("/library", true, undefined, "en");
+
+    const desktopNav = screen.getByRole("navigation", { name: "Site navigation" });
+    expect(within(desktopNav).getByRole("link", { name: "Library" })).toBeInTheDocument();
+    expect(within(desktopNav).getByRole("link", { name: "Discover" })).toBeInTheDocument();
+    expect(within(desktopNav).getByRole("link", { name: "Articles" })).toBeInTheDocument();
+    expect(within(desktopNav).getByRole("link", { name: "Reading Notes" })).toBeInTheDocument();
+    await within(desktopNav).findByRole("link", { name: "Vault" });
+
+    fireEvent.mouseEnter(within(desktopNav).getByRole("link", { name: "Library" }));
+    const libraryMenu = await screen.findByRole("menu");
+    expect(within(libraryMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Overview",
+      "Knowledge Graph",
+      "3D Library",
+    ]);
+    fireEvent.mouseLeave(within(desktopNav).getByRole("link", { name: "Library" }));
+
+    const searchBtn = screen.getByRole("button", { name: "Open search" });
+    const themeBtn = screen.getByRole("button", { name: "Switch site theme" });
+    const langBtn = screen.getByRole("button", { name: "Switch language" });
+    const accountBtn = screen.getByRole("button", { name: "Account menu" });
+    const precedes = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(precedes(searchBtn, themeBtn)).toBe(true);
+    expect(precedes(themeBtn, langBtn)).toBe(true);
+    expect(precedes(langBtn, accountBtn)).toBe(true);
+
+    fireEvent.click(searchBtn);
+    expect(screen.getByRole("textbox", { name: "Search books, articles, notes, booklists" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+
+    fireEvent.click(themeBtn);
+    expect(await screen.findByRole("menuitem", { name: "Night" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Follow system" })).toBeInTheDocument();
+    fireEvent.click(themeBtn);
+
+    fireEvent.click(accountBtn);
+    const menus = await screen.findAllByRole("menu");
+    const accountMenu = menus[menus.length - 1];
+    expect(within(accountMenu).getByRole("menuitem", { name: "Profile" })).toBeInTheDocument();
+    expect(within(accountMenu).getByRole("menuitem", { name: "Settings" })).toBeInTheDocument();
+    expect(within(accountMenu).getByRole("menuitem", { name: "Sign out" })).toBeInTheDocument();
+  });
+
+  it("renders English mobile bottom navigation and subnavigation tabs", async () => {
+    mockMobileViewport(true);
+    renderShell("/annotations/books", true, undefined, "en");
+
+    const bottomNav = screen.getByRole("navigation", { name: "Bottom navigation" });
+    await within(bottomNav).findByRole("link", { name: "Settings" });
+    expect(within(bottomNav).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Library",
+      "Articles",
+      "Discover",
+      "Notes",
+      "Settings",
+    ]);
+
+    const subNav = screen.getByRole("navigation", { name: "Section navigation" });
+    expect(within(subNav).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "All Notes",
+      "Book Notes",
+      "Article Notes",
+    ]);
+  });
+
+  it("allows anonymous visitors to switch language live via the header language menu", async () => {
+    authState.signedIn = false;
+    renderShell("/library");
+
+    expect(screen.getByRole("link", { name: "藏书楼" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "登录" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    await waitFor(() => {
+      expect(localStorage.getItem(GUEST_LANGUAGE_STORAGE_KEY)).toBe("en");
+      expect(screen.getByRole("link", { name: "Library" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Discover" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    });
+  });
+
+  it("clears prior language-switch alerts on retry and falls back on empty-message logout Error", async () => {
+    authState.updateLanguagePreference
+      .mockRejectedValueOnce(new Error("Preference save failed"))
+      .mockResolvedValueOnce(undefined);
+    authState.logout.mockRejectedValueOnce(new Error(""));
+
+    renderShell("/library");
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Preference save failed");
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "退出登录" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("退出失败，请重试。");
+  });
+
+  it("shows update banner and settings badge only to admins on non-immersive routes while isolating members", async () => {
+    sessionStorage.setItem(
+      "humite-demo-session",
+      JSON.stringify({ id: "user-owner", username: "owner", displayName: "林", role: "OWNER", mustChangePassword: false }),
+    );
+    setDemoSystemUpdateState({
+      updateAvailable: true,
+      checkState: {
+        status: "UPDATE_AVAILABLE",
+        lastCheckedAt: "2026-11-23T10:00:00Z",
+        errorCode: null,
+        errorDetail: null,
+        rateLimitResetAt: null,
+      },
+      latestRelease: {
+        tagName: "v1.5.0",
+        version: "1.5.0",
+        name: "Humite 1.5.0",
+        body: "## Release\n- Fix",
+        htmlUrl: "https://github.com/johntao2004/Humite/releases/tag/v1.5.0",
+        prerelease: false,
+        publishedAt: "2026-11-23T09:00:00Z",
+      },
+    });
+
+    const ownerView = renderShell("/library");
+    expect(await screen.findByText("发现新版本 1.5.0（当前 1.0.0）")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    const accountMenu = screen.getByRole("menu");
+    const settingsItem = within(accountMenu).getByRole("menuitem", { name: "管理设置" });
+    expect(settingsItem).toHaveTextContent("管理设置");
+    expect(settingsItem.querySelector(".bk-update-dot")).not.toBeNull();
+    ownerView.unmount();
+
+    const immersiveView = renderShell("/reader/book-1");
+    await waitFor(() => expect(screen.getByRole("banner")).toBeInTheDocument());
+    expect(screen.queryByText("发现新版本 1.5.0（当前 1.0.0）")).not.toBeInTheDocument();
+    immersiveView.unmount();
+
+    const statusSpy = vi.spyOn(api, "getSystemUpdateStatus");
+    authState.role = "MEMBER";
+    renderShell("/library");
+    expect(await screen.findByRole("link", { name: "加密书库" })).toBeInTheDocument();
+    expect(statusSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText("发现新版本 1.5.0（当前 1.0.0）")).not.toBeInTheDocument();
+  });
+
+  it("shows mobile bottom-nav update dot only for admins and suppresses banner on articles and virtual-library immersive routes", async () => {
+    sessionStorage.setItem(
+      "humite-demo-session",
+      JSON.stringify({ id: "user-owner", username: "owner", displayName: "林", role: "OWNER", mustChangePassword: false }),
+    );
+    setDemoSystemUpdateState({
+      updateAvailable: true,
+      checkState: {
+        status: "UPDATE_AVAILABLE",
+        lastCheckedAt: "2026-11-23T10:00:00Z",
+        errorCode: null,
+        errorDetail: null,
+        rateLimitResetAt: null,
+      },
+      latestRelease: {
+        tagName: "v1.5.0",
+        version: "1.5.0",
+        name: "Humite 1.5.0",
+        body: "## Release\n- Fix",
+        htmlUrl: "https://github.com/johntao2004/Humite/releases/tag/v1.5.0",
+        prerelease: false,
+        publishedAt: "2026-11-23T09:00:00Z",
+      },
+    });
+
+    mockMobileViewport(true);
+    const mobileOwner = renderShell("/library");
+    expect(await screen.findByText("发现新版本 1.5.0（当前 1.0.0）")).toBeInTheDocument();
+    const bottomNav = screen.getByRole("navigation", { name: "底部导航" });
+    expect(bottomNav.querySelector(".bk-update-dot--mobile")).not.toBeNull();
+    mobileOwner.unmount();
+
+    mockMobileViewport(false);
+    const articleView = renderShell("/articles/article-1");
+    await waitFor(() => expect(screen.getByRole("banner")).toBeInTheDocument());
+    expect(screen.queryByText("发现新版本 1.5.0（当前 1.0.0）")).not.toBeInTheDocument();
+    articleView.unmount();
+
+    const virtualView = renderShell("/virtual-library");
+    await waitFor(() => expect(screen.getByRole("banner")).toBeInTheDocument());
+    expect(screen.queryByText("发现新版本 1.5.0（当前 1.0.0）")).not.toBeInTheDocument();
+    virtualView.unmount();
+
+    mockMobileViewport(true);
+    authState.role = "MEMBER";
+    renderShell("/library");
+    const memberBottomNav = await screen.findByRole("navigation", { name: "底部导航" });
+    expect(memberBottomNav.querySelector(".bk-update-dot--mobile")).toBeNull();
   });
 });

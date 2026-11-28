@@ -3,6 +3,7 @@ package com.elexvx.humite.ingestion.upload;
 import static com.elexvx.humite.ingestion.upload.BookUploadModels.*;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.common.HumiteMessages;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
@@ -12,6 +13,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,10 +29,21 @@ public class BookUploadRepository {
             """;
     private final DSLContext dsl;
     private final ObjectMapper json;
+    private final HumiteMessages messages;
 
     public BookUploadRepository(DSLContext dsl, ObjectMapper json) {
+        this(dsl, json, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public BookUploadRepository(DSLContext dsl, ObjectMapper json, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(dsl, json, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private BookUploadRepository(DSLContext dsl, ObjectMapper json, HumiteMessages messages) {
         this.dsl = dsl;
         this.json = json;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
     }
 
     public UploadEntity create(UUID id, UUID actorId, UUID rootId, String filename, String stagingPath,
@@ -115,10 +129,10 @@ public class BookUploadRepository {
                 """, id, current.get("requested_by", UUID.class), fingerprint).isEmpty()) {
             return dsl.execute("""
                     update book_uploads set received_bytes = ?, fingerprint = ?, status = 'DUPLICATE',
-                      error_code = 'DUPLICATE_UPLOAD', error_detail = '相同文件已在待校对列表中，请继续处理已有草稿。',
+                      error_code = 'DUPLICATE_UPLOAD', error_detail = ?,
                       updated_at = now() where id = ?
                     """ + " and " + expectedState,
-                    bytes, fingerprint, id) == 1;
+                    bytes, fingerprint, messages.get("error.upload.duplicate_pending"), id) == 1;
         }
         return dsl.execute("""
                 update book_uploads set received_bytes = ?, fingerprint = ?, status = 'INSPECTING',
@@ -248,6 +262,9 @@ public class BookUploadRepository {
         UUID[] similar = record.get("similar_book_ids", UUID[].class);
         MetadataDraft detected = withEmptyTitle(read(record.get("detected_text", String.class), MetadataDraft.class));
         MetadataDraft draft = withEmptyTitle(read(record.get("draft_text", String.class), MetadataDraft.class));
+        String errorCode = record.get("error_code", String.class);
+        String errorDetail = BookUploadErrorLocalizer.resolve(
+                messages, errorCode, record.get("error_detail", String.class));
         return new UploadEntity(record.get("id", UUID.class), record.get("requested_by", UUID.class),
                 record.get("library_root_id", UUID.class), record.get("root_name", String.class),
                 record.get("original_filename", String.class), record.get("staging_path", String.class),
@@ -259,7 +276,7 @@ public class BookUploadRepository {
                 readList(record.get("candidates_text", String.class)), record.get("cover_cache_key", String.class),
                 enumValue(record.get("selected_cover_source", String.class)), record.get("selected_cover_staging_path", String.class),
                 record.get("duplicate_book_id", UUID.class), similar == null ? List.of() : Arrays.asList(similar),
-                record.get("target_path", String.class), record.get("error_code", String.class), record.get("error_detail", String.class),
+                record.get("target_path", String.class), errorCode, errorDetail,
                 record.get("idempotency_key", String.class), record.get("committed_book_id", UUID.class),
                 record.get("expires_at", OffsetDateTime.class), record.get("created_at", OffsetDateTime.class), record.get("updated_at", OffsetDateTime.class));
     }

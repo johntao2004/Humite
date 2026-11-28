@@ -80,3 +80,8 @@ it('clears a search prefix before blur when linking an existing shared term', as
   expect(onTermsChange).not.toHaveBeenCalledWith(['共享知识']);
   expect(api.ensureMetadataTerms).not.toHaveBeenCalled();
 });
+
+it('renders English knowledge point label when locale is en', () => {
+  render(<TestProviders locale="en"><KnowledgePointField id="en-kp" value={draft} onChange={vi.fn()} aiEnabled={false} /></TestProviders>);
+  expect(screen.getByRole('combobox', { name: 'Knowledge Points' })).toBeInTheDocument();
+});

@@ -17,6 +17,6 @@ self.onmessage = async (
     self.postMessage({ bytes });
     bytes.fill(0);
   } catch {
-    self.postMessage({ error: "无法派生加密密钥。" });
+    self.postMessage({ errorCode: "KDF_FAILED" });
   }
 };

@@ -16,6 +16,22 @@ export type ReaderFontKind = "SERIF" | "SANS";
 export type ReaderFontStatus = "ENABLED" | "DISABLED";
 export type BooklistKind = "OFFICIAL" | "PERSONAL";
 export type BooklistVisibility = "PRIVATE" | "MEMBERS" | "PUBLIC";
+export type AppLocale = "zh-CN" | "en";
+
+export interface SiteSettings {
+  name: string;
+  tagline: string;
+  description: string;
+  keywords: string;
+  publicUrl: string;
+  allowIndexing: boolean;
+  virtualLibraryEnabled: boolean;
+  icpNumber: string;
+  policeNumber: string;
+  copyright: string;
+  contactEmail: string;
+  defaultLanguage: AppLocale;
+}
 
 export interface ReaderFont {
   id: string;
@@ -37,6 +53,7 @@ export interface SessionUser {
   role: UserRole;
   mustChangePassword: boolean;
   canChangePasswordWithoutCurrent?: boolean;
+  preferredLanguage: AppLocale | null;
 }
 
 export interface ChangePasswordInput {
@@ -371,6 +388,8 @@ export interface FileOperation {
   targetPath?: string;
   createdAt: string;
   stage?: string;
+  errorCode?: string | null;
+  errorDetail?: string | null;
 }
 
 export type FileTaskHistoryStatus = FileOperationStatus | BookUploadStatus;
@@ -495,4 +514,158 @@ export interface BookKnowledge {
   totalSections: number;
   generatedAt: string | null;
   points: { name: string; quote: string; locator: string }[];
+}
+
+export type UpdateChannel = "STABLE" | "PRERELEASE";
+
+export type UpdateCheckStatus =
+  | "IDLE"
+  | "UP_TO_DATE"
+  | "UPDATE_AVAILABLE"
+  | "RATE_LIMITED"
+  | "TIMEOUT"
+  | "UNAVAILABLE"
+  | "INVALID_RESPONSE";
+
+export type UpgradeStrategy = "DOCKER_SOCKET" | "LOCAL_COMMAND" | "SIMULATED" | "RESTRICTED";
+
+export type UpgradeJobStatus =
+  | "PENDING"
+  | "CHECKING"
+  | "PULLING"
+  | "APPLYING"
+  | "RESTARTING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "BLOCKED";
+
+export interface ManualUpgradeStep {
+  title: string;
+  description: string;
+  command: string;
+}
+
+export interface UpgradeCapability {
+  supported: boolean;
+  mode: string;
+  runtime: string;
+  reasonCode: string | null;
+  reasonMessage: string | null;
+  manualSteps: ManualUpgradeStep[];
+}
+
+export interface UpdateSettingsView {
+  autoCheckEnabled: boolean;
+  channel: UpdateChannel;
+  checkIntervalHours: number;
+}
+
+export interface CheckStateView {
+  status: UpdateCheckStatus;
+  lastCheckedAt: string | null;
+  errorCode: string | null;
+  errorDetail: string | null;
+  rateLimitResetAt: string | null;
+}
+
+export interface ReleaseSummaryView {
+  tagName: string;
+  version: string;
+  name: string | null;
+  body: string | null;
+  htmlUrl: string | null;
+  prerelease: boolean;
+  publishedAt: string | null;
+}
+
+export interface UpgradeJobView {
+  id: string;
+  targetTag: string;
+  targetVersion: string;
+  fromVersion: string;
+  channel: UpdateChannel;
+  strategy: UpgradeStrategy;
+  status: UpgradeJobStatus;
+  stage: string;
+  progressPercent: number;
+  message: string | null;
+  errorCode: string | null;
+  errorDetail: string | null;
+  manualSteps: ManualUpgradeStep[];
+  requestedBy: string | null;
+  startedAt: string;
+  completedAt: string | null;
+  updatedAt: string;
+}
+
+export interface SystemUpdateStatusView {
+  currentVersion: string;
+  settings: UpdateSettingsView;
+  checkState: CheckStateView;
+  updateAvailable: boolean;
+  latestRelease: ReleaseSummaryView | null;
+  dismissedTag: string | null;
+  upgradeCapability: UpgradeCapability;
+  activeUpgrade: UpgradeJobView | null;
+  latestUpgrade: UpgradeJobView | null;
+}
+
+export interface CurrentUpgradeJobResponse {
+  job: UpgradeJobView | null;
+}
+
+export interface SystemUpdateSettingsInput {
+  autoCheckEnabled?: boolean;
+  channel?: UpdateChannel;
+  checkIntervalHours?: number;
+}
+
+export interface DismissSystemUpdateInput {
+  tagName: string;
+}
+
+export interface TriggerSystemUpgradeInput {
+  targetTag?: string;
+}
+
+export interface LoginTwoFactorPolicy {
+  enabled: boolean;
+  configured: boolean;
+  revision: number;
+}
+
+export interface RecoveryOptions {
+  mailEnabled: boolean;
+  twoFactorConfigured: boolean;
+}
+
+export interface TwoFactorRecoveryResetInput {
+  username: string;
+  code: string;
+  recovery: boolean;
+  newPassword: string;
+}
+
+export interface TwoFactorLoginChallenge {
+  requiresTwoFactor: true;
+  bound: boolean;
+  enrollmentRequired: boolean;
+}
+
+export type LoginResult = SessionUser | TwoFactorLoginChallenge;
+
+export interface TwoFactorEnrollment {
+  id: string;
+  secret: string;
+  uri: string;
+  expiresAt: number;
+}
+
+export interface LoginTwoFactorConfirmResponse {
+  recoveryCodes: string[];
+  user: SessionUser;
+}
+
+export function isTwoFactorLoginChallenge(value: LoginResult): value is TwoFactorLoginChallenge {
+  return "requiresTwoFactor" in value && value.requiresTwoFactor === true;
 }

@@ -82,4 +82,12 @@ describe("ArticleCollectionFormDialog", () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith(detail.id, detail.revision));
     expect(deleted).toHaveBeenCalledWith("合集已删除，文章和阅读记录已保留");
   });
+
+  it("renders collection form labels and validation in English", () => {
+    render(<TestProviders locale="en"><ArticleCollectionFormDialog open onClose={vi.fn()} onSaved={vi.fn()} /></TestProviders>);
+    expect(screen.getByRole("heading", { name: "New Collection" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Collection Name")).toBeInTheDocument();
+    expect(screen.getByLabelText("Description")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Collection" })).toBeDisabled();
+  });
 });

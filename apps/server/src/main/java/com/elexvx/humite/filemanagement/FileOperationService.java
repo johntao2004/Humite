@@ -3,6 +3,7 @@ package com.elexvx.humite.filemanagement;
 import com.elexvx.humite.catalog.BookFile;
 import com.elexvx.humite.catalog.BookRepository;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.filemanagement.FileOperationModels.ExecuteRequest;
 import com.elexvx.humite.filemanagement.FileOperationModels.FileConflict;
 import com.elexvx.humite.filemanagement.FileOperationModels.FileVersionList;
@@ -26,12 +27,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
-// 预览负责收集冲突，执行入口验证预览后入队；实际 NAS 写入由 Worker 执行。
-// Preview collects conflicts and execution validates then queues it; the worker performs actual NAS writes.
+// 预览负责收集冲突；重命名直接同步执行，其余文件写入由 Worker 异步执行。
+// Preview collects conflicts; renames execute synchronously while other NAS writes are queued for the worker.
 @Service
 public class FileOperationService {
     private final com.elexvx.humite.auth.RolePermissionService permissions;
@@ -44,12 +47,48 @@ public class FileOperationService {
     private final FileLeaseRepository leases;
     private final RecycleBinRepository recycleBin;
     private final FileVersionRepository versions;
+    private final HumiteMessages messages;
+    private final FileTransactionExecutor executor;
 
     public FileOperationService(BookRepository books, LibraryRootRepository roots, UserRepository users,
                                 FileOperationRepository operations, PathPolicy pathPolicy,
                                 FileFingerprints fingerprints, FileLeaseRepository leases,
                                 RecycleBinRepository recycleBin, FileVersionRepository versions,
                                 com.elexvx.humite.auth.RolePermissionService permissions) {
+        this(books, roots, users, operations, pathPolicy, fingerprints, leases, recycleBin, versions, permissions,
+                (HumiteMessages) null, null);
+    }
+
+    public FileOperationService(BookRepository books, LibraryRootRepository roots, UserRepository users,
+                                FileOperationRepository operations, PathPolicy pathPolicy,
+                                FileFingerprints fingerprints, FileLeaseRepository leases,
+                                RecycleBinRepository recycleBin, FileVersionRepository versions,
+                                com.elexvx.humite.auth.RolePermissionService permissions,
+                                FileTransactionExecutor executor) {
+        this(books, roots, users, operations, pathPolicy, fingerprints, leases, recycleBin, versions, permissions,
+                (HumiteMessages) null, executor);
+    }
+
+    @Autowired
+    public FileOperationService(BookRepository books, LibraryRootRepository roots, UserRepository users,
+                                FileOperationRepository operations, PathPolicy pathPolicy,
+                                FileFingerprints fingerprints, FileLeaseRepository leases,
+                                RecycleBinRepository recycleBin, FileVersionRepository versions,
+                                com.elexvx.humite.auth.RolePermissionService permissions,
+                                ObjectProvider<HumiteMessages> messagesProvider,
+                                ObjectProvider<FileTransactionExecutor> executorProvider) {
+        this(books, roots, users, operations, pathPolicy, fingerprints, leases, recycleBin, versions, permissions,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable(),
+                executorProvider == null ? null : executorProvider.getIfAvailable());
+    }
+
+    private FileOperationService(BookRepository books, LibraryRootRepository roots, UserRepository users,
+                                 FileOperationRepository operations, PathPolicy pathPolicy,
+                                 FileFingerprints fingerprints, FileLeaseRepository leases,
+                                 RecycleBinRepository recycleBin, FileVersionRepository versions,
+                                 com.elexvx.humite.auth.RolePermissionService permissions,
+                                 HumiteMessages messages,
+                                 FileTransactionExecutor executor) {
         this.permissions = permissions;
         this.books = books;
         this.roots = roots;
@@ -60,6 +99,8 @@ public class FileOperationService {
         this.leases = leases;
         this.recycleBin = recycleBin;
         this.versions = versions;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+        this.executor = executor;
     }
 
     public Preview previewTitleRename(BookFile file, String titleStem, Principal principal) {
@@ -75,19 +116,19 @@ public class FileOperationService {
         var actor = users.findByUsername(principal.getName()).orElseThrow();
         requirePermission(principal, input.type());
         if (input.type() == FileOperationType.PURGE && actor.role() != UserRole.OWNER) {
-            throw ApiException.forbidden("OWNER_REQUIRED", "只有站点所有者可以永久清理文件。");
+            throw ApiException.localizedForbidden("OWNER_REQUIRED", "error.file_op.owner_required");
         }
         if (input.recycleBinEntryId() != null) return previewRecycle(input, actor.id());
         if (input.type() == FileOperationType.RESTORE || input.type() == FileOperationType.PURGE) {
-            throw invalid("PREVIEW_TARGET_REQUIRED", "恢复或永久清理必须指定回收站记录。");
+            throw invalid("PREVIEW_TARGET_REQUIRED", "error.file_op.preview_target_required");
         }
-        if (input.bookFileId() == null) throw invalid("BOOK_FILE_REQUIRED", "文件操作必须指定书籍文件。");
+        if (input.bookFileId() == null) throw invalid("BOOK_FILE_REQUIRED", "error.file_op.book_file_required");
         BookFile file = books.findFile(input.bookFileId()).or(() -> books.findPreferredFile(input.bookFileId()))
-                .orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不存在。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.file_op.book_file_not_found"));
         LibraryRoot sourceRoot = roots.findById(file.libraryRootId()).orElseThrow();
         LibraryRoot targetRoot = input.type() == FileOperationType.RENAME || input.targetRootId() == null
                 ? sourceRoot : roots.findById(input.targetRootId())
-                .orElseThrow(() -> ApiException.notFound("TARGET_ROOT_NOT_FOUND", "目标书库不存在。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("TARGET_ROOT_NOT_FOUND", "error.file_op.target_root_not_found"));
         String targetRelative = input.targetPath();
         if (input.type() == FileOperationType.MOVE && input.targetRootId() == null && targetRelative != null) {
             int slash = targetRelative.indexOf('/');
@@ -106,18 +147,24 @@ public class FileOperationService {
         String targetDisplay = null;
         long requiredBytes = 0;
         try {
-            if (literalTitle) pathPolicy.requireNoSymbolicLinks(rootPath(sourceRoot), file.relativePath());
+            if (literalTitle || input.type() == FileOperationType.RENAME) {
+                pathPolicy.requireNoSymbolicLinks(rootPath(sourceRoot), file.relativePath());
+            }
             Path source = pathPolicy.resolveExisting(rootPath(sourceRoot), file.relativePath());
             String actualFingerprint = fingerprints.sha256(source);
             if (!actualFingerprint.equals(input.expectedFingerprint()) || !actualFingerprint.equals(file.fingerprint())) {
-                conflicts.add(new FileConflict("SOURCE_CHANGED", "文件已被外部修改，请重新扫描或刷新后再试。", sourceDisplay));
+                conflicts.add(new FileConflict("SOURCE_CHANGED", messages.get("file_op.conflict.source_changed"), sourceDisplay));
             }
-            if (!sourceRoot.canWrite()) conflicts.add(new FileConflict("ROOT_READ_ONLY", "源书库当前为只读。", sourceRoot.name()));
-            if (leases.hasActiveReadLease(file.id())) warnings.add("这本书正在被阅读；Worker 会等待读取租约释放，超时后安全失败。");
+            if (!sourceRoot.canWrite()) {
+                conflicts.add(new FileConflict("ROOT_READ_ONLY", messages.get("file_op.conflict.source_root_read_only"), sourceRoot.name()));
+            }
+            if (leases.hasActiveReadLease(file.id())) {
+                warnings.add(messages.get("file_op.warning.active_read_lease"));
+            }
 
             if (input.type() == FileOperationType.RENAME || input.type() == FileOperationType.MOVE) {
                 if (targetRelative == null || targetRelative.isBlank()) {
-                    throw new ApiException(HttpStatus.BAD_REQUEST, "TARGET_REQUIRED", "重命名或移动必须指定目标路径。");
+                    throw ApiException.localizedBadRequest("TARGET_REQUIRED", "error.file_op.target_required");
                 }
                 targetRelative = input.type() == FileOperationType.RENAME
                         ? (literalTitle ? BookTitleFilename.inDirectory(file.relativePath(), targetRelative, file.format(), pathPolicy)
@@ -126,30 +173,32 @@ public class FileOperationService {
                 if (input.type() == FileOperationType.MOVE) ensureExtension(file, targetRelative);
                 Path target = pathPolicy.resolveTarget(rootPath(targetRoot), targetRelative);
                 targetDisplay = targetRoot.name() + "/" + targetRelative;
-                if (!targetRoot.canWrite()) conflicts.add(new FileConflict("ROOT_READ_ONLY", "目标书库当前为只读。", targetRoot.name()));
+                if (!targetRoot.canWrite()) {
+                    conflicts.add(new FileConflict("ROOT_READ_ONLY", messages.get("file_op.conflict.target_root_read_only"), targetRoot.name()));
+                }
                 if (pathPolicy.targetConflict(source, target)) {
-                    conflicts.add(new FileConflict("TARGET_EXISTS", "目标路径已有文件，Humite不会覆盖它。", targetDisplay));
+                    conflicts.add(new FileConflict("TARGET_EXISTS", messages.get("file_op.conflict.target_exists"), targetDisplay));
                 }
                 if (!targetRoot.id().equals(sourceRoot.id())) {
                     requiredBytes = file.sizeBytes();
                     FileStore store = Files.getFileStore(rootPath(targetRoot));
                     if (store.getUsableSpace() < requiredBytes + 64L * 1024 * 1024) {
-                        conflicts.add(new FileConflict("INSUFFICIENT_SPACE", "目标书库剩余空间不足。", targetRoot.name()));
+                        conflicts.add(new FileConflict("INSUFFICIENT_SPACE", messages.get("file_op.conflict.insufficient_space"), targetRoot.name()));
                     }
-                    warnings.add("跨书库移动会先复制到暂存区、刷盘、校验 SHA-256，再把源文件移入回收站。");
+                    warnings.add(messages.get("file_op.warning.cross_root_move"));
                 }
             }
-            if (input.type() == FileOperationType.TRASH) warnings.add("原文件将移入 .humite-trash 并保留 30 天；阅读记录和笔记不会删除。");
+            if (input.type() == FileOperationType.TRASH) warnings.add(messages.get("file_op.warning.trash"));
             if (input.type() == FileOperationType.WRITE_METADATA) {
                 if (file.encrypted() || file.drmProtected() || file.digitallySigned()) {
-                    conflicts.add(new FileConflict("WRITEBACK_PROTECTED", "加密、DRM 或带数字签名的文件禁止写回。", sourceDisplay));
+                    conflicts.add(new FileConflict("WRITEBACK_PROTECTED", messages.get("file_op.conflict.writeback_protected"), sourceDisplay));
                 }
-                warnings.add("写回前会保存当前文件版本，可在保留期内预览并恢复。");
+                warnings.add(messages.get("file_op.warning.write_metadata"));
             }
         } catch (ApiException exception) {
             throw exception;
         } catch (IOException exception) {
-            conflicts.add(new FileConflict("ROOT_OFFLINE", "无法访问 NAS 文件：" + exception.getMessage(), sourceDisplay));
+            conflicts.add(new FileConflict("ROOT_OFFLINE", messages.get("file_op.conflict.root_offline", exception.getMessage()), sourceDisplay));
         }
 
         return operations.savePreview(actor.id(), input.type(), file.id(), sourceRoot.id(), targetRoot.id(), sourceDisplay,
@@ -160,7 +209,7 @@ public class FileOperationService {
     // Idempotency keys are actor-scoped and bound to the same preview and fingerprint, not reusable for another request.
     public Operation execute(ExecuteRequest input, String idempotencyKey, Principal principal) {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 160) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "必须提供有效的幂等键。");
+            throw ApiException.localizedBadRequest("IDEMPOTENCY_KEY_REQUIRED", "error.file_op.idempotency_key_required");
         }
         var actor = users.findByUsername(principal.getName()).orElseThrow();
         var existing = operations.findIdempotency(actor.id(), idempotencyKey);
@@ -170,33 +219,49 @@ public class FileOperationService {
             return existing.get().operation();
         }
         var preview = operations.findPreview(input.previewToken())
-                .orElseThrow(() -> ApiException.notFound("PREVIEW_NOT_FOUND", "预览不存在或已被使用。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("PREVIEW_NOT_FOUND", "error.file_op.preview_not_found"));
         requirePermission(principal, preview.type());
-        if (!preview.requestedBy().equals(actor.id())) throw ApiException.forbidden("PREVIEW_OWNER_MISMATCH", "不能执行其他用户的预览。");
-        if (preview.expiresAt().isBefore(OffsetDateTime.now())) throw ApiException.conflict("PREVIEW_EXPIRED", "预览已过期，请重新检查。");
-        if (!"[]".equals(preview.conflictsJson())) throw ApiException.conflict("PREVIEW_HAS_CONFLICTS", "预览仍有冲突，不能执行。");
-        if (!preview.expectedFingerprint().equals(input.expectedFingerprint())) throw ApiException.conflict("FINGERPRINT_MISMATCH", "提交的文件指纹与预览不一致。");
+        if (!preview.requestedBy().equals(actor.id())) {
+            throw ApiException.localizedForbidden("PREVIEW_OWNER_MISMATCH", "error.file_op.preview_owner_mismatch");
+        }
+        if (preview.expiresAt().isBefore(OffsetDateTime.now())) {
+            throw ApiException.localizedConflict("PREVIEW_EXPIRED", "error.file_op.preview_expired");
+        }
+        if (!"[]".equals(preview.conflictsJson())) {
+            throw ApiException.localizedConflict("PREVIEW_HAS_CONFLICTS", "error.file_op.preview_has_conflicts");
+        }
+        if (!preview.expectedFingerprint().equals(input.expectedFingerprint())) {
+            throw ApiException.localizedConflict("FINGERPRINT_MISMATCH", "error.file_op.fingerprint_mismatch");
+        }
 
         try {
             // 预览和提交之间存在时间窗口，提交前必须重读源文件指纹。
             // Preview and submission are separated in time, so reread the source fingerprint before queuing.
             String actual = fingerprints.sha256(previewSource(preview));
-            if (!actual.equals(preview.expectedFingerprint())) throw ApiException.conflict("SOURCE_CHANGED", "预览后文件又被修改，请重新预览。");
+            if (!actual.equals(preview.expectedFingerprint())) {
+                throw ApiException.localizedConflict("SOURCE_CHANGED", "error.file_op.source_changed_after_preview");
+            }
         } catch (IOException exception) {
-            throw ApiException.conflict("SOURCE_UNAVAILABLE", "执行前无法读取源文件。");
+            throw ApiException.localizedConflict("SOURCE_UNAVAILABLE", "error.file_op.source_unavailable");
         }
         Operation operation;
         try {
             operation = operations.create(actor.id(), idempotencyKey, preview);
         } catch (FileOperationRepository.BookFileBusyException exception) {
-            throw ApiException.conflict("BOOK_FILE_BUSY", "这份文件正在执行其他任务，请等待完成后重新预览。");
+            throw ApiException.localizedConflict("BOOK_FILE_BUSY", "error.file_op.book_file_busy");
         } catch (DataIntegrityViolationException exception) {
             var concurrent = operations.findIdempotency(actor.id(), idempotencyKey).orElseThrow(() -> exception);
             if (!Objects.equals(concurrent.previewToken(), input.previewToken())
                     || !Objects.equals(concurrent.expectedFingerprint(), input.expectedFingerprint())) {
-                throw ApiException.conflict("IDEMPOTENCY_KEY_REUSED", "同一幂等键不能用于不同的文件操作请求。");
+                throw ApiException.localizedConflict("IDEMPOTENCY_KEY_REUSED", "error.file_op.idempotency_key_reused");
             }
             return concurrent.operation();
+        }
+        if (preview.type() == FileOperationType.RENAME && executor != null) {
+            var execution = operations.claim(operation.id()).orElseThrow(() ->
+                    ApiException.localizedConflict("BOOK_FILE_BUSY", "error.file_op.book_file_busy"));
+            executor.execute(execution);
+            return operations.find(operation.id()).orElse(operation);
         }
         return operation;
     }
@@ -209,21 +274,22 @@ public class FileOperationService {
             requirePermission(principal, existing.get().type());
             requireSameRequest(existing.get(), input);
             if (!Objects.equals(existing.get().recycleBinEntryId(), entryId) || existing.get().type() != type) {
-                throw ApiException.conflict("IDEMPOTENCY_KEY_REUSED", "同一幂等键不能用于不同的回收站操作。");
+                throw ApiException.localizedConflict("IDEMPOTENCY_KEY_REUSED", "error.file_op.idempotency_key_reused_recycle");
             }
             return existing.get().operation();
         }
         var preview = operations.findPreview(input.previewToken())
-                .orElseThrow(() -> ApiException.notFound("PREVIEW_NOT_FOUND", "预览不存在或已被使用。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("PREVIEW_NOT_FOUND", "error.file_op.preview_not_found"));
         if (preview.recycleBinEntryId() == null || !preview.recycleBinEntryId().equals(entryId) || preview.type() != type) {
-            throw ApiException.conflict("PREVIEW_TARGET_MISMATCH", "预览与当前回收站操作不匹配。");
+            throw ApiException.localizedConflict("PREVIEW_TARGET_MISMATCH", "error.file_op.preview_target_mismatch_recycle");
         }
         return execute(input, idempotencyKey, principal);
     }
 
     public FileVersionList listVersions(UUID bookFileId, Principal principal) {
         permissions.require(principal, "settings.recycle.view");
-        books.findFile(bookFileId).orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不存在。"));
+        books.findFile(bookFileId)
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.file_op.book_file_not_found"));
         return new FileVersionList(versions.listForFile(bookFileId).stream()
                 .map(version -> new FileVersionView(version.id(), version.sourcePath(), version.fingerprint(),
                         version.sizeBytes(), version.reason(), version.createdAt(), version.expiresAt(), version.restoredAt()))
@@ -234,43 +300,43 @@ public class FileOperationService {
         permissions.require(principal, "settings.recycle.restore");
         var actor = users.findByUsername(principal.getName()).orElseThrow();
         var version = versions.find(versionId)
-                .orElseThrow(() -> ApiException.notFound("FILE_VERSION_NOT_FOUND", "文件版本不存在。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("FILE_VERSION_NOT_FOUND", "error.file_op.version_not_found"));
         if (!version.expiresAt().isAfter(OffsetDateTime.now())) {
-            throw ApiException.conflict("FILE_VERSION_EXPIRED", "文件版本已过期，不能恢复。");
+            throw ApiException.localizedConflict("FILE_VERSION_EXPIRED", "error.file_op.version_expired");
         }
         var file = books.findFile(version.bookFileId())
-                .orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不存在。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.file_op.book_file_not_found"));
         if (file.status() != com.elexvx.humite.catalog.BookFileStatus.AVAILABLE) {
-            throw ApiException.conflict("BOOK_FILE_UNAVAILABLE", "当前书籍文件不可恢复版本。");
+            throw ApiException.localizedConflict("BOOK_FILE_UNAVAILABLE", "error.file_op.book_file_unavailable_version");
         }
         String expectedVersionPrefix = ".humite-versions/" + file.id() + "/";
         if (!version.bookFileId().equals(file.id()) || !version.libraryRootId().equals(file.libraryRootId())
                 || !InternalPaths.startsWith(version.versionPath(), expectedVersionPrefix)) {
-            throw ApiException.conflict("VERSION_MISMATCH", "文件版本与当前书籍文件不匹配。");
+            throw ApiException.localizedConflict("VERSION_MISMATCH", "error.file_op.version_mismatch");
         }
 
         LibraryRoot root = roots.findById(file.libraryRootId()).orElseThrow();
         String display = root.name() + "/" + file.relativePath();
         List<FileConflict> conflicts = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
-        if (!root.canWrite()) conflicts.add(new FileConflict("ROOT_READ_ONLY", "书库当前为只读。", root.name()));
+        if (!root.canWrite()) conflicts.add(new FileConflict("ROOT_READ_ONLY", messages.get("file_op.conflict.root_read_only"), root.name()));
         try {
             pathPolicy.requireNoSymbolicLinks(rootPath(root), file.relativePath());
             Path current = pathPolicy.resolveExisting(rootPath(root), file.relativePath());
             String actual = fingerprints.sha256(current);
             if (!actual.equals(expectedFingerprint) || !actual.equals(file.fingerprint())) {
-                conflicts.add(new FileConflict("SOURCE_CHANGED", "当前文件已被外部修改，请刷新后重新预览。", display));
+                conflicts.add(new FileConflict("SOURCE_CHANGED", messages.get("file_op.conflict.version_source_changed"), display));
             }
             Path archived = resolveVersionFile(root, file.id(), version.versionPath());
             if (!fingerprints.sha256(archived).equals(version.fingerprint())) {
-                conflicts.add(new FileConflict("VERSION_CHANGED", "历史版本的文件指纹已变化，不能恢复。", version.sourcePath()));
+                conflicts.add(new FileConflict("VERSION_CHANGED", messages.get("file_op.conflict.version_changed"), version.sourcePath()));
             }
-            if (leases.hasActiveReadLease(file.id())) warnings.add("这本书正在被阅读；Worker 会等待读取租约释放，超时后安全失败。");
-            warnings.add("恢复会用所选版本覆盖当前文件，并把当前文件另存为可恢复版本。");
+            if (leases.hasActiveReadLease(file.id())) warnings.add(messages.get("file_op.warning.active_read_lease"));
+            warnings.add(messages.get("file_op.warning.version_restore"));
         } catch (ApiException exception) {
             throw exception;
         } catch (IOException exception) {
-            conflicts.add(new FileConflict("VERSION_UNAVAILABLE", "无法读取当前文件或历史版本。", display));
+            conflicts.add(new FileConflict("VERSION_UNAVAILABLE", messages.get("file_op.conflict.version_unavailable"), display));
         }
 
         return operations.savePreview(actor.id(), FileOperationType.RESTORE, file.id(), root.id(), root.id(),
@@ -279,7 +345,7 @@ public class FileOperationService {
 
     public Operation executeForVersion(UUID versionId, ExecuteRequest input, String idempotencyKey, Principal principal) {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 160) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "必须提供有效的幂等键。");
+            throw ApiException.localizedBadRequest("IDEMPOTENCY_KEY_REQUIRED", "error.file_op.idempotency_key_required");
         }
         var actor = users.findByUsername(principal.getName()).orElseThrow();
         var existing = operations.findIdempotency(actor.id(), idempotencyKey);
@@ -288,14 +354,14 @@ public class FileOperationService {
             requireSameRequest(existing.get(), input);
             if (existing.get().type() != FileOperationType.RESTORE
                     || !Objects.equals(existing.get().fileVersionId(), versionId)) {
-                throw ApiException.conflict("IDEMPOTENCY_KEY_REUSED", "同一幂等键不能用于不同的文件版本恢复请求。");
+                throw ApiException.localizedConflict("IDEMPOTENCY_KEY_REUSED", "error.file_op.idempotency_key_reused_version");
             }
             return existing.get().operation();
         }
         var preview = operations.findPreview(input.previewToken())
-                .orElseThrow(() -> ApiException.notFound("PREVIEW_NOT_FOUND", "预览不存在或已被使用。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("PREVIEW_NOT_FOUND", "error.file_op.preview_not_found"));
         if (preview.type() != FileOperationType.RESTORE || !Objects.equals(preview.fileVersionId(), versionId)) {
-            throw ApiException.conflict("PREVIEW_TARGET_MISMATCH", "预览与当前文件版本恢复操作不匹配。");
+            throw ApiException.localizedConflict("PREVIEW_TARGET_MISMATCH", "error.file_op.preview_target_mismatch_version");
         }
         return execute(input, idempotencyKey, principal);
     }
@@ -308,24 +374,26 @@ public class FileOperationService {
             default -> "library.files";
         });
         if (type == FileOperationType.MOVE) {
-            throw ApiException.forbidden("BOOK_MOVE_DISABLED", "暂不支持移动书籍。");
+            throw ApiException.localizedForbidden("BOOK_MOVE_DISABLED", "error.file_op.move_disabled");
         }
     }
 
     private void requireSameRequest(FileOperationRepository.IdempotencyRecord existing, ExecuteRequest input) {
         if (!Objects.equals(existing.previewToken(), input.previewToken())
                 || !Objects.equals(existing.expectedFingerprint(), input.expectedFingerprint())) {
-            throw ApiException.conflict("IDEMPOTENCY_KEY_REUSED", "同一幂等键不能用于不同的文件操作请求。");
+            throw ApiException.localizedConflict("IDEMPOTENCY_KEY_REUSED", "error.file_op.idempotency_key_reused");
         }
     }
 
     private Preview previewRecycle(PreviewRequest input, UUID actorId) {
         if (input.type() != FileOperationType.RESTORE && input.type() != FileOperationType.PURGE) {
-            throw invalid("RECYCLE_OPERATION_INVALID", "回收记录只支持恢复或永久清理。");
+            throw invalid("RECYCLE_OPERATION_INVALID", "error.file_op.recycle_operation_invalid");
         }
         var entry = recycleBin.find(input.recycleBinEntryId())
-                .orElseThrow(() -> ApiException.notFound("RECYCLE_ENTRY_NOT_FOUND", "回收记录不存在。"));
-        if (!entry.active()) throw ApiException.conflict("RECYCLE_ENTRY_INACTIVE", "文件已经恢复或永久清理。");
+                .orElseThrow(() -> ApiException.localizedNotFound("RECYCLE_ENTRY_NOT_FOUND", "error.file_op.recycle_entry_not_found"));
+        if (!entry.active()) {
+            throw ApiException.localizedConflict("RECYCLE_ENTRY_INACTIVE", "error.file_op.recycle_entry_inactive");
+        }
         var file = books.findFile(entry.bookFileId()).orElseThrow();
         var root = roots.findById(entry.libraryRootId()).orElseThrow();
         List<FileConflict> conflicts = new ArrayList<>();
@@ -336,23 +404,23 @@ public class FileOperationService {
             Path source = internalExisting(root, entry.trashPath());
             String actual = fingerprints.sha256(source);
             if (!actual.equals(entry.fingerprint()) || !actual.equals(input.expectedFingerprint())) {
-                conflicts.add(new FileConflict("SOURCE_CHANGED", "回收站文件已被外部修改，不能继续。", sourceDisplay));
+                conflicts.add(new FileConflict("SOURCE_CHANGED", messages.get("file_op.conflict.recycle_source_changed"), sourceDisplay));
             }
-            if (!root.canWrite()) conflicts.add(new FileConflict("ROOT_READ_ONLY", "书库当前为只读。", root.name()));
-            if (leases.hasActiveReadLease(file.id())) warnings.add("这本书正在被阅读；Worker 会等待读取租约释放，超时后安全失败。");
+            if (!root.canWrite()) conflicts.add(new FileConflict("ROOT_READ_ONLY", messages.get("file_op.conflict.root_read_only"), root.name()));
+            if (leases.hasActiveReadLease(file.id())) warnings.add(messages.get("file_op.warning.active_read_lease"));
             if (input.type() == FileOperationType.RESTORE) {
                 Path target = pathPolicy.resolveTarget(rootPath(root), entry.originalPath());
                 if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) || pathPolicy.hasCaseInsensitiveConflict(target)) {
-                    conflicts.add(new FileConflict("TARGET_EXISTS", "原路径已有新文件，Humite不会覆盖它。", targetDisplay));
+                    conflicts.add(new FileConflict("TARGET_EXISTS", messages.get("file_op.conflict.recycle_target_exists"), targetDisplay));
                 }
-                warnings.add("恢复会把文件移回原路径；阅读记录和笔记保持不变。");
+                warnings.add(messages.get("file_op.warning.recycle_restore"));
             } else {
-                warnings.add("永久清理会从 NAS 删除回收文件，且无法通过Humite恢复。");
+                warnings.add(messages.get("file_op.warning.recycle_purge"));
             }
         } catch (ApiException exception) {
             throw exception;
         } catch (IOException exception) {
-            conflicts.add(new FileConflict("ROOT_OFFLINE", "无法访问 NAS 文件：" + exception.getMessage(), sourceDisplay));
+            conflicts.add(new FileConflict("ROOT_OFFLINE", messages.get("file_op.conflict.root_offline", exception.getMessage()), sourceDisplay));
         }
         return operations.savePreview(actorId, input.type(), file.id(), root.id(), root.id(), sourceDisplay,
                 targetDisplay, input.expectedFingerprint(), 0, conflicts, warnings, entry.id(), null);
@@ -362,8 +430,10 @@ public class FileOperationService {
         var root = roots.findById(preview.sourceRootId()).orElseThrow();
         if (preview.recycleBinEntryId() != null) {
             var entry = recycleBin.find(preview.recycleBinEntryId())
-                    .orElseThrow(() -> ApiException.notFound("RECYCLE_ENTRY_NOT_FOUND", "回收记录不存在。"));
-            if (!entry.active()) throw ApiException.conflict("RECYCLE_ENTRY_INACTIVE", "文件已经恢复或永久清理。");
+                    .orElseThrow(() -> ApiException.localizedNotFound("RECYCLE_ENTRY_NOT_FOUND", "error.file_op.recycle_entry_not_found"));
+            if (!entry.active()) {
+                throw ApiException.localizedConflict("RECYCLE_ENTRY_INACTIVE", "error.file_op.recycle_entry_inactive");
+            }
             return internalExisting(root, entry.trashPath());
         }
         var file = books.findFile(preview.bookFileId()).orElseThrow();
@@ -374,39 +444,41 @@ public class FileOperationService {
         Path canonicalRoot = rootPath(root).toRealPath();
         Path candidate = canonicalRoot.resolve(relative).normalize();
         if (!candidate.startsWith(canonicalRoot) || Files.isSymbolicLink(candidate)) {
-            throw invalid("UNSAFE_INTERNAL_PATH", "内部文件路径越过书库边界。");
+            throw invalid("UNSAFE_INTERNAL_PATH", "error.file_op.unsafe_internal_path");
         }
         Path real = candidate.toRealPath();
-        if (!real.startsWith(canonicalRoot)) throw invalid("UNSAFE_INTERNAL_PATH", "内部文件路径越过书库边界。");
+        if (!real.startsWith(canonicalRoot)) throw invalid("UNSAFE_INTERNAL_PATH", "error.file_op.unsafe_internal_path");
         return real;
     }
 
     private Path resolveVersionFile(LibraryRoot root, UUID fileId, String relative) throws IOException {
         String expectedPrefix = ".humite-versions/" + fileId + "/";
         if (!InternalPaths.startsWith(relative, expectedPrefix)) {
-            throw invalid("UNSAFE_VERSION_PATH", "历史版本路径不安全。");
+            throw invalid("UNSAFE_VERSION_PATH", "error.file_op.unsafe_version_path");
         }
         Path relativePath = Path.of(relative).normalize();
         if (relativePath.isAbsolute() || relativePath.startsWith("..")
                 || !relativePath.toString().replace('\\', '/').equals(relative)) {
-            throw invalid("UNSAFE_VERSION_PATH", "历史版本路径不安全。");
+            throw invalid("UNSAFE_VERSION_PATH", "error.file_op.unsafe_version_path");
         }
         Path canonicalRoot = rootPath(root).toRealPath();
         Path candidate = canonicalRoot.resolve(relativePath).normalize();
-        if (!candidate.startsWith(canonicalRoot)) throw invalid("UNSAFE_VERSION_PATH", "历史版本路径越过书库边界。");
+        if (!candidate.startsWith(canonicalRoot)) throw invalid("UNSAFE_VERSION_PATH", "error.file_op.version_path_outside_root");
         Path segment = canonicalRoot;
         for (Path part : relativePath) {
             segment = segment.resolve(part);
-            if (Files.isSymbolicLink(segment)) throw invalid("UNSAFE_VERSION_PATH", "历史版本路径不能包含软链接。");
+            if (Files.isSymbolicLink(segment)) throw invalid("UNSAFE_VERSION_PATH", "error.file_op.version_path_symlink");
         }
-        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) throw new IOException("历史版本文件不存在");
+        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException(messages.get("error.file_op.version_file_missing"));
+        }
         Path real = candidate.toRealPath();
-        if (!real.startsWith(canonicalRoot)) throw invalid("UNSAFE_VERSION_PATH", "历史版本路径越过书库边界。");
+        if (!real.startsWith(canonicalRoot)) throw invalid("UNSAFE_VERSION_PATH", "error.file_op.version_path_outside_root");
         return real;
     }
 
-    private ApiException invalid(String code, String message) {
-        return new ApiException(HttpStatus.BAD_REQUEST, code, message);
+    private ApiException invalid(String code, String messageKey, Object... args) {
+        return ApiException.localized(HttpStatus.BAD_REQUEST, code, messageKey, args);
     }
 
     private Path rootPath(LibraryRoot root) {
@@ -416,7 +488,8 @@ public class FileOperationService {
     private void ensureExtension(BookFile file, String targetRelative) {
         String expected = "." + file.format().name().toLowerCase(Locale.ROOT);
         if (!targetRelative.toLowerCase(Locale.ROOT).endsWith(expected)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "FORMAT_EXTENSION_MISMATCH", "目标文件扩展名必须保持为 " + expected + "。");
+            throw ApiException.localizedBadRequest(
+                    "FORMAT_EXTENSION_MISMATCH", "error.file_op.format_extension_mismatch", expected);
         }
     }
 }

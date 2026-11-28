@@ -30,20 +30,24 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { DEFAULT_SITE_SETTINGS } from "../api/client";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 import { MobileBottomNav, type MobileBottomNavItem } from "./MobileBottomNav";
+import { SiteLanguageMenu } from "./SiteLanguageMenu";
 import { SiteThemeMenu } from "./SiteThemeMenu";
 import { useOrdinaryPageScale } from "../theme/useOrdinaryPageScale";
-import { articlesNavigationSections, libraryNavigationSections, notesNavigationSections } from "./app-navigation-sections";
+import {
+  getArticlesNavigationSections,
+  getLibraryNavigationSections,
+  getNotesNavigationSections,
+} from "./app-navigation-sections";
 import { useVaultNavigationStatus } from "../features/vault/use-vault-navigation-status";
-
-const navigation = [
-  { label: "藏书楼", path: "/library", icon: <LibraryBooksOutlined /> },
-  { label: "发现", path: "/discover", icon: <CategoryOutlined /> },
-  { label: "文章", path: "/articles", icon: <NotesOutlined /> },
-  { label: "阅读笔记", path: "/annotations", icon: <NotesOutlined /> },
-  { label: "加密书库", path: "/vault", icon: <LockOutlined /> },
-];
+import {
+  isSystemUpdateBannerVisible,
+  useLocalDismissedUpdateTag,
+  useSystemUpdateStatusQuery,
+} from "../features/updates/useSystemUpdates";
+import { AdminUpdateBanner } from "./AdminUpdateBanner";
 
 const headerControlSx = {
   display: "inline-flex",
@@ -69,29 +73,46 @@ const mobileLibraryHubPaths = new Set(["/library", "/library/overview", "/knowle
 const mobileNotesHubPaths = new Set(["/annotations", "/annotations/books", "/annotations/articles"]);
 
 export function AppShell({ children }: PropsWithChildren) {
+  const { locale, t } = useI18n();
   const siteQuery = useSiteSettingsQuery();
   const site = siteQuery.data ?? DEFAULT_SITE_SETTINGS;
   const { user, logout } = useAuth();
   const { canVisit } = usePermissions();
   const vaultEnabled = useVaultNavigationStatus(user?.id, Boolean(user && canVisit("/vault")));
-  const [logoutError, setLogoutError] = useState("");
+  const updateStatusQuery = useSystemUpdateStatusQuery();
+  const { localDismissedTag } = useLocalDismissedUpdateTag(user?.id);
+  const hasUpdateBadge = isSystemUpdateBannerVisible(
+    updateStatusQuery.data,
+    updateStatusQuery.canView,
+    localDismissedTag,
+  );
+  const [shellError, setShellError] = useState("");
   const location = useLocation();
   const navigate = useNavigate();
 
   const [libraryMenuOpen, setLibraryMenuOpen] = useState(false);
   const [notesMenuOpen, setNotesMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const librarySections = libraryNavigationSections
+
+  const navigation = [
+    { label: t("nav.top.library"), path: "/library", icon: <LibraryBooksOutlined /> },
+    { label: t("nav.top.articles"), path: "/articles", icon: <NotesOutlined /> },
+    { label: t("nav.top.discover"), path: "/discover", icon: <CategoryOutlined /> },
+    { label: t("nav.top.notes"), path: "/annotations", icon: <NotesOutlined /> },
+    { label: t("nav.top.vault"), path: "/vault", icon: <LockOutlined /> },
+  ];
+
+  const librarySections = getLibraryNavigationSections(locale)
     .filter(item => (!item.requiresUser || user)
       && (item.path !== "/virtual-library" || (siteQuery.isSuccess && site.virtualLibraryEnabled)))
     .filter(item => canVisit(item.path));
-  const notesSections = notesNavigationSections.filter(item => canVisit(item.path));
-  const articlesSections = articlesNavigationSections.filter(item => canVisit(item.path));
+  const notesSections = getNotesNavigationSections(locale).filter(item => canVisit(item.path));
+  const articlesSections = getArticlesNavigationSections(locale).filter(item => canVisit(item.path));
   const libraryNavigation = (user ? navigation : navigation.filter(item => item.path === "/library" || item.path === "/discover"))
     .filter(item => item.path !== "/vault" || vaultEnabled)
     .filter(item => canVisit(item.path) || (item.path === "/articles" && articlesSections.length > 0)
       || (item.path === "/annotations" && notesSections.length > 0));
-  const searchLabel = "搜索书籍、文章、笔记、书单";
+  const searchLabel = t("nav.search.placeholder");
   const searchableLibrary = canVisit("/search");
   const isMobile = useIsMobileViewport();
   const isImmersiveRoute = /^\/reader\/[^/]+/.test(location.pathname)
@@ -122,31 +143,31 @@ export function AppShell({ children }: PropsWithChildren) {
 
     if (canVisit("/library")) {
       bottomNavItems.push({
-        label: "藏书",
+        label: t("nav.mobile.library"),
         path: "/library",
         icon: <AutoStoriesOutlined />,
         active: isActivePath("/library") && (!showDedicated3dTab || location.pathname !== "/virtual-library"),
       });
     }
-    if (showDiscoverBottomTab) {
-      bottomNavItems.push({
-        label: "发现",
-        path: "/discover",
-        icon: <CategoryOutlined />,
-        active: isActivePath("/discover"),
-      });
-    }
     if (user && articlesDestination) {
       bottomNavItems.push({
-        label: "文章",
+        label: t("nav.mobile.articles"),
         path: articlesDestination,
         icon: <DescriptionOutlined />,
         active: isActivePath("/articles"),
       });
     }
+    if (showDiscoverBottomTab) {
+      bottomNavItems.push({
+        label: t("nav.mobile.discover"),
+        path: "/discover",
+        icon: <CategoryOutlined />,
+        active: isActivePath("/discover"),
+      });
+    }
     if (user && notesDestination) {
       bottomNavItems.push({
-        label: "笔记",
+        label: t("nav.mobile.notes"),
         path: notesDestination,
         icon: <EditNoteRounded />,
         active: isActivePath("/annotations"),
@@ -154,28 +175,29 @@ export function AppShell({ children }: PropsWithChildren) {
     }
     if (showVaultBottomTab) {
       bottomNavItems.push({
-        label: "加密库",
+        label: t("nav.mobile.vault"),
         path: "/vault",
         icon: <LockOutlined />,
         active: isActivePath("/vault"),
       });
     } else if (showSettingsBottomTab) {
       bottomNavItems.push({
-        label: "设置",
+        label: t("nav.mobile.settings"),
         path: "/settings",
         icon: <SettingsOutlined />,
         active: location.pathname.startsWith("/settings"),
+        badge: hasUpdateBadge,
       });
     } else if (showDedicated3dTab) {
       bottomNavItems.push({
-        label: "3D",
+        label: t("nav.mobile.threeD"),
         path: "/virtual-library",
         icon: <ThreeDRotationOutlined />,
         active: location.pathname === "/virtual-library",
       });
     } else if (user) {
       bottomNavItems.push({
-        label: "我的",
+        label: t("nav.mobile.profile"),
         path: "/profile",
         icon: <HomeOutlined />,
         active: location.pathname === "/profile",
@@ -192,13 +214,13 @@ export function AppShell({ children }: PropsWithChildren) {
   if (isMobile && !isImmersiveRoute) {
     if (mobileLibraryHubPaths.has(location.pathname)) {
       const items = [
-        ...(canVisit("/library") ? [{ label: "全部藏书", path: "/library" }] : []),
+        ...(canVisit("/library") ? [{ label: t("nav.librarySub.allBooks"), path: "/library" }] : []),
         ...librarySections.map(({ label, path }) => ({ label, path })),
       ];
       mobileSectionTabs = items.map(item => ({ ...item, active: location.pathname === item.path }));
     } else if (mobileNotesHubPaths.has(location.pathname)) {
       const items = [
-        ...(canVisit("/annotations") ? [{ label: "全部笔记", path: "/annotations" }] : []),
+        ...(canVisit("/annotations") ? [{ label: t("nav.notesSub.allNotes"), path: "/annotations" }] : []),
         ...notesSections.map(({ label, path }) => ({ label, path })),
       ];
       mobileSectionTabs = items.map(item => ({ ...item, active: location.pathname === item.path }));
@@ -271,7 +293,7 @@ export function AppShell({ children }: PropsWithChildren) {
             : `${tokens.layout.navHeight}px`,
       }}
     >
-      {logoutError && <Alert severity="error" onClose={() => setLogoutError("")}>{logoutError}</Alert>}
+      {shellError && <Alert severity="error" onClose={() => setShellError("")}>{shellError}</Alert>}
       {!(isMobile && isImmersiveRoute) && (
         <AppBar
           className="bk-top-nav"
@@ -282,7 +304,7 @@ export function AppShell({ children }: PropsWithChildren) {
         >
           <Toolbar
             component="nav"
-            aria-label="全站导航"
+            aria-label={t("nav.ariaLabel")}
             className="bk-top-nav-inner"
             sx={{
               position: "relative",
@@ -342,7 +364,7 @@ export function AppShell({ children }: PropsWithChildren) {
                     component="button"
                     type="button"
                     className="bk-top-nav-control"
-                    aria-label="展开搜索"
+                    aria-label={t("nav.search.openAriaLabel")}
                     aria-expanded={searchExpanded}
                     aria-controls="global-navigation-search-panel"
                     onClick={() => setSearchExpanded(true)}
@@ -400,7 +422,7 @@ export function AppShell({ children }: PropsWithChildren) {
                                 <Box
                                   component="button"
                                   type="button"
-                                  aria-label="关闭搜索"
+                                  aria-label={t("nav.search.closeAriaLabel")}
                                   onMouseDown={(event: MouseEvent<HTMLButtonElement>) => event.preventDefault()}
                                   onClick={(event: MouseEvent<HTMLButtonElement>) => {
                                     event.stopPropagation();
@@ -434,6 +456,7 @@ export function AppShell({ children }: PropsWithChildren) {
                 </Box>
               )}
               <SiteThemeMenu sx={headerControlSx} />
+              <SiteLanguageMenu sx={headerControlSx} onError={setShellError} />
               {user ? (
                 <Dropdown
                   open={accountMenuOpen}
@@ -444,18 +467,30 @@ export function AppShell({ children }: PropsWithChildren) {
                     items: [
                       { key: "account", label: user.displayName, disabled: true },
                       { type: "divider" },
-                      { key: "/profile", label: "个人信息" },
-                      ...(isMobile && hasVaultAccess && !showVaultBottomTab ? [{ key: "/vault", label: "加密书库" }] : []),
-                      ...(canVisit("/settings") && !(isMobile && showSettingsBottomTab) ? [{ key: "/settings", label: "管理设置" }] : []),
+                      { key: "/profile", label: t("nav.account.profile") },
+                      ...(isMobile && hasVaultAccess && !showVaultBottomTab ? [{ key: "/vault", label: t("nav.account.vault") }] : []),
+                      ...(canVisit("/settings") && !(isMobile && showSettingsBottomTab)
+                        ? [{
+                          key: "/settings",
+                          label: hasUpdateBadge
+                            ? (
+                              <span className="bk-nav-settings-label">
+                                <span>{t("nav.account.settings")}</span>
+                                <span aria-hidden="true" className="bk-update-dot" />
+                              </span>
+                            )
+                            : t("nav.account.settings"),
+                        }]
+                        : []),
                       { type: "divider" },
-                      { key: "logout", label: "退出登录" },
+                      { key: "logout", label: t("nav.account.logout") },
                     ],
                     onClick: async ({ key }) => {
                       setAccountMenuOpen(false);
                       if (key === "logout") {
-                        setLogoutError("");
+                        setShellError("");
                         try { await logout(); navigate("/login"); }
-                        catch (reason) { setLogoutError(reason instanceof Error ? reason.message : "退出失败，请重试。"); }
+                        catch (reason) { setShellError(reason instanceof Error && reason.message ? reason.message : t("nav.account.logoutFailed")); }
                       } else {
                         navigate(key);
                       }
@@ -466,7 +501,7 @@ export function AppShell({ children }: PropsWithChildren) {
                     component="button"
                     type="button"
                     className="bk-account-trigger bk-top-nav-control"
-                    aria-label="账户菜单"
+                    aria-label={t("nav.account.menuAriaLabel")}
                     aria-haspopup="menu"
                     aria-expanded={accountMenuOpen}
                     sx={headerControlSx}
@@ -477,13 +512,13 @@ export function AppShell({ children }: PropsWithChildren) {
                   </Box>
                 </Dropdown>
               ) : (
-                <Button color="inherit" onClick={() => navigate("/login")} sx={{ whiteSpace: "nowrap", px: 1.5, minWidth: tokens.layout.iconButtonSize, height: tokens.layout.iconButtonSize, minHeight: tokens.layout.iconButtonSize, flexShrink: 0 }}>登录</Button>
+                <Button color="inherit" onClick={() => navigate("/login")} sx={{ whiteSpace: "nowrap", px: 1.5, minWidth: tokens.layout.iconButtonSize, height: tokens.layout.iconButtonSize, minHeight: tokens.layout.iconButtonSize, flexShrink: 0 }}>{t("nav.account.login")}</Button>
               )}
             </Stack>
           </Toolbar>
 
           {hasMobileSubNav && (
-            <Box component="nav" aria-label="分区导航" className="bk-mobile-subnav">
+            <Box component="nav" aria-label={t("nav.mobileSubnavAriaLabel")} className="bk-mobile-subnav">
               {mobileSectionTabs.map((tab) => (
                 <NavLink
                   key={tab.path}
@@ -500,6 +535,7 @@ export function AppShell({ children }: PropsWithChildren) {
       )}
 
       <SiteMetadata />
+      {!isImmersiveRoute && <AdminUpdateBanner />}
       <Box component="main" className={isMobile && !isImmersiveRoute ? "bk-app-main bk-app-main--with-bottom-nav" : "bk-app-main"}>
         <PermissionBoundary>{children}</PermissionBoundary>
       </Box>

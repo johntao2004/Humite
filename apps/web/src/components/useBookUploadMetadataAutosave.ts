@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { BookMetadataDraft, BookUpload } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
 
 export type UploadMetadataSaveState = "saved" | "dirty" | "saving" | "error";
+type AutosaveErrorState = { kind: "raw"; message: string } | { kind: "fallback" } | null;
 
 export function useBookUploadMetadataAutosave(uploadId: string, enabled: boolean) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [state, setState] = useState<UploadMetadataSaveState>("saved");
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<AutosaveErrorState>(null);
   const version = useRef(0);
   const savedVersion = useRef(0);
   const latestDraft = useRef<BookMetadataDraft | null>(null);
@@ -21,10 +24,10 @@ export function useBookUploadMetadataAutosave(uploadId: string, enabled: boolean
 
   enabledRef.current = enabled;
 
-  const setSaveState = useCallback((next: UploadMetadataSaveState, reason = "") => {
+  const setSaveState = useCallback((next: UploadMetadataSaveState, nextError: AutosaveErrorState = null) => {
     if (!mounted.current) return;
     setState(next);
-    setError(reason);
+    setErrorState(nextError);
   }, []);
 
   const clearDebounce = useCallback(() => {
@@ -65,8 +68,7 @@ export function useBookUploadMetadataAutosave(uploadId: string, enabled: boolean
               // A failed older request must not prevent the newest draft from being saved.
               if (savingVersion < version.current) continue;
               keepaliveRequested.current = false;
-              const message = reason instanceof Error ? reason.message : "自动保存失败，请重试。";
-              setSaveState("error", message);
+              setSaveState("error", reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "fallback" });
               throw reason;
             }
           }
@@ -138,6 +140,12 @@ export function useBookUploadMetadataAutosave(uploadId: string, enabled: boolean
     if (!enabled) pause();
     else if (paused.current) resume();
   }, [enabled, pause, resume]);
+
+  const error = errorState?.kind === "raw"
+    ? errorState.message
+    : errorState?.kind === "fallback"
+      ? t("metadata.upload.review.autosaveFailed")
+      : "";
 
   return { state, error, schedule, flush, pause, resume, complete };
 }

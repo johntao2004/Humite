@@ -92,3 +92,31 @@ it("keeps zero records and sub-minute reading truthful", () => {
   expect(within(screen.getByLabelText("今日阅读时长")).getByText("0 分钟")).toBeInTheDocument();
   expect(within(screen.getByLabelText("本周阅读天数")).getByText("0 天")).toBeInTheDocument();
 });
+
+it("renders English durations, singular/plural days, comparisons, and weekdays when locale is en", () => {
+  expect(formatWeeklyComparison(0, 0, "en")).toBe("0% vs last week");
+  expect(formatWeeklyComparison(600, 0, "en")).toBe("100% vs last week");
+  expect(formatWeeklyComparison(900, 1_800, "en")).toBe("-50% vs last week");
+
+  const stats = {
+    weekStart: "2026-08-17",
+    weekEnd: "2026-08-23",
+    totalSeconds: 3_900,
+    previousWeekSeconds: 1_800,
+    days: [
+      { date: "2026-08-17", seconds: 20 },
+      { date: "2026-08-18", seconds: 1_200 },
+      { date: "2026-08-19", seconds: 0 },
+    ],
+  };
+  const { rerender } = render(<TestProviders locale="en"><ReadingStatsPanel loading={false} error={false} today="2026-08-20" stats={stats} /></TestProviders>);
+  expect(screen.getByText("Weekly Reading Time")).toBeInTheDocument();
+  expect(screen.getByText("1 hr 5 min")).toBeInTheDocument();
+  expect(screen.getByText("117% vs last week")).toBeInTheDocument();
+  expect(within(screen.getByLabelText("Active reading days this week")).getByText("2 days")).toBeInTheDocument();
+  expect(screen.getByText("Mon")).toBeInTheDocument();
+
+  rerender(<TestProviders locale="en"><ReadingStatsPanel loading={false} error={false} today="2026-08-20" stats={{ ...stats, days: [{ date: "2026-08-17", seconds: 20 }] }} /></TestProviders>);
+  expect(within(screen.getByLabelText("Active reading days this week")).getByText("1 day")).toBeInTheDocument();
+  expect(within(screen.getByLabelText("Weekly total duration")).getByText("1 hr 5 min")).toBeInTheDocument();
+});

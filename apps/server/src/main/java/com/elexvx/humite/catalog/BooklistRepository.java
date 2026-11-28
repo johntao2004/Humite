@@ -58,7 +58,7 @@ public class BooklistRepository {
                 select bl.*, u.display_name as owner_display_name
                   from booklists bl join app_users u on u.id = bl.owner_id where bl.id = ?
                 """, id).map(this::raw)
-                .orElseThrow(() -> ApiException.notFound("BOOKLIST_NOT_FOUND", "未找到这个书单。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOKLIST_NOT_FOUND", "error.booklist.not_found"));
     }
 
     public BooklistDetail detail(RawBooklist raw, UUID viewerId, boolean manager, boolean publicOnly) {
@@ -169,7 +169,7 @@ public class BooklistRepository {
         List<UUID> current = allBookIds(id);
         if (current.size() != orderedBookIds.size() || new HashSet<>(orderedBookIds).size() != orderedBookIds.size()
                 || !new HashSet<>(current).equals(new HashSet<>(orderedBookIds))) {
-            throw ApiException.conflict("BOOKLIST_CHANGED", "书单已经变化，请刷新后重试。");
+            throw ApiException.localizedConflict("BOOKLIST_CHANGED", "error.booklist.changed");
         }
         if (!orderedBookIds.isEmpty()) {
             Long[] orders = new Long[orderedBookIds.size()];
@@ -313,9 +313,9 @@ public class BooklistRepository {
                 select bl.*, u.display_name as owner_display_name from booklists bl
                   join app_users u on u.id = bl.owner_id where bl.id = ? for update of bl
                 """, id).map(this::raw)
-                .orElseThrow(() -> ApiException.notFound("BOOKLIST_NOT_FOUND", "未找到这个书单。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOKLIST_NOT_FOUND", "error.booklist.not_found"));
         if (raw.revision() != expectedRevision) {
-            throw ApiException.conflict("BOOKLIST_CHANGED", "书单已经变化，请刷新后重试。");
+            throw ApiException.localizedConflict("BOOKLIST_CHANGED", "error.booklist.changed");
         }
         return raw;
     }
@@ -342,8 +342,7 @@ public class BooklistRepository {
             if (value < 0) throw new NumberFormatException();
             return value;
         } catch (NumberFormatException exception) {
-            throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
-                    "INVALID_BOOKLIST_CURSOR", "书单分页游标无效。");
+            throw ApiException.localizedBadRequest("INVALID_BOOKLIST_CURSOR", "error.booklist.invalid_cursor");
         }
     }
 

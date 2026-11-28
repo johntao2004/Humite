@@ -33,3 +33,11 @@ it('searches concepts and books across the complete catalog, then applies a clic
   expect(filterBooksByNode(books, graph.nodes.find(n => n.id === '认知偏差')).map(b => b.id)).toEqual(['a', 'b']);
   expect(filterBooksByNode(books)).toEqual(books);
 });
+
+it('supports locale-aware knowledge graph building and searching in en', () => {
+  const books = [book('a'), book('b')];
+  const knowledge = [analysis('a', ['Cognitive Bias', 'Attention']), analysis('b', ['Alpha'])];
+  expect(searchKnowledgeBooks(books, knowledge, 'cognitive bias', 'en').map(b => b.id)).toEqual(['a']);
+  const graph = buildKnowledgeGraph(knowledge, new Set(['a', 'b']), 'en');
+  expect(graph.nodes.map(n => n.id)).toEqual(['alpha', 'attention', 'cognitive bias']);
+});

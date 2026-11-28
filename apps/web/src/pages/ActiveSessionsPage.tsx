@@ -8,6 +8,7 @@ import { api, type ActiveSession } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { RevokeSessionsDialog } from "../components/RevokeSessionsDialog";
 import { ActionToolbar } from "../components/PageHeader";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 import { DataTable, Pagination, Skeleton } from "../ui/antd";
 import { Button, RefreshButton } from "../ui/buttons";
@@ -16,9 +17,8 @@ import { Box, Stack, Typography } from "../ui/primitives";
 import { MobileRecordCard, MobileRecordField, useIsMobileViewport } from "../ui/ResponsiveList";
 import { paginationControlProps, useTablePagination } from "../ui/table-pagination";
 
-const date = (value: string) => new Date(value).toLocaleString("zh-CN", { hour12: false });
-
 export function ActiveSessionsPage() {
+  const { t, formatDateTime } = useI18n();
   const { can } = usePermissions();
   const { user } = useAuth();
   const client = useQueryClient();
@@ -37,28 +37,43 @@ export function ActiveSessionsPage() {
   const sessions = query.data ?? [];
   const { pagination, offset, pageSize } = useTablePagination(sessions.length);
   const mobilePagination = paginationControlProps(pagination);
+  const formatSessionTime = (value: string) =>
+    formatDateTime(value, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  const formatUserIdentity = (session: ActiveSession) =>
+    t("settings.sessions.userWithUsername", {
+      displayName: session.displayName,
+      username: session.username,
+    });
 
   return (
     <>
       <Stack sx={{ mb: 2 }}>
         <ActionToolbar>
           <RefreshButton onClick={() => void query.refetch()} disabled={query.isFetching}>
-            刷新
+            {t("common.refresh")}
           </RefreshButton>
         </ActionToolbar>
       </Stack>
       {query.isError ? (
-        <Alert severity="error">无法读取登录会话，请刷新重试。</Alert>
+        <Alert severity="error">{t("settings.sessions.loadError")}</Alert>
       ) : isMobile ? (
         query.isPending ? (
           <Skeleton active />
         ) : sessions.length === 0 ? (
-          <EmptyState compact title="没有有效的登录会话" />
+          <EmptyState compact title={t("settings.sessions.empty")} />
         ) : (
           <Stack spacing={2}>
-            <Stack component="section" aria-label="登录会话" spacing={2}>
+            <Stack component="section" aria-label={t("settings.sessions.sectionAriaLabel")} spacing={2}>
               {sessions.slice(offset, offset + pageSize).map((s) => (
-                <MobileRecordCard key={s.id} aria-label={`${s.displayName}（${s.username}）`}>
+                <MobileRecordCard key={s.id} aria-label={formatUserIdentity(s)}>
                   <Stack
                     direction="row"
                     sx={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1 }}
@@ -71,14 +86,17 @@ export function ActiveSessionsPage() {
                         minWidth: 0,
                       }}
                     >
-                      {s.displayName}（{s.username}）
+                      {formatUserIdentity(s)}
                     </Typography>
-                    {s.current && <Chip label="当前会话" size="small" />}
+                    {s.current && <Chip label={t("settings.sessions.currentBadge")} size="small" />}
                   </Stack>
-                  <MobileRecordField label="登录时间" value={date(s.createdAt)} />
-                  <MobileRecordField label="最近活动" value={date(s.lastAccessAt)} />
-                  <MobileRecordField label="到期时间" value={date(s.expiresAt)} />
-                  <MobileRecordField label="状态" value={s.ending ? "正在保存并退出" : "已登录"} />
+                  <MobileRecordField label={t("settings.sessions.columns.loginTime")} value={formatSessionTime(s.createdAt)} />
+                  <MobileRecordField label={t("settings.sessions.columns.lastAccess")} value={formatSessionTime(s.lastAccessAt)} />
+                  <MobileRecordField label={t("settings.sessions.columns.expiresAt")} value={formatSessionTime(s.expiresAt)} />
+                  <MobileRecordField
+                    label={t("settings.sessions.columns.status")}
+                    value={s.ending ? t("settings.sessions.statusEnding") : t("settings.sessions.statusActive")}
+                  />
                   {canRevoke(s) && (
                     <Button
                       fullWidth
@@ -86,7 +104,7 @@ export function ActiveSessionsPage() {
                       onClick={() => setTarget({ id: s.userId, displayName: s.displayName })}
                       sx={{ minHeight: `${tokens.layout.touchTarget}px` }}
                     >
-                      让此用户退出登录
+                      {t("settings.sessions.revokeAction")}
                     </Button>
                   )}
                 </MobileRecordCard>
@@ -99,29 +117,33 @@ export function ActiveSessionsPage() {
         )
       ) : (
         <DataTable<ActiveSession>
-          aria-label="登录会话"
+          aria-label={t("settings.sessions.sectionAriaLabel")}
           rowKey="id"
           loading={query.isPending}
           pagination={pagination}
           dataSource={sessions}
           scroll={{ x: true }}
-          locale={{ emptyText: <EmptyState compact title="没有有效的登录会话" /> }}
+          locale={{ emptyText: <EmptyState compact title={t("settings.sessions.empty")} /> }}
           columns={[
             {
-              title: "用户",
+              title: t("settings.sessions.columns.user"),
               key: "user",
               render: (_, s) => (
                 <>
-                  {s.displayName}（{s.username}）{s.current && <Chip label="当前会话" size="small" />}
+                  {formatUserIdentity(s)}{s.current && <Chip label={t("settings.sessions.currentBadge")} size="small" />}
                 </>
               ),
             },
-            { title: "登录时间", dataIndex: "createdAt", render: date },
-            { title: "最近活动", dataIndex: "lastAccessAt", render: date },
-            { title: "到期时间", dataIndex: "expiresAt", render: date },
-            { title: "状态", key: "status", render: (_, s) => (s.ending ? "正在保存并退出" : "已登录") },
+            { title: t("settings.sessions.columns.loginTime"), dataIndex: "createdAt", render: formatSessionTime },
+            { title: t("settings.sessions.columns.lastAccess"), dataIndex: "lastAccessAt", render: formatSessionTime },
+            { title: t("settings.sessions.columns.expiresAt"), dataIndex: "expiresAt", render: formatSessionTime },
             {
-              title: "操作",
+              title: t("settings.sessions.columns.status"),
+              key: "status",
+              render: (_, s) => (s.ending ? t("settings.sessions.statusEnding") : t("settings.sessions.statusActive")),
+            },
+            {
+              title: t("settings.sessions.columns.action"),
               key: "action",
               render: (_, s) =>
                 canRevoke(s) ? (
@@ -130,7 +152,7 @@ export function ActiveSessionsPage() {
                     disabled={s.ending}
                     onClick={() => setTarget({ id: s.userId, displayName: s.displayName })}
                   >
-                    让此用户退出登录
+                    {t("settings.sessions.revokeAction")}
                   </Button>
                 ) : (
                   "—"

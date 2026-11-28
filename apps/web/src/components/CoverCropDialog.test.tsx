@@ -66,4 +66,18 @@ describe("cover crop", () => {
     await vi.waitFor(() => expect(completed).toHaveBeenCalledWith(null));
     expect(revoke).toHaveBeenCalledWith("blob:crop-source");
   });
+  it("renders English cover crop dialog labels when locale is en", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:crop-source");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    function Harness() { const { requestCrop, cropDialog } = useCoverCrop(); return <>{cropDialog}<button onClick={() => void requestCrop(new File(["image"], "cover.png", { type: "image/png" }))}>Open Crop</button></>; }
+    render(<TestProviders locale="en"><Harness /></TestProviders>);
+    fireEvent.click(screen.getByText("Open Crop"));
+    expect(await screen.findByRole("dialog", { name: "Crop Cover" })).toBeInTheDocument();
+    const image = await screen.findByAltText("Cover crop preview");
+    Object.defineProperties(image, { naturalWidth: { value: 1600 }, naturalHeight: { value: 900 } });
+    fireEvent.load(image);
+    expect(screen.getByLabelText("2:3 cover crop frame")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel Crop" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm Crop" })).toBeInTheDocument();
+  });
 });

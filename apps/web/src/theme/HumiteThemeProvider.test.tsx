@@ -116,3 +116,27 @@ it("configures Tabs component tokens for legible underline tabs across light and
     expect(tabs.horizontalItemGutter).toBe(tokens.spacing[6]);
   }
 });
+
+it("wires Ant Design locale, dayjs locale, and html lang for zh-CN and en", async () => {
+  const dayjs = (await import("dayjs")).default;
+  const { Pagination } = await import("../ui/antd");
+
+  const zhView = render(
+    <TestProviders locale="zh-CN">
+      <Pagination total={20} pageSize={10} current={1} showQuickJumper />
+    </TestProviders>,
+  );
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(dayjs.locale()).toBe("zh-cn");
+  expect(screen.getByText(/跳至/)).toBeInTheDocument();
+  zhView.unmount();
+
+  render(
+    <TestProviders locale="en">
+      <Pagination total={20} pageSize={10} current={1} showQuickJumper />
+    </TestProviders>,
+  );
+  expect(document.documentElement.lang).toBe("en");
+  expect(dayjs.locale()).toBe("en");
+  expect(screen.getByText(/Go to/)).toBeInTheDocument();
+});

@@ -1,4 +1,6 @@
 // Stable legacy wire/storage identifiers: changing these would strand existing encrypted books and device keys.
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 import { b64, unb64 } from "./crypto";
 
 interface DeviceRecord {
@@ -19,7 +21,7 @@ class IndexedDbDeviceKeyStore implements DeviceKeyStore {
   private static readonly DB_NAME = "silvae-vault-device";
 
   private async database() {
-    if (typeof indexedDB === "undefined") throw new Error("当前浏览器无法保存本机授权，请允许站点存储后重试。");
+    if (typeof indexedDB === "undefined") throw new Error(translate(getActiveLocale(), "vault.deviceKeys.storageUnavailable"));
     return new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(IndexedDbDeviceKeyStore.DB_NAME, 1);
       request.onupgradeneeded = () => {
@@ -27,8 +29,8 @@ class IndexedDbDeviceKeyStore implements DeviceKeyStore {
         store.createIndex("userId", "userId");
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(new Error("无法读取本机授权，请检查浏览器的站点存储设置。"));
-      request.onblocked = () => reject(new Error("本机授权存储被其他页面占用，请关闭旧页面后重试。"));
+      request.onerror = () => reject(new Error(translate(getActiveLocale(), "vault.deviceKeys.openFailed")));
+      request.onblocked = () => reject(new Error(translate(getActiveLocale(), "vault.deviceKeys.storageBlocked")));
     });
   }
   async read(id: string) {
@@ -38,7 +40,7 @@ class IndexedDbDeviceKeyStore implements DeviceKeyStore {
         const tx = db.transaction("keys", "readonly");
         const request = tx.objectStore("keys").get(id);
         tx.oncomplete = () => resolve(request.result as DeviceRecord | undefined);
-        tx.onerror = tx.onabort = () => reject(new Error("读取本机授权失败。"));
+        tx.onerror = tx.onabort = () => reject(new Error(translate(getActiveLocale(), "vault.deviceKeys.readFailed")));
       });
     } finally { db.close(); }
   }
@@ -49,7 +51,7 @@ class IndexedDbDeviceKeyStore implements DeviceKeyStore {
         const tx = db.transaction("keys", "readwrite");
         tx.objectStore("keys").put(record);
         tx.oncomplete = () => resolve();
-        tx.onerror = tx.onabort = () => reject(new Error("无法保存本机授权，请允许站点存储后重试。"));
+        tx.onerror = tx.onabort = () => reject(new Error(translate(getActiveLocale(), "vault.deviceKeys.writeFailed")));
       });
     } finally { db.close(); }
   }
@@ -61,7 +63,7 @@ class IndexedDbDeviceKeyStore implements DeviceKeyStore {
         const cursor = tx.objectStore("keys").index("userId").openCursor(IDBKeyRange.only(userId));
         cursor.onsuccess = () => { if (cursor.result) { cursor.result.delete(); cursor.result.continue(); } };
         tx.oncomplete = () => resolve();
-        tx.onerror = tx.onabort = () => reject(new Error("清除本机授权失败。"));
+        tx.onerror = tx.onabort = () => reject(new Error(translate(getActiveLocale(), "vault.deviceKeys.clearFailed")));
       });
     } finally { db.close(); }
   }
@@ -80,7 +82,7 @@ export function createDeviceKeyAccess(store: DeviceKeyStore) {
   return {
     async remember(userId: string, envelope: string, master: Uint8Array, recovery?: string, signal?: AbortSignal) {
       signal?.throwIfAborted();
-      if (master.length !== 32) throw new Error("解密密钥格式无效。");
+      if (master.length !== 32) throw new Error(translate(getActiveLocale(), "vault.deviceKeys.invalidKeyFormat"));
       const id = await identity(userId, envelope);
       const wrappingKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -95,17 +97,17 @@ export function createDeviceKeyAccess(store: DeviceKeyStore) {
       signal?.throwIfAborted();
       const id = await identity(userId, envelope), record = await store.read(id);
       if (!record) return null;
-      if (record.userId !== userId || record.id !== id || record.wrappingKey.extractable) throw new Error("本机授权格式无效，请重新授权。");
+      if (record.userId !== userId || record.id !== id || record.wrappingKey.extractable) throw new Error(translate(getActiveLocale(), "vault.deviceKeys.invalidGrantFormat"));
       let plain: Uint8Array;
       try {
         plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(record.iv), additionalData: new TextEncoder().encode(`silvae:vault:device:v1:${id}`) }, record.wrappingKey, record.ciphertext));
       }
-      catch { throw new Error("本机授权已损坏，请使用原加密密码或解密恢复密钥重新授权。"); }
+      catch { throw new Error(translate(getActiveLocale(), "vault.deviceKeys.grantCorrupted")); }
       try {
         signal?.throwIfAborted();
         const value = JSON.parse(new TextDecoder().decode(plain)) as { master: string; recovery?: string };
         const master = unb64(value.master);
-        if (master.length !== 32) { master.fill(0); throw new Error("本机解密密钥无效，请重新授权。"); }
+        if (master.length !== 32) { master.fill(0); throw new Error(translate(getActiveLocale(), "vault.deviceKeys.invalidDeviceKey")); }
         return { master, recovery: value.recovery };
       } finally { plain.fill(0); }
     },

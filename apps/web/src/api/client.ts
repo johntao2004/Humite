@@ -1,9 +1,42 @@
+import { getActiveLocale } from "../i18n/active-locale";
+import { compareLocaleText, toLocaleLower } from "../i18n/format";
+import { normalizeAppLocale } from "../i18n/locale-resolution";
+import { translate } from "../i18n/messages";
+import { DEFAULT_LOCALE } from "../i18n/types";
 import { matchesThema } from "../domain/thema-filter";
 import { pendingPosition, persistPosition, replayPositions, trackSessionSave } from "../auth/session-save";
 import { randomId } from "../utils/random-id";
 import { uploadBinary } from "./binary-upload";
-import { demoBooks, demoRecycleBin, demoUsers } from "../data/demo";
+import { getDemoBooks, getDemoRecycleBin, getDemoUsers } from "../data/demo";
+import {
+  DEFAULT_SITE_SETTINGS,
+  DEMO_AI_MODELS,
+  getDefaultSiteSettings,
+  getDemoLibraryRoots,
+  localizeDemoAiSettings,
+  localizeDemoBook,
+  localizeDemoBooklist,
+  localizeDemoCategory,
+  localizeDemoMetadataProviders,
+  localizeDemoRecycleEntry,
+  localizeDemoUser,
+  markDemoBookEdited,
+  markDemoBookRenamed,
+  markDemoBooklistEdited,
+  markDemoCategoryEdited,
+  type DemoBooklist,
+  type DemoCategory,
+} from "./demo-localization";
+import {
+  demoCheckSystemUpdates,
+  demoDismissSystemUpdate,
+  demoGetCurrentSystemUpgrade,
+  demoGetSystemUpdateStatus,
+  demoTriggerSystemUpgrade,
+  demoUpdateSystemUpdateSettings,
+} from "./demo-system-updates";
 import type {
+  AppLocale,
   Book,
   BookKnowledge,
   BookKnowledgeDraft,
@@ -26,8 +59,8 @@ import type {
   PublicBookMetadata,
   BookMetadataDraft,
   BookUpload,
+  CurrentUpgradeJobResponse,
   AiProviderInfo,
-  AiProviderModelOption,
   AiProviderModelsResult,
   AiServiceAvailability,
   AiSettings,
@@ -39,6 +72,9 @@ import type {
   FileOperationPreview,
   FileOperationType,
   LibraryRoot,
+  LoginResult,
+  LoginTwoFactorConfirmResponse,
+  LoginTwoFactorPolicy,
   ContentStorageArea,
   ManagedUser,
   Annotation,
@@ -46,25 +82,44 @@ import type {
   ReadingPosition,
   ReadingOverview,
   ReaderFont,
+  RecoveryOptions,
   WeeklyReadingStats,
   RecycleBinEntry,
   SessionUser,
+  SiteSettings,
+  SystemUpdateSettingsInput,
+  SystemUpdateStatusView,
+  TwoFactorEnrollment,
+  TwoFactorRecoveryResetInput,
+  UpgradeJobView,
   UserRole,
 } from "../domain/types";
+import { isTwoFactorLoginChallenge } from "../domain/types";
 import { PRESET_READER_FONTS } from "../components/readers/reader-fonts";
+
+export type { SiteSettings } from "../domain/types";
+export { DEFAULT_SITE_SETTINGS } from "./demo-localization";
+export { resetDemoSystemUpdateState, setDemoSystemUpdateState } from "./demo-system-updates";
 
 const demoMode = import.meta.env.VITE_DEMO_MODE === "true";
 
-const pause = (duration = 180) => new Promise((resolve) => window.setTimeout(resolve, duration));
+const pause = (duration = 180) => (
+  import.meta.env.MODE === "test"
+    ? Promise.resolve()
+    : new Promise((resolve) => window.setTimeout(resolve, duration))
+);
 
 import { createApiRequestError, ApiRequestError } from "./errors";
 export { ApiRequestError } from "./errors";
 
 const AUTH_TIMEOUT_MS = 15_000;
-const CONNECTION_ERROR = "无法连接书库服务，请检查网络或确认服务已启动后重试。";
+const connectionError = () => translate(getActiveLocale(), "errors.connectionError");
 async function responseError(response: Response): Promise<ApiRequestError> {
   const payload = await response.json().catch(() => ({}));
-  return createApiRequestError(response.status, payload, { requestId: response.headers.get("X-Request-ID") });
+  return createApiRequestError(response.status, payload, {
+    requestId: response.headers.get("X-Request-ID"),
+    locale: getActiveLocale(),
+  });
 }
 
 let csrfToken: string | undefined;
@@ -78,7 +133,11 @@ function readCookie(name: string): string | undefined {
 
 async function ensureCsrfToken(signal?: AbortSignal): Promise<string> {
   if (csrfToken) return csrfToken;
-  const response = await fetch("/api/v1/auth/csrf", { credentials: "include", signal });
+  const response = await fetch("/api/v1/auth/csrf", {
+    credentials: "include",
+    signal,
+    headers: { "X-Humite-Locale": getActiveLocale() },
+  });
   if (!response.ok) throw await responseError(response);
   const body = await response.json() as { token: string };
   csrfToken = readCookie("XSRF-TOKEN") ?? body.token;
@@ -94,7 +153,9 @@ let sessionExpiryCheck: Promise<boolean> | undefined;
 function confirmSessionExpired(): Promise<boolean> {
   if (!sessionExpiryCheck) {
     sessionExpiryCheck = fetch("/api/v1/auth/session", {
-      credentials: "include", signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+      credentials: "include",
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+      headers: { "X-Humite-Locale": getActiveLocale() },
     }).then(response => response.status === 401).catch(() => false)
       .finally(() => { sessionExpiryCheck = undefined; });
   }
@@ -117,6 +178,7 @@ async function sendApiRequest(path: string, init: RequestInit = {}, options: { t
     ...init,
     signal,
     headers: {
+      "X-Humite-Locale": getActiveLocale(),
       ...(!(init.body instanceof Blob) && !(init.body instanceof ArrayBuffer) ? { "Content-Type": "application/json" } : {}),
       ...(token ? { "X-XSRF-TOKEN": token } : {}),
       ...init.headers,
@@ -133,7 +195,12 @@ async function sendApiRequest(path: string, init: RequestInit = {}, options: { t
       response = await send(requestCsrfToken);
     }
     if (!response.ok) {
-      if (response.status === 401 && !["/auth/login", "/auth/session"].includes(path) && await confirmSessionExpired()) {
+      const skipSessionExpiryProbe =
+        path === "/auth/login" ||
+        path === "/auth/session" ||
+        path.startsWith("/auth/login/two-factor/") ||
+        path.startsWith("/auth/recovery/two-factor/");
+      if (response.status === 401 && !skipSessionExpiryProbe && await confirmSessionExpired()) {
         window.dispatchEvent(new Event("humite:session-expired"));
       }
       throw await responseError(response);
@@ -141,11 +208,12 @@ async function sendApiRequest(path: string, init: RequestInit = {}, options: { t
     return response;
   } catch (reason) {
     if (timeoutSignal?.aborted && !init.signal?.aborted) {
+      const locale = getActiveLocale();
       throw new Error(path.startsWith("/auth/") || path.startsWith("/mail/")
-        ? "连接书库服务超时，请稍后重试。"
-        : "请求超时，未确认文件是否已移动。请刷新书库后重试。", { cause: reason });
+        ? translate(locale, "errors.authTimeout")
+        : translate(locale, "errors.requestTimeout"), { cause: reason });
     }
-    if (reason instanceof TypeError) throw new Error(CONNECTION_ERROR, { cause: reason });
+    if (reason instanceof TypeError) throw new Error(connectionError(), { cause: reason });
     throw reason;
   }
 }
@@ -198,16 +266,16 @@ export async function streamNdjson<T>(
     const tail = buffer.trim();
     if (tail) onEvent(JSON.parse(tail) as T);
   } catch (reason) {
-    if (reason instanceof TypeError) throw new Error(CONNECTION_ERROR, { cause: reason });
+    if (reason instanceof TypeError) throw new Error(connectionError(), { cause: reason });
     throw reason;
   } finally {
     reader.releaseLock();
   }
 }
 
-let users = [...demoUsers];
-let books = [...demoBooks];
-let displayBookIds = demoBooks.filter((book) => book.status === "AVAILABLE").map((book) => book.id);
+let users = getDemoUsers("zh-CN");
+let books = getDemoBooks("zh-CN");
+let displayBookIds = books.filter((book) => book.status === "AVAILABLE").map((book) => book.id);
 let displayRevision = 0;
 let demoAiSettings: AiSettings = {
   enabled: false,
@@ -225,25 +293,6 @@ let demoAiSettings: AiSettings = {
     { id: "ollama", label: "Ollama（本地）", type: "OPENAI_COMPATIBLE", enabled: false, baseUrl: "http://127.0.0.1:11434/v1", model: "", configured: false, available: false, apiKeyConfigured: false },
   ],
 };
-interface DemoCategory {
-  id: string;
-  name: string;
-  description?: string;
-  bookIds: string[];
-}
-
-interface DemoBooklist {
-  id: string;
-  ownerId: string;
-  ownerDisplayName: string;
-  kind: BooklistKind;
-  visibility: BooklistVisibility;
-  title: string;
-  description?: string;
-  bookIds: string[];
-  revision: number;
-  updatedAt: string;
-}
 
 let categories: DemoCategory[] = [
   { id: "category-literature", name: "文学与叙事", description: "小说、散文与那些需要慢慢进入的故事。", bookIds: ["book-1", "book-4", "book-5", "book-7", "book-11"] },
@@ -274,7 +323,7 @@ interface DemoReadingPost {
   updatedAt: string;
 }
 
-let recycleBin = [...demoRecycleBin];
+let recycleBin = getDemoRecycleBin("zh-CN");
 let operations: FileOperation[] = [];
 let annotations: Annotation[] = [];
 let demoReadingPosts: DemoReadingPost[] = [];
@@ -295,10 +344,17 @@ function displayBook(book: Book, sortOrder: number): DisplayBook {
   };
 }
 
+function normalizeSessionUser(session: SessionUser): SessionUser {
+  return session.preferredLanguage === undefined
+    ? session
+    : { ...session, preferredLanguage: normalizeAppLocale(session.preferredLanguage) };
+}
+
 function demoSessionUser(): SessionUser | null {
   try {
     const value = sessionStorage.getItem("humite-demo-session");
-    return value ? JSON.parse(value) as SessionUser : null;
+    if (!value) return null;
+    return normalizeSessionUser(JSON.parse(value) as SessionUser);
   } catch {
     return null;
   }
@@ -306,19 +362,22 @@ function demoSessionUser(): SessionUser | null {
 
 async function handleDemoReadingPostRequest(path: string, init: RequestInit): Promise<unknown> {
   await pause(40);
+  const locale = getActiveLocale();
   const user = demoSessionUser();
-  if (!user) throw new ApiRequestError("请先登录。", 403, "AUTH_REQUIRED");
+  if (!user) throw new ApiRequestError(translate(locale, "errors.demoAuthRequired"), 403, "AUTH_REQUIRED");
   const method = (init.method ?? "GET").toUpperCase();
   const url = new URL(path, "http://demo.local");
-  const resolveSourceTitle = (kind: "BOOK" | "ARTICLE", sourceId: string, fallback = "书籍") => (
-    kind === "BOOK" ? (books.find((book) => book.id === sourceId)?.title ?? fallback) : fallback
-  );
+  const resolveSourceTitle = (kind: "BOOK" | "ARTICLE", sourceId: string, fallback = translate(locale, "errors.demoReadingPostBookFallback")) => {
+    if (kind !== "BOOK") return fallback;
+    const rawBook = books.find((book) => book.id === sourceId);
+    return rawBook ? localizeDemoBook(rawBook, locale).title : fallback;
+  };
 
   if (url.pathname === "/reading-posts" && method === "GET") {
     const kind = url.searchParams.get("kind") ?? "ALL";
     const sourceId = url.searchParams.get("sourceId");
     if (sourceId) {
-      if (kind !== "BOOK") throw new ApiRequestError("暂仅支持按书籍筛选随笔。", 400, "UNSUPPORTED_POST_FILTER");
+      if (kind !== "BOOK") throw new ApiRequestError(translate(locale, "errors.demoReadingPostFilterUnsupported"), 400, "UNSUPPORTED_POST_FILTER");
       const items = demoReadingPosts
         .filter((post) => post.kind === "BOOK" && post.sourceId === sourceId && (post.userId === user.id || post.visibility === "LIBRARY"))
         .map((post) => ({ ...post, sourceTitle: resolveSourceTitle("BOOK", post.sourceId, post.sourceTitle) }));
@@ -343,14 +402,18 @@ async function handleDemoReadingPostRequest(path: string, init: RequestInit): Pr
     const title = body.title?.trim() ?? "";
     const markdown = body.markdown ?? "";
     if (!sourceId || !title || title.length > 200 || !markdown.trim() || markdown.length > 500_000) {
-      throw new ApiRequestError("请填写有效的随笔标题和正文。", 400, "POST_INVALID");
+      throw new ApiRequestError(translate(locale, "errors.demoReadingPostInvalid"), 400, "POST_INVALID");
     }
     const now = new Date().toISOString();
     const created: DemoReadingPost = {
       id: randomId(),
       kind,
       sourceId,
-      sourceTitle: resolveSourceTitle(kind, sourceId, kind === "BOOK" ? "书籍" : "文章"),
+      sourceTitle: resolveSourceTitle(
+        kind,
+        sourceId,
+        translate(locale, kind === "BOOK" ? "errors.demoReadingPostBookFallback" : "errors.demoReadingPostArticleFallback"),
+      ),
       userId: user.id,
       authorName: user.displayName,
       title,
@@ -371,7 +434,7 @@ async function handleDemoReadingPostRequest(path: string, init: RequestInit): Pr
     const id = decodeURIComponent(itemMatch[2]);
     if (method === "GET") {
       const found = demoReadingPosts.find((post) => post.kind === kind && post.id === id && (post.userId === user.id || post.visibility === "LIBRARY"));
-      if (!found) throw new ApiRequestError("随笔不存在或无权访问。", 404, "POST_NOT_FOUND");
+      if (!found) throw new ApiRequestError(translate(locale, "errors.demoReadingPostNotFound"), 404, "POST_NOT_FOUND");
       return { ...found, sourceTitle: resolveSourceTitle(found.kind, found.sourceId, found.sourceTitle) };
     }
     if (method === "PUT") {
@@ -382,14 +445,14 @@ async function handleDemoReadingPostRequest(path: string, init: RequestInit): Pr
         revision?: number;
       };
       const existing = demoReadingPosts.find((post) => post.kind === kind && post.id === id && post.userId === user.id);
-      if (!existing) throw new ApiRequestError("随笔不存在或无权访问。", 404, "POST_NOT_FOUND");
+      if (!existing) throw new ApiRequestError(translate(locale, "errors.demoReadingPostNotFound"), 404, "POST_NOT_FOUND");
       const title = body.title?.trim() ?? "";
       const markdown = body.markdown ?? "";
       if (!title || title.length > 200 || !markdown.trim() || markdown.length > 500_000) {
-        throw new ApiRequestError("请填写有效的随笔标题和正文。", 400, "POST_INVALID");
+        throw new ApiRequestError(translate(locale, "errors.demoReadingPostInvalid"), 400, "POST_INVALID");
       }
       if (body.revision !== existing.revision) {
-        throw new ApiRequestError("随笔已在其他页面更新，请刷新后重试。", 409, "REVISION_CONFLICT");
+        throw new ApiRequestError(translate(locale, "errors.demoReadingPostConflict"), 409, "REVISION_CONFLICT");
       }
       const updated: DemoReadingPost = {
         ...existing,
@@ -406,7 +469,7 @@ async function handleDemoReadingPostRequest(path: string, init: RequestInit): Pr
     }
   }
 
-  throw new ApiRequestError("随笔接口路径无效。", 404, "POST_NOT_FOUND");
+  throw new ApiRequestError(translate(locale, "errors.demoReadingPostInvalidPath"), 404, "POST_NOT_FOUND");
 }
 
 function browseBook(book: Book): BrowseBook {
@@ -431,16 +494,19 @@ function visibleDemoBookIds(user: SessionUser | null): Set<string> {
 }
 
 function demoCategory(category: DemoCategory, user: SessionUser | null): CategoryDetail {
+  const locale = getActiveLocale();
+  const localizedCategory = localizeDemoCategory(category, locale);
   const visibleIds = visibleDemoBookIds(user);
-  const visibleBooks = category.bookIds
+  const visibleBooks = localizedCategory.bookIds
     .filter((id) => visibleIds.has(id))
     .map((id) => books.find((book) => book.id === id))
     .filter((book): book is Book => Boolean(book))
+    .map((book) => localizeDemoBook(book, locale))
     .sort((left, right) => right.addedAt.localeCompare(left.addedAt));
   return {
-    id: category.id,
-    name: category.name,
-    description: category.description,
+    id: localizedCategory.id,
+    name: localizedCategory.name,
+    description: localizedCategory.description,
     bookCount: visibleBooks.length,
     previewBooks: visibleBooks.slice(0, 3).map(browseBook),
     editable: canManageDemo(user),
@@ -459,36 +525,54 @@ function canEditDemoBooklist(booklist: DemoBooklist, user: SessionUser | null): 
 }
 
 function ensureDemoBooklistTitleAvailable(ownerId: string, title: string, current?: DemoBooklist) {
-  const titleKey = title.trim().toLowerCase();
-  if (titleKey === current?.title.trim().toLowerCase()) return;
-  if (booklists.some((booklist) => booklist.ownerId === ownerId && booklist.title.trim().toLowerCase() === titleKey)) {
-    throw new ApiRequestError("已有同名书单，请换一个名称。", 409, "LIST_TITLE_EXISTS");
+  const locale = getActiveLocale();
+  const titleKey = toLocaleLower(title.trim(), locale);
+  if (
+    current
+    && (
+      titleKey === toLocaleLower(current.title.trim(), locale)
+      || titleKey === toLocaleLower(localizeDemoBooklist(current, locale).title.trim(), locale)
+    )
+  ) {
+    return;
+  }
+  if (
+    booklists.some((booklist) => {
+      if (booklist.ownerId !== ownerId) return false;
+      const localizedTitle = localizeDemoBooklist(booklist, locale).title.trim();
+      return toLocaleLower(booklist.title.trim(), locale) === titleKey || toLocaleLower(localizedTitle, locale) === titleKey;
+    })
+  ) {
+    throw new ApiRequestError(translate(locale, "errors.demoBooklistTitleExists"), 409, "LIST_TITLE_EXISTS");
   }
 }
 
 function demoBooklist(booklist: DemoBooklist, user: SessionUser | null): BooklistDetail {
+  const locale = getActiveLocale();
+  const localizedBooklist = localizeDemoBooklist(booklist, locale);
   const visibleIds = visibleDemoBookIds(user);
-  const visibleBooks = booklist.bookIds
+  const visibleBooks = localizedBooklist.bookIds
     .filter((id) => visibleIds.has(id))
     .map((id) => books.find((book) => book.id === id))
-    .filter((book): book is Book => Boolean(book));
-  const editable = canEditDemoBooklist(booklist, user);
+    .filter((book): book is Book => Boolean(book))
+    .map((book) => localizeDemoBook(book, locale));
+  const editable = canEditDemoBooklist(localizedBooklist, user);
   return {
-    id: booklist.id,
-    title: booklist.title,
-    description: booklist.description,
-    kind: booklist.kind,
-    visibility: booklist.visibility,
-    ownerDisplayName: booklist.ownerDisplayName,
+    id: localizedBooklist.id,
+    title: localizedBooklist.title,
+    description: localizedBooklist.description,
+    kind: localizedBooklist.kind,
+    visibility: localizedBooklist.visibility,
+    ownerDisplayName: localizedBooklist.ownerDisplayName,
     bookCount: visibleBooks.length,
     previewBooks: visibleBooks.slice(0, 4).map(browseBook),
-    ownedByViewer: user?.id === booklist.ownerId,
+    ownedByViewer: user?.id === localizedBooklist.ownerId,
     editable,
-    revision: booklist.revision,
-    hiddenPublicBookCount: editable && booklist.visibility === "PUBLIC"
-      ? booklist.bookIds.filter((id) => !displayBookIds.includes(id)).length
+    revision: localizedBooklist.revision,
+    hiddenPublicBookCount: editable && localizedBooklist.visibility === "PUBLIC"
+      ? localizedBooklist.bookIds.filter((id) => !displayBookIds.includes(id)).length
       : 0,
-    updatedAt: booklist.updatedAt,
+    updatedAt: localizedBooklist.updatedAt,
   };
 }
 
@@ -533,47 +617,16 @@ function demoWeeklyReadingStats(): WeeklyReadingStats {
     days,
   };
 }
-const libraryRoots: LibraryRoot[] = [
-  {
-    id: "root-main",
-    name: "家庭藏书",
-    configuredPath: "/library/main",
-    canonicalPath: "/library/main",
-    status: "ONLINE",
-    canRead: true,
-    canWrite: true,
-    canAtomicMove: true,
-    canStage: true,
-    freeBytes: 1_482_400_000_000,
-    lastCapabilityCheckAt: "2026-08-20T04:58:00Z",
-    lastScanAt: "2026-08-20T04:55:00Z",
-  },
-  {
-    id: "root-archive",
-    name: "旧书归档",
-    configuredPath: "/library/archive",
-    canonicalPath: "/library/archive",
-    status: "READ_ONLY",
-    canRead: true,
-    canWrite: false,
-    canAtomicMove: false,
-    canStage: false,
-    freeBytes: 286_700_000_000,
-    lastCapabilityCheckAt: "2026-08-20T04:58:00Z",
-    lastScanAt: "2026-08-20T04:40:00Z",
-  },
-];
-
-export interface SiteSettings { name: string; tagline: string; description: string; keywords: string; publicUrl: string; allowIndexing: boolean; virtualLibraryEnabled: boolean; icpNumber: string; policeNumber: string; copyright: string; contactEmail: string; }
-export const DEFAULT_SITE_SETTINGS: SiteSettings = {name:"Humite",tagline:"电子图书馆",description:"你的 NAS 私人电子图书馆",keywords:"",publicUrl:"",allowIndexing:false,virtualLibraryEnabled:true,icpNumber:"",policeNumber:"",copyright:"",contactEmail:""};
-let demoSiteSettings = {...DEFAULT_SITE_SETTINGS};
+let demoSiteSettingsOverride: SiteSettings | null = null;
 
 export interface PasswordPolicy { minLength: number; requireUppercase: boolean; requireLowercase: boolean; requireDigit: boolean; requireSpecial: boolean; }
 let demoPasswordPolicy: PasswordPolicy = {minLength:8, requireUppercase:false, requireLowercase:false, requireDigit:false, requireSpecial:false};
+let demoLoginTwoFactorPolicy: LoginTwoFactorPolicy = { enabled: false, configured: true, revision: 0 };
 export interface MailSettings {
   enabled: boolean; host: string; port: number; security: string; username: string;
   password: string; sender: string; publicUrl: string; passwordConfigured: boolean;
 }
+
 let demoMetadataProviders: MetadataProviderSettings = { providers: [
   { id: "OPEN_LIBRARY", label: "Open Library", enabled: true, available: true, description: "按 ISBN、书名与作者查询作品及各版本资料。", homepage: "https://openlibrary.org/developers/api" },
   { id: "WIKIDATA", label: "Wikidata", enabled: false, available: true, description: "查询开放书目、版本与出版信息。", homepage: "https://www.wikidata.org/wiki/Wikidata:Data_access" },
@@ -581,78 +634,80 @@ let demoMetadataProviders: MetadataProviderSettings = { providers: [
 
 const demoMetadataTerms: MetadataTerm[] = [];
 
-const DEMO_AI_MODELS: Record<string, AiProviderModelOption[]> = {
-  openai: [
-    { id: "gpt-5.2", label: "GPT-5.2" },
-    { id: "gpt-5.1", label: "GPT-5.1" },
-    { id: "gpt-5-mini", label: "GPT-5 mini" },
-    { id: "gpt-4.1", label: "GPT-4.1" },
-    { id: "gpt-4.1-mini", label: "GPT-4.1 mini" },
-    { id: "gpt-4o-mini", label: "GPT-4o mini" },
-  ],
-  deepseek: [
-    { id: "deepseek-chat", label: "deepseek-chat" },
-    { id: "deepseek-reasoner", label: "deepseek-reasoner" },
-  ],
-  zhipu: [
-    { id: "glm-5.1", label: "GLM-5.1" },
-    { id: "glm-5", label: "GLM-5" },
-    { id: "glm-4.7", label: "GLM-4.7" },
-    { id: "glm-4.7-flash", label: "GLM-4.7 Flash" },
-    { id: "glm-4.5-flash", label: "GLM-4.5 Flash" },
-  ],
-  qwen: [
-    { id: "qwen3-max", label: "qwen3-max" },
-    { id: "qwen-plus", label: "qwen-plus" },
-    { id: "qwen3.5-plus", label: "qwen3.5-plus" },
-    { id: "qwen-flash", label: "qwen-flash" },
-    { id: "qwen-turbo", label: "qwen-turbo" },
-  ],
-  siliconflow: [
-    { id: "Qwen/Qwen3-32B", label: "Qwen/Qwen3-32B" },
-    { id: "Qwen/Qwen3-14B", label: "Qwen/Qwen3-14B" },
-    { id: "Qwen/Qwen3-8B", label: "Qwen/Qwen3-8B" },
-    { id: "Pro/deepseek-ai/DeepSeek-V3", label: "Pro/deepseek-ai/DeepSeek-V3" },
-    { id: "Pro/deepseek-ai/DeepSeek-R1", label: "Pro/deepseek-ai/DeepSeek-R1" },
-  ],
-  anthropic: [
-    { id: "claude-opus-4-8", label: "claude-opus-4-8" },
-    { id: "claude-sonnet-4-6", label: "claude-sonnet-4-6" },
-    { id: "claude-haiku-4-5-20251001", label: "claude-haiku-4-5-20251001" },
-  ],
-  gemini: [
-    { id: "gemini-3.6-flash", label: "gemini-3.6-flash" },
-    { id: "gemini-3.5-flash", label: "gemini-3.5-flash" },
-    { id: "gemini-3.1-pro-preview", label: "gemini-3.1-pro-preview" },
-  ],
-  ollama: [
-    { id: "qwen3", label: "qwen3" },
-    { id: "deepseek-r1", label: "deepseek-r1" },
-    { id: "llama3.3", label: "llama3.3" },
-    { id: "gemma3", label: "gemma3" },
-  ],
-};
-
 export const api = {
-  siteSettings: async (signal?: AbortSignal): Promise<SiteSettings> => demoMode ? {...demoSiteSettings}
-    : {...DEFAULT_SITE_SETTINGS, ...await request<SiteSettings>("/site-settings", {signal})},
+  siteSettings: async (signal?: AbortSignal): Promise<SiteSettings> => {
+    const raw = demoMode
+      ? (demoSiteSettingsOverride ? { ...demoSiteSettingsOverride } : getDefaultSiteSettings(getActiveLocale()))
+      : { ...DEFAULT_SITE_SETTINGS, ...(await request<Partial<SiteSettings>>("/site-settings", { signal })) };
+    return {
+      ...raw,
+      defaultLanguage: normalizeAppLocale(raw.defaultLanguage) ?? DEFAULT_LOCALE,
+    };
+  },
   async saveSiteSettings(input: SiteSettings): Promise<SiteSettings> {
-    if (demoMode) {demoSiteSettings={...input}; return {...input};}
-    return request("/site-settings", {method:"PUT",body:JSON.stringify(input)});
+    const normalized: SiteSettings = {
+      ...input,
+      defaultLanguage: normalizeAppLocale(input.defaultLanguage) ?? DEFAULT_LOCALE,
+    };
+    if (demoMode) {
+      demoSiteSettingsOverride = { ...normalized };
+      return { ...normalized };
+    }
+    const saved = await request<Partial<SiteSettings>>("/site-settings", {
+      method: "PUT",
+      body: JSON.stringify(normalized),
+    });
+    return {
+      ...DEFAULT_SITE_SETTINGS,
+      ...saved,
+      defaultLanguage: normalizeAppLocale(saved.defaultLanguage) ?? normalized.defaultLanguage,
+    };
   },
   passwordPolicy: async (): Promise<PasswordPolicy> => demoMode ? {...demoPasswordPolicy} : request("/auth/password-policy"),
   savePasswordPolicy: async (input: PasswordPolicy): Promise<PasswordPolicy> => {
     if (demoMode) {demoPasswordPolicy={...input}; return {...input};}
     return request("/users/password-policy", {method:"PUT", body:JSON.stringify(input)});
   },
+  loginTwoFactorPolicy: async (): Promise<LoginTwoFactorPolicy> => {
+    if (demoMode) return { ...demoLoginTwoFactorPolicy };
+    return request<LoginTwoFactorPolicy>("/users/login-two-factor-policy");
+  },
+  saveLoginTwoFactorPolicy: async (enabled: boolean, revision?: number): Promise<LoginTwoFactorPolicy> => {
+    if (demoMode) {
+      if (revision !== undefined && revision !== demoLoginTwoFactorPolicy.revision) {
+        throw new ApiRequestError("Conflict", 409, "LOGIN_TWO_FACTOR_POLICY_CONFLICT");
+      }
+      demoLoginTwoFactorPolicy = {
+        ...demoLoginTwoFactorPolicy,
+        enabled,
+        revision: demoLoginTwoFactorPolicy.revision + 1,
+      };
+      return { ...demoLoginTwoFactorPolicy };
+    }
+    return request<LoginTwoFactorPolicy>("/users/login-two-factor-policy", {
+      method: "PUT",
+      body: JSON.stringify(revision !== undefined ? { enabled, revision } : { enabled }),
+    });
+  },
   mailSettings: () => request<MailSettings>("/mail/settings"),
   saveMailSettings: (input: MailSettings) => request<MailSettings>("/mail/settings", {method: "PUT", body: JSON.stringify(input)}),
   testMail: (email: string) => request<void>("/mail/test", {method: "POST", body: JSON.stringify({email})}),
   recoveryEmail: () => request<{email: string}>("/auth/recovery-email"),
   bindRecoveryEmail: (email: string, password: string) => request<void>("/auth/recovery-email", {method: "POST", body: JSON.stringify({email, password})}),
+  recoveryOptions: async (): Promise<RecoveryOptions> => {
+    if (demoMode) return { mailEnabled: true, twoFactorConfigured: true };
+    return request<RecoveryOptions>("/auth/recovery/options");
+  },
   requestPasswordReset: (email: string) => request<void>("/auth/recovery/request", {method: "POST", body: JSON.stringify({email})}),
   verifyRecoveryEmail: (token: string) => request<void>("/auth/recovery/verify", {method: "POST", body: JSON.stringify({token})}),
   resetPassword: (token: string, password: string) => request<void>("/auth/recovery/reset", {method: "POST", body: JSON.stringify({token, password})}),
+  resetPasswordWithTwoFactor: async (input: TwoFactorRecoveryResetInput): Promise<void> => {
+    if (demoMode) {
+      await pause();
+      return;
+    }
+    return request<void>("/auth/recovery/two-factor/reset", { method: "POST", body: JSON.stringify(input) });
+  },
   isDemo: demoMode,
 
   async sessionStatus(): Promise<{ expiresAt: number; revocationRequested: boolean; serverTime: number }> {
@@ -666,7 +721,8 @@ export const api = {
   async getSession(): Promise<SessionUser | null> {
     if (demoMode) return null;
     try {
-      return await request("/auth/session");
+      const session = await request<SessionUser | null>("/auth/session");
+      return session ? normalizeSessionUser(session) : null;
     } catch (reason) {
       if (reason instanceof ApiRequestError && reason.status === 401) return null;
       throw reason;
@@ -678,32 +734,98 @@ export const api = {
     return request("/auth/setup-status", { signal }, { timeoutMs: 8_000 });
   },
 
-  async login(username: string, password: string): Promise<SessionUser> {
+  async login(username: string, password: string): Promise<LoginResult> {
     if (!demoMode) {
-      const session = await request<SessionUser>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+      const result = await request<LoginResult>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
       csrfToken = undefined;
-      return session;
+      return isTwoFactorLoginChallenge(result) ? result : normalizeSessionUser(result);
     }
     await pause();
     const user = users.find((candidate) => candidate.username === username && candidate.status === "ACTIVE");
-    if (!user || password.length < 4) throw new Error("用户名或密码不正确");
-    return { ...user, canChangePasswordWithoutCurrent: user.mustChangePassword };
+    if (!user || password.length < 4) throw new Error(translate(getActiveLocale(), "errors.demoInvalidCredentials"));
+    return {
+      ...normalizeSessionUser(localizeDemoUser(user, getActiveLocale())),
+      canChangePasswordWithoutCurrent: user.mustChangePassword,
+    };
+  },
+
+  async verifyLoginTwoFactor(code: string, recovery: boolean): Promise<SessionUser> {
+    if (!demoMode) {
+      const session = await request<SessionUser>("/auth/login/two-factor/verify", {
+        method: "POST",
+        body: JSON.stringify({ code, recovery }),
+      });
+      csrfToken = undefined;
+      return normalizeSessionUser(session);
+    }
+    await pause();
+    const fallbackUser = users[0];
+    return normalizeSessionUser(localizeDemoUser(fallbackUser, getActiveLocale()));
+  },
+
+  async beginLoginTwoFactorEnrollment(): Promise<TwoFactorEnrollment> {
+    if (!demoMode) {
+      return request<TwoFactorEnrollment>("/auth/login/two-factor/enrollment", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+    }
+    await pause();
+    return {
+      id: "demo-login-enrollment",
+      secret: "JBSWY3DPEHPK3PXP",
+      uri: "otpauth://totp/Humite:owner?secret=JBSWY3DPEHPK3PXP&issuer=Humite&algorithm=SHA1&digits=6&period=30",
+      expiresAt: Date.now() + 600_000,
+    };
+  },
+
+  async confirmLoginTwoFactorEnrollment(id: string, code: string): Promise<LoginTwoFactorConfirmResponse> {
+    if (!demoMode) {
+      const result = await request<LoginTwoFactorConfirmResponse>("/auth/login/two-factor/confirm", {
+        method: "POST",
+        body: JSON.stringify({ id, code }),
+      });
+      csrfToken = undefined;
+      return {
+        recoveryCodes: result.recoveryCodes,
+        user: normalizeSessionUser(result.user),
+      };
+    }
+    await pause();
+    const fallbackUser = users[0];
+    return {
+      recoveryCodes: ["DEMO0001-DEMO0002-DEMO0003-DEMO0004"],
+      user: normalizeSessionUser(localizeDemoUser(fallbackUser, getActiveLocale())),
+    };
+  },
+
+  async cancelLoginTwoFactor(): Promise<void> {
+    if (!demoMode) {
+      try {
+        await request<void>("/auth/login/two-factor/cancel", { method: "POST" });
+      } finally {
+        csrfToken = undefined;
+      }
+      return;
+    }
+    await pause(50);
   },
 
   async setupOwner(input: { username: string; displayName: string; password: string }): Promise<SessionUser> {
     if (!demoMode) {
       const session = await request<SessionUser>("/auth/setup", { method: "POST", body: JSON.stringify(input) });
       csrfToken = undefined;
-      return session;
+      return normalizeSessionUser(session);
     }
     await pause();
-    if (input.password.length < 12) throw new Error("密码至少需要 12 个字符");
+    if (input.password.length < 12) throw new Error(translate(getActiveLocale(), "errors.demoSetupPasswordTooShort"));
     return {
       id: "user-owner",
       username: input.username,
       displayName: input.displayName,
       role: "OWNER",
       mustChangePassword: false,
+      preferredLanguage: null,
     };
   },
 
@@ -723,18 +845,43 @@ export const api = {
   async updateProfile(input: { username: string; displayName: string; currentPassword: string }): Promise<SessionUser> {
     const result = await request<SessionUser>("/auth/profile", { method: "PUT", body: JSON.stringify(input) });
     csrfToken = undefined;
-    return result;
+    return normalizeSessionUser(result);
+  },
+
+  async updateLanguagePreference(preferredLanguage: AppLocale | null): Promise<SessionUser> {
+    const normalized = normalizeAppLocale(preferredLanguage);
+    if (!demoMode) {
+      const session = await request<SessionUser>("/auth/preferences", {
+        method: "PUT",
+        body: JSON.stringify({ preferredLanguage: normalized }),
+      });
+      return {
+        ...session,
+        preferredLanguage: normalizeAppLocale(session.preferredLanguage),
+      };
+    }
+    await pause(60);
+    const current = demoSessionUser();
+    if (!current) {
+      throw new ApiRequestError(translate(getActiveLocale(), "errors.demoAuthRequired"), 401, "AUTH_REQUIRED");
+    }
+    users = users.map((user) => (user.id === current.id ? { ...user, preferredLanguage: normalized } : user));
+    return { ...current, preferredLanguage: normalized };
   },
 
   async changePassword(input: ChangePasswordInput): Promise<SessionUser> {
-    if (!demoMode) return request("/auth/password", { method: "PUT", body: JSON.stringify(input) });
-    await pause();
-    const current = demoSessionUser();
-    if (!current) throw new Error("请先登录。");
-    if (!(current.mustChangePassword && current.canChangePasswordWithoutCurrent) && !input.currentPassword?.trim()) {
-      throw new Error("请输入当前密码。");
+    if (!demoMode) {
+      const session = await request<SessionUser>("/auth/password", { method: "PUT", body: JSON.stringify(input) });
+      return normalizeSessionUser(session);
     }
-    if (input.newPassword.length < 12) throw new Error("新密码至少需要 12 个字符");
+    await pause();
+    const locale = getActiveLocale();
+    const current = demoSessionUser();
+    if (!current) throw new Error(translate(locale, "errors.demoAuthRequired"));
+    if (!(current.mustChangePassword && current.canChangePasswordWithoutCurrent) && !input.currentPassword?.trim()) {
+      throw new Error(translate(locale, "errors.demoCurrentPasswordRequired"));
+    }
+    if (input.newPassword.length < 12) throw new Error(translate(locale, "errors.demoNewPasswordTooShort"));
     users = users.map((user) => user.id === current.id ? { ...user, mustChangePassword: false } : user);
     return { ...current, mustChangePassword: false, canChangePasswordWithoutCurrent: false };
   },
@@ -759,16 +906,19 @@ export const api = {
       return request(`/books?${params.toString()}`, { signal: input.signal });
     }
     await pause(120);
-    if (input.signal?.aborted) throw new DOMException("请求已取消", "AbortError");
-    const query = input.q?.trim().toLocaleLowerCase("zh-CN") ?? "";
-    const filtered = books.filter((book) => book.status === "AVAILABLE"
-      && matchesThema(book.subjectCodes, input.subjectCode)
+    const locale = getActiveLocale();
+    if (input.signal?.aborted) throw new DOMException(translate(locale, "errors.demoRequestAborted"), "AbortError");
+    const query = toLocaleLower(input.q?.trim() ?? "", locale);
+    const filtered = books
+      .filter((book) => book.status === "AVAILABLE")
+      .map((book) => localizeDemoBook(book, locale))
+      .filter((book) => matchesThema(book.subjectCodes, input.subjectCode)
       && (!input.format || book.format === input.format)
       && (!input.categoryId || categories.some((category) => category.id === input.categoryId && category.bookIds.includes(book.id)))
-      && (!query || `${book.title} ${book.author} ${book.tags.join(" ")}`.toLocaleLowerCase("zh-CN").includes(query)));
+      && (!query || toLocaleLower(`${book.title} ${book.author} ${book.tags.join(" ")}`, locale).includes(query)));
     filtered.sort((left, right) => {
-      if (input.sort === "title") return left.title.localeCompare(right.title, "zh-CN");
-      if (input.sort === "author") return left.author.localeCompare(right.author, "zh-CN");
+      if (input.sort === "title") return compareLocaleText(left.title, right.title, locale);
+      if (input.sort === "author") return compareLocaleText(left.author, right.author, locale);
       return right.addedAt.localeCompare(left.addedAt);
     });
     const offset = Math.max(0, Number(input.cursor ?? 0) || 0);
@@ -785,24 +935,26 @@ export const api = {
       return request(`/categories${suffix}`, { signal: input.signal });
     }
     await pause(80);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
-    const query = input.q?.trim().toLocaleLowerCase("zh-CN") ?? "";
+    const query = toLocaleLower(input.q?.trim() ?? "", locale);
     return {
       editable: canManageDemo(user),
       items: categories
         .map((category) => demoCategory(category, user))
         .filter((category) => category.bookCount > 0 || Boolean(user))
-        .filter((category) => !query || `${category.name} ${category.description ?? ""}`.toLocaleLowerCase("zh-CN").includes(query)),
+        .filter((category) => !query || toLocaleLower(`${category.name} ${category.description ?? ""}`, locale).includes(query)),
     };
   },
 
   async getCategory(id: string): Promise<CategoryDetail> {
     if (!demoMode) return request(`/categories/${id}`);
     await pause(60);
+    const locale = getActiveLocale();
     const category = categories.find((candidate) => candidate.id === id);
-    if (!category) throw new Error("未找到这个分类");
+    if (!category) throw new Error(translate(locale, "errors.demoCategoryNotFound"));
     const result = demoCategory(category, demoSessionUser());
-    if (!demoSessionUser() && result.bookCount === 0) throw new Error("未找到这个分类");
+    if (!demoSessionUser() && result.bookCount === 0) throw new Error(translate(locale, "errors.demoCategoryNotFound"));
     return result;
   },
 
@@ -816,19 +968,21 @@ export const api = {
       return request(`/categories/${input.id}/books?${params.toString()}`, { signal: input.signal });
     }
     await pause(90);
+    const locale = getActiveLocale();
     const category = categories.find((candidate) => candidate.id === input.id);
-    if (!category) throw new Error("未找到这个分类");
+    if (!category) throw new Error(translate(locale, "errors.demoCategoryNotFound"));
     const visibleIds = visibleDemoBookIds(demoSessionUser());
-    const query = input.q?.trim().toLocaleLowerCase("zh-CN") ?? "";
+    const query = toLocaleLower(input.q?.trim() ?? "", locale);
     const filtered = category.bookIds
       .filter((id) => visibleIds.has(id))
       .map((id) => books.find((book) => book.id === id))
       .filter((book): book is Book => Boolean(book))
+      .map((book) => localizeDemoBook(book, locale))
       .filter((book) => !input.format || book.format === input.format)
-      .filter((book) => !query || `${book.title} ${book.author} ${book.description}`.toLocaleLowerCase("zh-CN").includes(query));
+      .filter((book) => !query || toLocaleLower(`${book.title} ${book.author} ${book.description}`, locale).includes(query));
     filtered.sort((left, right) => {
-      if (input.sort === "title") return left.title.localeCompare(right.title, "zh-CN");
-      if (input.sort === "author") return left.author.localeCompare(right.author, "zh-CN");
+      if (input.sort === "title") return compareLocaleText(left.title, right.title, locale);
+      if (input.sort === "author") return compareLocaleText(left.author, right.author, locale);
       return right.addedAt.localeCompare(left.addedAt);
     });
     const offset = Math.max(0, Number(input.cursor ?? 0) || 0);
@@ -842,9 +996,19 @@ export const api = {
   async createCategory(input: { name: string; description?: string }): Promise<CategoryDetail> {
     if (!demoMode) return request("/categories", { method: "POST", body: JSON.stringify(input) });
     await pause(70);
-    if (!canManageDemo(demoSessionUser())) throw new Error("只有站点所有者或管理员可以维护分类");
-    if (categories.some((category) => category.name.toLocaleLowerCase("zh-CN") === input.name.trim().toLocaleLowerCase("zh-CN"))) throw new Error("已经存在同名分类");
+    const locale = getActiveLocale();
+    if (!canManageDemo(demoSessionUser())) throw new Error(translate(locale, "errors.demoCategoryManageForbidden"));
+    const nameKey = toLocaleLower(input.name.trim(), locale);
+    if (
+      categories.some((category) => {
+        const localizedName = localizeDemoCategory(category, locale).name;
+        return toLocaleLower(category.name, locale) === nameKey || toLocaleLower(localizedName, locale) === nameKey;
+      })
+    ) {
+      throw new Error(translate(locale, "errors.demoCategoryExists"));
+    }
     const category: DemoCategory = { id: `category-${Date.now()}`, name: input.name.trim(), description: input.description?.trim() || undefined, bookIds: [] };
+    markDemoCategoryEdited(category.id);
     categories = [...categories, category];
     return demoCategory(category, demoSessionUser());
   },
@@ -852,9 +1016,11 @@ export const api = {
   async updateCategory(id: string, input: { name: string; description?: string }): Promise<CategoryDetail> {
     if (!demoMode) return request(`/categories/${id}`, { method: "PATCH", body: JSON.stringify(input) });
     await pause(70);
-    if (!canManageDemo(demoSessionUser())) throw new Error("只有站点所有者或管理员可以维护分类");
+    const locale = getActiveLocale();
+    if (!canManageDemo(demoSessionUser())) throw new Error(translate(locale, "errors.demoCategoryManageForbidden"));
     const index = categories.findIndex((category) => category.id === id);
-    if (index < 0) throw new Error("未找到这个分类");
+    if (index < 0) throw new Error(translate(locale, "errors.demoCategoryNotFound"));
+    markDemoCategoryEdited(id);
     categories = categories.map((category) => category.id === id ? { ...category, name: input.name.trim(), description: input.description?.trim() || undefined } : category);
     return demoCategory(categories[index], demoSessionUser());
   },
@@ -862,14 +1028,16 @@ export const api = {
   async deleteCategory(id: string): Promise<void> {
     if (!demoMode) return request(`/categories/${id}`, { method: "DELETE" });
     await pause(70);
-    if (!canManageDemo(demoSessionUser())) throw new Error("只有站点所有者或管理员可以维护分类");
+    if (!canManageDemo(demoSessionUser())) throw new Error(translate(getActiveLocale(), "errors.demoCategoryManageForbidden"));
     categories = categories.filter((category) => category.id !== id);
   },
 
   async reorderCategories(categoryIds: string[]): Promise<CategoryList> {
     if (!demoMode) return request("/categories/order", { method: "PUT", body: JSON.stringify({ categoryIds }) });
     await pause(70);
-    if (categoryIds.length !== categories.length || new Set(categoryIds).size !== categories.length) throw new Error("分类列表已经变化，请刷新后重试");
+    if (categoryIds.length !== categories.length || new Set(categoryIds).size !== categories.length) {
+      throw new Error(translate(getActiveLocale(), "errors.demoCategoryListChanged"));
+    }
     const byId = new Map(categories.map((category) => [category.id, category]));
     categories = categoryIds.map((id) => byId.get(id)).filter((category): category is DemoCategory => Boolean(category));
     return this.listCategories();
@@ -888,7 +1056,7 @@ export const api = {
   async replaceBookCategories(bookId: string, categoryIds: string[]): Promise<CategoryList> {
     if (!demoMode) return request(`/books/${bookId}/categories`, { method: "PUT", body: JSON.stringify({ categoryIds }) });
     await pause(70);
-    if (!canManageDemo(demoSessionUser())) throw new Error("只有站点所有者或管理员可以维护分类");
+    if (!canManageDemo(demoSessionUser())) throw new Error(translate(getActiveLocale(), "errors.demoCategoryManageForbidden"));
     const selected = new Set(categoryIds);
     categories = categories.map((category) => ({
       ...category,
@@ -907,13 +1075,14 @@ export const api = {
       return request(`/booklists${suffix}`, { signal: input.signal });
     }
     await pause(80);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
-    const query = input.q?.trim().toLocaleLowerCase("zh-CN") ?? "";
+    const query = toLocaleLower(input.q?.trim() ?? "", locale);
     return {
       items: booklists
         .filter((booklist) => canViewDemoBooklist(booklist, user))
-        .filter((booklist) => !query || `${booklist.title} ${booklist.description ?? ""}`.toLocaleLowerCase("zh-CN").includes(query))
-        .map((booklist) => demoBooklist(booklist, user)),
+        .map((booklist) => demoBooklist(booklist, user))
+        .filter((booklist) => !query || toLocaleLower(`${booklist.title} ${booklist.description ?? ""}`, locale).includes(query)),
     };
   },
 
@@ -922,7 +1091,7 @@ export const api = {
     await pause(60);
     const user = demoSessionUser();
     const booklist = booklists.find((candidate) => candidate.id === id);
-    if (!booklist || !canViewDemoBooklist(booklist, user)) throw new Error("未找到这个书单");
+    if (!booklist || !canViewDemoBooklist(booklist, user)) throw new Error(translate(getActiveLocale(), "errors.demoBooklistNotFound"));
     return demoBooklist(booklist, user);
   },
 
@@ -935,17 +1104,19 @@ export const api = {
       return request(`/booklists/${input.id}/books?${params.toString()}`, { signal: input.signal });
     }
     await pause(90);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
     const booklist = booklists.find((candidate) => candidate.id === input.id);
-    if (!booklist || !canViewDemoBooklist(booklist, user)) throw new Error("未找到这个书单");
+    if (!booklist || !canViewDemoBooklist(booklist, user)) throw new Error(translate(locale, "errors.demoBooklistNotFound"));
     const visibleIds = visibleDemoBookIds(user);
-    const query = input.q?.trim().toLocaleLowerCase("zh-CN") ?? "";
+    const query = toLocaleLower(input.q?.trim() ?? "", locale);
     const filtered = booklist.bookIds
       .filter((id) => visibleIds.has(id))
       .map((id) => books.find((book) => book.id === id))
       .filter((book): book is Book => Boolean(book))
+      .map((book) => localizeDemoBook(book, locale))
       .filter((book) => !input.format || book.format === input.format)
-      .filter((book) => !query || `${book.title} ${book.author} ${book.description}`.toLocaleLowerCase("zh-CN").includes(query));
+      .filter((book) => !query || toLocaleLower(`${book.title} ${book.author} ${book.description}`, locale).includes(query));
     const offset = Math.max(0, Number(input.cursor ?? 0) || 0);
     const limit = input.limit ?? 36;
     return {
@@ -957,9 +1128,10 @@ export const api = {
   async createBooklist(input: { title: string; description?: string; kind: BooklistKind; visibility: BooklistVisibility }): Promise<BooklistDetail> {
     if (!demoMode) return request("/booklists", { method: "POST", body: JSON.stringify(input) });
     await pause(70);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
-    if (!user) throw new Error("请先登录");
-    if (input.kind === "OFFICIAL" && !canManageDemo(user)) throw new Error("只有站点所有者或管理员可以创建官方书单");
+    if (!user) throw new Error(translate(locale, "errors.demoAuthRequired"));
+    if (input.kind === "OFFICIAL" && !canManageDemo(user)) throw new Error(translate(locale, "errors.demoOfficialBooklistForbidden"));
     ensureDemoBooklistTitleAvailable(user.id, input.title);
     const booklist: DemoBooklist = {
       id: `booklist-${Date.now()}`,
@@ -973,6 +1145,7 @@ export const api = {
       revision: 0,
       updatedAt: new Date().toISOString(),
     };
+    markDemoBooklistEdited(booklist.id);
     booklists = [...booklists, booklist];
     return demoBooklist(booklist, user);
   },
@@ -980,15 +1153,17 @@ export const api = {
   async updateBooklist(id: string, input: { title: string; description?: string; visibility: BooklistVisibility; revision: number }): Promise<BooklistDetail> {
     if (!demoMode) return request(`/booklists/${id}`, { method: "PATCH", body: JSON.stringify(input) });
     await pause(70);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
     const booklist = booklists.find((candidate) => candidate.id === id);
-    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error("只有书单创建者可以修改这个书单");
-    if (booklist.revision !== input.revision) throw new Error("书单已经变化，请刷新后重试");
+    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error(translate(locale, "errors.demoBooklistEditForbidden"));
+    if (booklist.revision !== input.revision) throw new Error(translate(locale, "errors.demoBooklistChanged"));
     if (input.visibility === "PUBLIC") {
       const hidden = booklist.bookIds.filter((bookId) => !displayBookIds.includes(bookId));
-      if (hidden.length) throw new Error("公开书单只能包含公共书目，请先移出未公开书籍");
+      if (hidden.length) throw new Error(translate(locale, "errors.demoBooklistPublicOnlyWithRemoval"));
     }
     ensureDemoBooklistTitleAvailable(booklist.ownerId, input.title, booklist);
+    markDemoBooklistEdited(id);
     const updated: DemoBooklist = { ...booklist, title: input.title.trim(), description: input.description?.trim() || undefined, visibility: input.visibility, revision: booklist.revision + 1, updatedAt: new Date().toISOString() };
     booklists = booklists.map((candidate) => candidate.id === id ? updated : candidate);
     return demoBooklist(updated, user);
@@ -997,21 +1172,25 @@ export const api = {
   async deleteBooklist(id: string, revision: number): Promise<void> {
     if (!demoMode) return request(`/booklists/${id}?revision=${revision}`, { method: "DELETE" });
     await pause(70);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
     const booklist = booklists.find((candidate) => candidate.id === id);
-    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error("只有书单创建者可以删除这个书单");
-    if (booklist.revision !== revision) throw new Error("书单已经变化，请刷新后重试");
+    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error(translate(locale, "errors.demoBooklistDeleteForbidden"));
+    if (booklist.revision !== revision) throw new Error(translate(locale, "errors.demoBooklistChanged"));
     booklists = booklists.filter((candidate) => candidate.id !== id);
   },
 
   async addBooklistBooks(id: string, bookIds: string[], revision: number): Promise<BooklistDetail> {
     if (!demoMode) return request(`/booklists/${id}/books`, { method: "POST", body: JSON.stringify({ bookIds, revision }) });
     await pause(70);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
     const booklist = booklists.find((candidate) => candidate.id === id);
-    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error("只有书单创建者可以修改这个书单");
-    if (booklist.revision !== revision) throw new Error("书单已经变化，请刷新后重试");
-    if (booklist.visibility === "PUBLIC" && bookIds.some((bookId) => !displayBookIds.includes(bookId))) throw new Error("公开书单只能包含公共书目");
+    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error(translate(locale, "errors.demoBooklistEditForbidden"));
+    if (booklist.revision !== revision) throw new Error(translate(locale, "errors.demoBooklistChanged"));
+    if (booklist.visibility === "PUBLIC" && bookIds.some((bookId) => !displayBookIds.includes(bookId))) {
+      throw new Error(translate(locale, "errors.demoBooklistPublicOnly"));
+    }
     const updated: DemoBooklist = { ...booklist, bookIds: [...new Set([...booklist.bookIds, ...bookIds])], revision: booklist.revision + 1, updatedAt: new Date().toISOString() };
     booklists = booklists.map((candidate) => candidate.id === id ? updated : candidate);
     return demoBooklist(updated, user);
@@ -1020,10 +1199,11 @@ export const api = {
   async removeBooklistBook(id: string, bookId: string, revision: number): Promise<BooklistDetail> {
     if (!demoMode) return request(`/booklists/${id}/books/${bookId}?revision=${revision}`, { method: "DELETE" });
     await pause(70);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
     const booklist = booklists.find((candidate) => candidate.id === id);
-    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error("只有书单创建者可以修改这个书单");
-    if (booklist.revision !== revision) throw new Error("书单已经变化，请刷新后重试");
+    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error(translate(locale, "errors.demoBooklistEditForbidden"));
+    if (booklist.revision !== revision) throw new Error(translate(locale, "errors.demoBooklistChanged"));
     const updated: DemoBooklist = { ...booklist, bookIds: booklist.bookIds.filter((candidate) => candidate !== bookId), revision: booklist.revision + 1, updatedAt: new Date().toISOString() };
     booklists = booklists.map((candidate) => candidate.id === id ? updated : candidate);
     return demoBooklist(updated, user);
@@ -1032,10 +1212,13 @@ export const api = {
   async reorderBooklistBooks(id: string, bookIds: string[], revision: number): Promise<BooklistDetail> {
     if (!demoMode) return request(`/booklists/${id}/order`, { method: "PUT", body: JSON.stringify({ bookIds, revision }) });
     await pause(70);
+    const locale = getActiveLocale();
     const user = demoSessionUser();
     const booklist = booklists.find((candidate) => candidate.id === id);
-    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error("只有书单创建者可以修改这个书单");
-    if (booklist.revision !== revision || bookIds.length !== booklist.bookIds.length || new Set(bookIds).size !== bookIds.length || booklist.bookIds.some((bookId) => !bookIds.includes(bookId))) throw new Error("书单已经变化，请刷新后重试");
+    if (!booklist || !canEditDemoBooklist(booklist, user)) throw new Error(translate(locale, "errors.demoBooklistEditForbidden"));
+    if (booklist.revision !== revision || bookIds.length !== booklist.bookIds.length || new Set(bookIds).size !== bookIds.length || booklist.bookIds.some((bookId) => !bookIds.includes(bookId))) {
+      throw new Error(translate(locale, "errors.demoBooklistChanged"));
+    }
     const updated: DemoBooklist = { ...booklist, bookIds: [...bookIds], revision: booklist.revision + 1, updatedAt: new Date().toISOString() };
     booklists = booklists.map((candidate) => candidate.id === id ? updated : candidate);
     return demoBooklist(updated, user);
@@ -1053,19 +1236,23 @@ export const api = {
       return request(`/display-books?${params.toString()}`, { signal: input.signal });
     }
     await pause(100);
-    if (input.signal?.aborted) throw new DOMException("请求已取消", "AbortError");
-    const query = input.q?.trim().toLocaleLowerCase("zh-CN") ?? "";
+    const locale = getActiveLocale();
+    if (input.signal?.aborted) throw new DOMException(translate(locale, "errors.demoRequestAborted"), "AbortError");
+    const query = toLocaleLower(input.q?.trim() ?? "", locale);
     let displayed = displayBookIds
-      .map((id, index) => ({ book: books.find((candidate) => candidate.id === id), index }))
+      .map((id, index) => {
+        const found = books.find((candidate) => candidate.id === id);
+        return { book: found ? localizeDemoBook(found, locale) : undefined, index };
+      })
       .filter((item): item is { book: Book; index: number } => Boolean(item.book))
       .filter(({ book }) => (!input.categoryId || categories.some((category) => category.id === input.categoryId && category.bookIds.includes(book.id)))
         && matchesThema(book.subjectCodes, input.subjectCode)
       && (!input.format || book.format === input.format)
-        && (!query || `${book.title} ${book.author} ${book.tags.join(" ")}`.toLocaleLowerCase("zh-CN").includes(query)));
+        && (!query || toLocaleLower(`${book.title} ${book.author} ${book.tags.join(" ")}`, locale).includes(query)));
     if (input.sort) {
       displayed = [...displayed].sort((left, right) => {
-        if (input.sort === "title") return left.book.title.localeCompare(right.book.title, "zh-CN");
-        if (input.sort === "author") return left.book.author.localeCompare(right.book.author, "zh-CN");
+        if (input.sort === "title") return compareLocaleText(left.book.title, right.book.title, locale);
+        if (input.sort === "author") return compareLocaleText(left.book.author, right.book.author, locale);
         return right.book.addedAt.localeCompare(left.book.addedAt) || left.book.id.localeCompare(right.book.id);
       });
     }
@@ -1078,21 +1265,24 @@ export const api = {
   async getDisplayBook(id: string): Promise<DisplayBook> {
     if (!demoMode) return request(`/display-books/${id}`);
     await pause(60);
+    const locale = getActiveLocale();
     const index = displayBookIds.indexOf(id);
-    if (index < 0) throw new Error("这本书不在公共展示书目中");
+    if (index < 0) throw new Error(translate(locale, "errors.demoDisplayBookNotPublic"));
     const book = books.find((candidate) => candidate.id === id);
-    if (!book) throw new Error("未找到这本书");
-    return displayBook(book, index + 1);
+    if (!book) throw new Error(translate(locale, "errors.demoBookNotFound"));
+    return displayBook(localizeDemoBook(book, locale), index + 1);
   },
 
   async getDisplayBookMetadata(bookId: string): Promise<PublicBookMetadata> {
     if (!demoMode) return request(`/display-books/${bookId}/metadata`);
     await api.getDisplayBook(bookId);
-    const book = books.find(candidate => candidate.id === bookId);
-    if (!book) throw new Error("未找到这本书");
+    const locale = getActiveLocale();
+    const rawBook = books.find(candidate => candidate.id === bookId);
+    if (!rawBook) throw new Error(translate(locale, "errors.demoBookNotFound"));
+    const book = localizeDemoBook(rawBook, locale);
     const metadata: PublicBookMetadata = { id: book.id, title: book.title, authors: [book.author], translators: [],
-      description: book.description, language: "zh-CN", publisher: "Humite典藏", publishedDate: "2026",
-      isbn: "", series: "灯火集", tags: book.tags, subjectCodes: book.subjectCodes ?? [], sources: {} };
+      description: book.description, language: locale === "en" ? "en" : "zh-CN", publisher: locale === "en" ? "Humite Press" : "Humite典藏", publishedDate: "2026",
+      isbn: "", series: book.series ?? (locale === "en" ? "Lantern Collection" : "灯火集"), tags: book.tags, subjectCodes: book.subjectCodes ?? [], sources: {} };
     return {
       id: metadata.id, title: metadata.title, subtitle: metadata.subtitle, authors: metadata.authors,
       translators: metadata.translators, language: metadata.language, publisher: metadata.publisher,
@@ -1113,17 +1303,18 @@ export const api = {
   async addDisplayBook(bookId: string, revision: number): Promise<DisplayBook> {
     if (!demoMode) return request("/display-books", { method: "POST", body: JSON.stringify({ bookId, revision }) });
     await pause(80);
-    if (revision !== displayRevision) throw new Error("公共书单已发生变化，请刷新后重试。");
-    if (!books.some((book) => book.id === bookId && book.status === "AVAILABLE")) throw new Error("只能公开已有可用书籍");
+    const locale = getActiveLocale();
+    if (revision !== displayRevision) throw new Error(translate(locale, "errors.demoDisplayListChanged"));
+    if (!books.some((book) => book.id === bookId && book.status === "AVAILABLE")) throw new Error(translate(locale, "errors.demoDisplayBookUnavailable"));
     if (!displayBookIds.includes(bookId)) { displayBookIds = [...displayBookIds, bookId]; displayRevision += 1; }
     const book = books.find((candidate) => candidate.id === bookId)!;
-    return displayBook(book, displayBookIds.indexOf(bookId) + 1);
+    return displayBook(localizeDemoBook(book, locale), displayBookIds.indexOf(bookId) + 1);
   },
 
   async removeDisplayBook(bookId: string, revision: number): Promise<void> {
     if (!demoMode) return request(`/display-books/${bookId}?revision=${revision}`, { method: "DELETE" });
     await pause(80);
-    if (revision !== displayRevision) throw new Error("公共书单已发生变化，请刷新后重试。");
+    if (revision !== displayRevision) throw new Error(translate(getActiveLocale(), "errors.demoDisplayListChanged"));
     if (displayBookIds.includes(bookId)) { displayBookIds = displayBookIds.filter((id) => id !== bookId); displayRevision += 1; }
   },
 
@@ -1131,7 +1322,7 @@ export const api = {
     if (!demoMode) return request("/display-books/order", { method: "PUT", body: JSON.stringify({ bookIds, revision }) });
     await pause(80);
     if (revision !== displayRevision || bookIds.length !== displayBookIds.length || new Set(bookIds).size !== displayBookIds.length
-      || displayBookIds.some((id) => !bookIds.includes(id))) throw new Error("公共书单已发生变化，请刷新后重试。");
+      || displayBookIds.some((id) => !bookIds.includes(id))) throw new Error(translate(getActiveLocale(), "errors.demoDisplayListChanged"));
     displayBookIds = [...bookIds];
     displayRevision += 1;
     return this.listDisplayBooks();
@@ -1140,9 +1331,10 @@ export const api = {
   async getBook(id: string): Promise<Book> {
     if (!demoMode) return request(`/books/${id}`);
     await pause(80);
+    const locale = getActiveLocale();
     const book = books.find((candidate) => candidate.id === id);
-    if (!book) throw new Error("未找到这本书");
-    return book;
+    if (!book) throw new Error(translate(locale, "errors.demoBookNotFound"));
+    return localizeDemoBook(book, locale);
   },
 
   async getReadingPosition(bookId: string): Promise<ReadingPosition | null> {
@@ -1173,16 +1365,18 @@ export const api = {
   async getReadingOverview(signal?: AbortSignal): Promise<ReadingOverview> {
     if (!demoMode) return request("/reading-overview", { signal });
     await pause(40);
+    const locale = getActiveLocale();
     const stats = demoWeeklyReadingStats();
     const today = localDateKey(new Date());
     const start = new Date(`${stats.weekStart}T00:00:00`).getTime();
     const end = new Date(`${stats.weekEnd}T00:00:00`); end.setDate(end.getDate() + 1);
-    const featuredBook = books.filter(book => book.status === "AVAILABLE" && new Date(book.addedAt).getTime() >= start && new Date(book.addedAt).getTime() < end.getTime())
+    const featuredRaw = books.filter(book => book.status === "AVAILABLE" && new Date(book.addedAt).getTime() >= start && new Date(book.addedAt).getTime() < end.getTime())
       .sort((a, b) => b.addedAt.localeCompare(a.addedAt))[0] ?? null;
+    const featuredBook = featuredRaw ? localizeDemoBook(featuredRaw, locale) : null;
     const recentReading = [...readingPositions.values()]
       .filter(position => position.locator.trim() && books.some(book => book.id === position.bookId && book.status === "AVAILABLE"))
       .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || b.bookId.localeCompare(a.bookId))
-      .slice(0, 3).map(position => ({ book: books.find(book => book.id === position.bookId)!, position }));
+      .slice(0, 3).map(position => ({ book: localizeDemoBook(books.find(book => book.id === position.bookId)!, locale), position }));
     return { today, featuredBook, recentReading, stats };
   },
 
@@ -1205,19 +1399,21 @@ export const api = {
   async getBookMetadata(bookId: string): Promise<BookMetadata> {
     if (!demoMode) return request(`/books/${bookId}/metadata`);
     await pause(80);
-    const book = books.find((candidate) => candidate.id === bookId);
-    if (!book) throw new Error("未找到这本书");
+    const locale = getActiveLocale();
+    const rawBook = books.find((candidate) => candidate.id === bookId);
+    if (!rawBook) throw new Error(translate(locale, "errors.demoBookNotFound"));
+    const book = localizeDemoBook(rawBook, locale);
     return {
       id: book.id,
       title: book.title,
       authors: [book.author],
       translators: [],
       description: book.description,
-      language: "zh-CN",
-      publisher: "Humite典藏",
+      language: locale === "en" ? "en" : "zh-CN",
+      publisher: locale === "en" ? "Humite Press" : "Humite典藏",
       publishedDate: "2026",
       isbn: "",
-      series: "灯火集",
+      series: book.series ?? (locale === "en" ? "Lantern Collection" : "灯火集"),
       tags: book.tags,
       subjectCodes: book.subjectCodes ?? [],
       sources: {},
@@ -1231,10 +1427,12 @@ export const api = {
       body: JSON.stringify({ ...input, bookFileId: book.fileId, expectedFingerprint: book.fingerprint }),
     });
     await pause(160);
+    markDemoBookEdited(book.id);
     books = books.map((candidate) => candidate.id === book.id ? {
       ...candidate,
       title: input.title,
       author: input.authors.join(" / "),
+      series: input.series,
       description: input.description ?? "",
       tags: input.tags,
       subjectCodes: input.subjectCodes ?? [],
@@ -1261,18 +1459,28 @@ export const api = {
   async listUsers(): Promise<ManagedUser[]> {
     if (!demoMode) return request<{ items: ManagedUser[] }>("/users").then((result) => result.items);
     await pause();
-    return [...users];
+    const locale = getActiveLocale();
+    return users.map((user) => localizeDemoUser(user, locale));
+  },
+
+  updateDemoUserRole(userId: string, role: UserRole): ManagedUser | null {
+    const existing = users.find((candidate) => candidate.id === userId);
+    if (!existing) return null;
+    const updated: ManagedUser = { ...existing, role };
+    users = users.map((candidate) => (candidate.id === userId ? updated : candidate));
+    return localizeDemoUser(updated, getActiveLocale());
   },
 
   async createUser(input: { username: string; displayName: string; role: UserRole }): Promise<{ user: ManagedUser; temporaryPassword: string }> {
     if (!demoMode) return request("/users", { method: "POST", body: JSON.stringify(input) });
     await pause();
-    if (users.some((user) => user.username === input.username)) throw new Error("用户名已存在");
+    if (users.some((user) => user.username === input.username)) throw new Error(translate(getActiveLocale(), "errors.demoUserExists"));
     const user: ManagedUser = {
       id: randomId(),
       ...input,
       status: "ACTIVE",
       mustChangePassword: true,
+      preferredLanguage: null,
       createdAt: new Date().toISOString(),
     };
     users = [user, ...users];
@@ -1283,17 +1491,17 @@ export const api = {
     if (!demoMode) return request(`/users/${userId}/status`, { method: "PATCH" });
     await pause();
     const user = users.find((candidate) => candidate.id === userId);
-    if (!user || user.role === "OWNER") throw new Error("站点所有者账户不能被停用");
+    if (!user || user.role === "OWNER") throw new Error(translate(getActiveLocale(), "errors.demoOwnerDisableForbidden"));
     const updated = { ...user, status: user.status === "ACTIVE" ? "DISABLED" as const : "ACTIVE" as const };
     users = users.map((candidate) => candidate.id === userId ? updated : candidate);
-    return updated;
+    return localizeDemoUser(updated, getActiveLocale());
   },
 
   async resetTemporaryPassword(userId: string): Promise<{ username: string; temporaryPassword: string }> {
     if (!demoMode) return request(`/users/${userId}/temporary-password`, { method: "POST" });
     await pause();
     const user = users.find((candidate) => candidate.id === userId);
-    if (!user || user.role === "OWNER") throw new Error("不能重置站点所有者账户");
+    if (!user || user.role === "OWNER") throw new Error(translate(getActiveLocale(), "errors.demoOwnerResetForbidden"));
     users = users.map((candidate) => candidate.id === userId ? { ...candidate, mustChangePassword: true } : candidate);
     return { username: user.username, temporaryPassword: "Humite-Reset-8Q4N!" };
   },
@@ -1304,7 +1512,8 @@ export const api = {
   },
 
   async previewFileOperation(book: Book, type: FileOperationType, targetPath?: string, targetRootId?: string): Promise<FileOperationPreview> {
-    if (type === "MOVE") throw new Error("暂不支持移动书籍。");
+    const locale = getActiveLocale();
+    if (type === "MOVE") throw new Error(translate(locale, "errors.demoMoveUnsupported"));
     if (!demoMode) return request("/file-operations/preview", {
       method: "POST",
       body: JSON.stringify({ bookFileId: book.fileId ?? book.id, type, targetPath, targetRootId, expectedFingerprint: book.fingerprint }),
@@ -1321,11 +1530,11 @@ export const api = {
       requiredBytes: 0,
       expectedFingerprint: book.fingerprint,
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
-      conflicts: normalizedTarget?.includes("已存在") ? [{ code: "TARGET_EXISTS", message: "目标路径已有文件，Humite不会覆盖它。", path: normalizedTarget }] : [],
+      conflicts: normalizedTarget?.includes("已存在") ? [{ code: "TARGET_EXISTS", message: translate(locale, "errors.demoTargetExists"), path: normalizedTarget }] : [],
       warnings: type === "TRASH"
-        ? ["文件将保留 30 天；阅读记录和笔记不会删除。"]
+        ? [translate(locale, "errors.demoTrashWarning")]
         : type === "WRITE_METADATA"
-            ? ["写回会校验临时文件后直接覆盖当前原文件，不保留历史版本。"]
+            ? [translate(locale, "errors.demoWriteMetadataWarning")]
             : [],
     };
   },
@@ -1336,6 +1545,7 @@ export const api = {
       body: JSON.stringify({ recycleBinEntryId: entry.id, type, expectedFingerprint: entry.fingerprint }),
     }, { timeoutMs: 12_000 });
     await pause();
+    const locale = getActiveLocale();
     return {
       previewToken: randomId(),
       type,
@@ -1346,21 +1556,25 @@ export const api = {
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       conflicts: [],
       warnings: type === "RESTORE"
-        ? ["恢复会把文件移回原路径；如果路径已有新文件，操作将被阻止。"]
-        : ["永久清理会从 NAS 删除回收文件，且无法通过Humite恢复。"],
+        ? [translate(locale, "errors.demoRestoreWarning")]
+        : [translate(locale, "errors.demoPurgeWarning")],
     };
   },
 
   async executeFileOperation(preview: FileOperationPreview): Promise<FileOperation> {
-    if (preview.type === "MOVE") throw new Error("暂不支持移动书籍。");
+    const locale = getActiveLocale();
+    if (preview.type === "MOVE") throw new Error(translate(locale, "errors.demoMoveUnsupported"));
     if (!demoMode) return request("/file-operations", {
       method: "POST",
       headers: { "Idempotency-Key": `preview:${preview.previewToken}` },
       body: JSON.stringify({ previewToken: preview.previewToken, expectedFingerprint: preview.expectedFingerprint }),
-    }, { timeoutMs: 12_000 });
+    }, { timeoutMs: preview.type === "RENAME" ? 40_000 : 12_000 });
     await pause(400);
-    const book = books.find((candidate) => `${candidate.libraryRoot}/${candidate.relativePath}` === preview.sourcePath);
+    const book = books
+      .map((candidate) => localizeDemoBook(candidate, locale))
+      .find((candidate) => `${candidate.libraryRoot}/${candidate.relativePath}` === preview.sourcePath);
     if (book && preview.type === "RENAME" && preview.targetPath) {
+      markDemoBookRenamed(book.id);
       const prefix = `${book.libraryRoot}/`;
       const relativePath = preview.targetPath.startsWith(prefix) ? preview.targetPath.slice(prefix.length) : preview.targetPath;
       books = books.map((candidate) => candidate.id === book.id ? { ...candidate, relativePath } : candidate);
@@ -1377,7 +1591,7 @@ export const api = {
         originalPath: preview.sourcePath,
         trashPath: `.humite-trash/${randomId()}/${book.relativePath.split("/").at(-1)}`,
         sizeBytes: 8_842_122,
-        deletedBy: "林",
+        deletedBy: locale === "en" ? "Lin" : "林",
         deletedAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60_000).toISOString(),
         fingerprint: book.fingerprint,
@@ -1390,7 +1604,7 @@ export const api = {
       sourcePath: preview.sourcePath,
       targetPath: preview.targetPath,
       createdAt: new Date().toISOString(),
-      stage: "已校验并提交",
+      stage: translate(locale, "errors.demoUploadVerifiedStage"),
     };
     operations = [operation, ...operations];
     return operation;
@@ -1399,6 +1613,7 @@ export const api = {
   async listFileTaskHistoryPage(page = 0, pageSize = 10): Promise<FileTaskHistoryPage> {
     if (!demoMode) return request(`/file-task-history?page=${page}&pageSize=${pageSize}`);
     await pause();
+    const unknownTitle = translate(getActiveLocale(), "errors.demoUnknownBook");
     const items = operations.map((operation) => {
       const originalFilename = operation.sourcePath.split(/[\\/]/).filter(Boolean).at(-1) ?? null;
       return {
@@ -1406,7 +1621,7 @@ export const api = {
         type: "FILE_OPERATION" as const,
         action: operation.type,
         status: operation.status,
-        title: originalFilename?.replace(/\.(epub|pdf)$/i, "") || "未知书籍",
+        title: originalFilename?.replace(/\.(epub|pdf)$/i, "") || unknownTitle,
         originalFilename,
         createdAt: operation.createdAt,
         updatedAt: operation.createdAt,
@@ -1419,7 +1634,8 @@ export const api = {
   async listRecycleBin(): Promise<RecycleBinEntry[]> {
     if (!demoMode) return request<{ items: RecycleBinEntry[] }>("/recycle-bin").then((result) => result.items);
     await pause();
-    return [...recycleBin];
+    const locale = getActiveLocale();
+    return recycleBin.map((entry) => localizeDemoRecycleEntry(entry, locale));
   },
 
   async registrationStatus(): Promise<{ registrationEnabled: boolean }> { return request("/auth/registration-status"); },
@@ -1438,7 +1654,7 @@ export const api = {
   async listLibraryRoots(): Promise<LibraryRoot[]> {
     if (!demoMode) return request<{ items: LibraryRoot[] }>("/library-roots").then((result) => result.items);
     await pause();
-    return [...libraryRoots];
+    return getDemoLibraryRoots(getActiveLocale());
   },
 
   async listLiveLibraryRoots(): Promise<LibraryRoot[]> {
@@ -1468,13 +1684,15 @@ export const api = {
 
   async uploadBookContent(uploadId: string, file: File, onProgress: (progress: number) => void): Promise<BookUpload> {
     const token = await ensureCsrfToken();
+    const locale = getActiveLocale();
     return uploadBinary<BookUpload>(`/api/v1/book-uploads/${uploadId}/content`, {
-      file, csrfToken: token, onProgress,
+      file, csrfToken: token, onProgress, locale,
       expectedResponse: { id: uploadId, statuses: ["RECEIVING", "INSPECTING", "ENRICHING", "READY_FOR_REVIEW", "COMMITTING", "SUCCEEDED", "DUPLICATE", "FAILED", "CANCELLED", "EXPIRED"] },
       messages: {
-        failed: "上传失败",
-        interrupted: "网络中断，上传未完成",
-        invalidResponse: "服务器返回了无效响应，请刷新上传列表确认状态后重试",
+        failed: translate(locale, "errors.uploadBookFailed"),
+        interrupted: translate(locale, "errors.uploadBookInterrupted"),
+        invalidResponse: translate(locale, "errors.uploadBookInvalidResponse"),
+        aborted: translate(locale, "errors.uploadAborted"),
       },
     });
   },
@@ -1538,7 +1756,7 @@ export const api = {
   },
 
   async generateBookKnowledge(bookId: string): Promise<BookKnowledge[]> {
-    if (demoMode) throw new Error("演示模式不生成正文知识点，请连接真实书库服务。");
+    if (demoMode) throw new Error(translate(getActiveLocale(), "errors.demoKnowledgeUnsupported"));
     return request<{ items: BookKnowledge[] }>(`/knowledge/books/${encodeURIComponent(bookId)}/generate`, { method: "POST" }, { timeoutMs: 240000 }).then(result => result.items);
   },
 
@@ -1549,7 +1767,7 @@ export const api = {
   async getAiSettings(): Promise<AiSettings> {
     if (!demoMode) return request("/ai/settings");
     await pause(80);
-    return structuredClone(demoAiSettings);
+    return localizeDemoAiSettings(structuredClone(demoAiSettings), getActiveLocale());
   },
 
   async getAiServiceAvailability(): Promise<AiServiceAvailability> {
@@ -1563,14 +1781,16 @@ export const api = {
   },
 
   async getMetadataProviderSettings(): Promise<MetadataProviderSettings> {
-    if (demoMode) return structuredClone(demoMetadataProviders);
+    if (demoMode) {
+      return localizeDemoMetadataProviders(demoMetadataProviders, getActiveLocale());
+    }
     return request("/metadata-providers");
   },
 
   async updateMetadataProviderSettings(input: MetadataProviderSettingsInput): Promise<MetadataProviderSettings> {
     if (demoMode) {
       demoMetadataProviders = { providers: demoMetadataProviders.providers.map(provider => ({ ...provider, enabled: provider.available && (input.providers.find(item => item.id === provider.id)?.enabled ?? provider.enabled) })) };
-      return structuredClone(demoMetadataProviders);
+      return localizeDemoMetadataProviders(demoMetadataProviders, getActiveLocale());
     }
     return request("/metadata-providers", { method: "PUT", body: JSON.stringify(input) });
   },
@@ -1584,7 +1804,7 @@ export const api = {
       return { ...provider, configured: provider.enabled && (apiKeyConfigured || provider.baseUrl.includes("127.0.0.1") || provider.baseUrl.includes("localhost")), available: input.enabled && provider.enabled && (apiKeyConfigured || provider.baseUrl.includes("127.0.0.1") || provider.baseUrl.includes("localhost")), apiKeyConfigured };
     });
     demoAiSettings = { enabled: input.enabled, autoMatch: input.autoMatch, maxCandidates: input.maxCandidates, timeoutSeconds: input.timeoutSeconds, providers };
-    return structuredClone(demoAiSettings);
+    return localizeDemoAiSettings(structuredClone(demoAiSettings), getActiveLocale());
   },
 
   async listAiProviderModels(input: { id: string; type: string; baseUrl: string; apiKey?: string }): Promise<AiProviderModelsResult> {
@@ -1648,13 +1868,15 @@ export const api = {
   async uploadReaderFontContent(fontId: string, file: File, onProgress: (progress: number) => void): Promise<ReaderFont> {
     if (!demoMode) {
       const token = await ensureCsrfToken();
+      const locale = getActiveLocale();
       return uploadBinary<ReaderFont>(`/api/v1/reader-fonts/${fontId}/content`, {
-        file, csrfToken: token, onProgress,
+        file, csrfToken: token, onProgress, locale,
         expectedResponse: { id: fontId, statuses: ["ENABLED", "DISABLED"] },
         messages: {
-          failed: "字体上传失败",
-          interrupted: "网络中断，字体上传未完成",
-          invalidResponse: "服务器返回了无效响应，请刷新字体列表确认状态后重试",
+          failed: translate(locale, "errors.uploadFontFailed"),
+          interrupted: translate(locale, "errors.uploadFontInterrupted"),
+          invalidResponse: translate(locale, "errors.uploadFontInvalidResponse"),
+          aborted: translate(locale, "errors.uploadAborted"),
         },
       });
     }
@@ -1688,7 +1910,7 @@ export const api = {
       sourcePath: preview.sourcePath,
       targetPath: preview.targetPath,
       createdAt: new Date().toISOString(),
-      stage: "已校验并提交",
+      stage: translate(getActiveLocale(), "errors.demoUploadVerifiedStage"),
     };
     operations = [operation, ...operations];
     return operation;
@@ -1702,7 +1924,9 @@ export const api = {
       return request<{ items: Annotation[] }>(`/annotations${params.size ? `?${params}` : ""}`).then(result => result.items);
     }
     await pause(100);
-    return annotations.filter((annotation) => (!bookId || annotation.bookId === bookId) && (!query?.trim() || [annotation.bookTitle, annotation.bookAuthor, annotation.quote, annotation.note].join(" ").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+    const locale = getActiveLocale();
+    const normalizedQuery = toLocaleLower(query?.trim() ?? "", locale);
+    return annotations.filter((annotation) => (!bookId || annotation.bookId === bookId) && (!normalizedQuery || toLocaleLower([annotation.bookTitle, annotation.bookAuthor, annotation.quote, annotation.note].join(" "), locale).includes(normalizedQuery)));
   },
 
   async listAnnotationBooks(input: { q?: string; cursor?: string; limit?: number } = {}): Promise<AnnotationBookPage> {
@@ -1713,17 +1937,19 @@ export const api = {
       return request(`/annotations/books?${params.toString()}`);
     }
     await pause(100);
+    const locale = getActiveLocale();
     const grouped = new Map<string, Annotation[]>();
     annotations.filter((annotation) => annotation.type !== "BOOKMARK").forEach((annotation) => {
       grouped.set(annotation.bookId, [...(grouped.get(annotation.bookId) ?? []), annotation]);
     });
-    const query = input.q?.trim().toLocaleLowerCase("zh-CN") ?? "";
+    const query = toLocaleLower(input.q?.trim() ?? "", locale);
     const items = Array.from(grouped.entries()).map(([bookId, items]) => {
-      const book = books.find((candidate) => candidate.id === bookId);
+      const rawBook = books.find((candidate) => candidate.id === bookId);
+      const book = rawBook ? localizeDemoBook(rawBook, locale) : undefined;
       return {
         bookId,
-        bookTitle: book?.title ?? items[0].bookTitle ?? "藏书",
-        bookAuthor: book?.author ?? items[0].bookAuthor ?? "未知作者",
+        bookTitle: book?.title ?? items[0].bookTitle ?? translate(locale, "errors.demoUnknownBook"),
+        bookAuthor: book?.author ?? items[0].bookAuthor ?? translate(locale, "errors.demoUnknownAuthor"),
         coverUrl: book?.coverUrl ?? "",
         annotationCount: items.length,
         noteCount: items.filter((item) => item.type === "NOTE").length,
@@ -1732,21 +1958,27 @@ export const api = {
         boldCount: items.filter((item) => item.style === "BOLD").length,
         latestAt: items.map((item) => item.updatedAt ?? item.createdAt).sort().at(-1) ?? new Date().toISOString(),
       };
-    }).filter((item) => !query || `${item.bookTitle} ${item.bookAuthor}`.toLocaleLowerCase("zh-CN").includes(query));
+    }).filter((item) => !query || toLocaleLower(`${item.bookTitle} ${item.bookAuthor}`, locale).includes(query));
     return { items };
   },
 
   async downloadAnnotationExport(bookId: string, format: "DOCX" | "XLSX"): Promise<string> {
-    if (demoMode) throw new Error("演示模式不提供文件导出");
-    const response = await fetch(`/api/v1/annotations/books/${bookId}/export/${format}`, { credentials: "include" });
+    const locale = getActiveLocale();
+    if (demoMode) throw new Error(translate(locale, "errors.demoExportUnsupported"));
+    const response = await fetch(`/api/v1/annotations/books/${bookId}/export/${format}`, {
+      credentials: "include",
+      headers: { "X-Humite-Locale": locale },
+    });
     if (!response.ok) {
-      const problem = await response.json().catch(() => ({ title: "导出失败" }));
+      const problem = await response.json().catch(() => ({ title: translate(locale, "errors.demoExportFailed") }));
       throw new Error(problem.detail ?? problem.title ?? `HTTP ${response.status}`);
     }
     const disposition = response.headers.get("Content-Disposition") ?? "";
     const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
     const quotedName = disposition.match(/filename="([^"]+)"/i)?.[1];
-    const filename = encodedName ? decodeURIComponent(encodedName) : quotedName ?? `阅读笔记.${format.toLowerCase()}`;
+    const filename = encodedName
+      ? decodeURIComponent(encodedName)
+      : quotedName ?? translate(locale, "errors.demoExportDefaultFilename", { ext: format.toLowerCase() });
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -1781,6 +2013,41 @@ export const api = {
     if (!demoMode) return request(`/annotations/${id}`, { method: "DELETE" });
     await pause(80);
     annotations = annotations.filter((annotation) => annotation.id !== id);
+  },
+
+  async getSystemUpdateStatus(signal?: AbortSignal): Promise<SystemUpdateStatusView> {
+    if (!demoMode) return request("/system-updates/status", { signal });
+    return demoGetSystemUpdateStatus(demoSessionUser());
+  },
+
+  async updateSystemUpdateSettings(input: SystemUpdateSettingsInput): Promise<SystemUpdateStatusView> {
+    if (!demoMode) return request("/system-updates/settings", { method: "PUT", body: JSON.stringify(input) });
+    return demoUpdateSystemUpdateSettings(demoSessionUser(), input);
+  },
+
+  async checkSystemUpdates(): Promise<SystemUpdateStatusView> {
+    if (!demoMode) return request("/system-updates/check", { method: "POST" });
+    return demoCheckSystemUpdates(demoSessionUser());
+  },
+
+  async dismissSystemUpdate(tagName: string): Promise<SystemUpdateStatusView> {
+    if (!demoMode) return request("/system-updates/dismiss", { method: "POST", body: JSON.stringify({ tagName }) });
+    return demoDismissSystemUpdate(demoSessionUser(), tagName);
+  },
+
+  async triggerSystemUpgrade(targetTag?: string): Promise<UpgradeJobView> {
+    if (!demoMode) {
+      return request("/system-updates/upgrade", {
+        method: "POST",
+        body: JSON.stringify(targetTag ? { targetTag } : {}),
+      });
+    }
+    return demoTriggerSystemUpgrade(demoSessionUser(), targetTag);
+  },
+
+  async getCurrentSystemUpgrade(signal?: AbortSignal): Promise<CurrentUpgradeJobResponse> {
+    if (!demoMode) return request("/system-updates/upgrade/current", { signal });
+    return demoGetCurrentSystemUpgrade(demoSessionUser());
   },
 };
 

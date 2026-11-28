@@ -16,6 +16,8 @@ import {
   SRGBColorSpace,
   WebGLRenderer,
 } from "three";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 import { tokens } from "../../theme/tokens";
 import {
   PAGE_CURL_HORIZONTAL_SEGMENTS,
@@ -239,7 +241,7 @@ export function createPageCurlRenderer({
   spread?: boolean;
 }): PageCurlRenderer {
   const bounds = canvas.getBoundingClientRect();
-  if (bounds.width < 1 || bounds.height < 1) throw new Error("翻页画布没有可用尺寸");
+  if (bounds.width < 1 || bounds.height < 1) throw new Error(translate(getActiveLocale(), "reader.pageTurn.canvasUnavailable"));
 
   const { renderer, wasConnected } = acquirePageCurlRenderer(canvas);
   renderer.setPixelRatio(pageTurnPixelRatio(window.devicePixelRatio || 1));

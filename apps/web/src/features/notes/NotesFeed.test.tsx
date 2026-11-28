@@ -1,11 +1,18 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
+import { useI18n } from "../../i18n/I18nContext";
+import { setActiveLocale } from "../../i18n/active-locale";
 import { TestProviders } from "../../test/TestProviders";
 import { ReadingNotesPage } from "../../pages/ReadingNotesPage";
 import { articles } from "../content/api";
 import { articleNotesApi, listCompleteBookNotes } from "./api";
 import { readingPosts } from "./posts-api";
+
+function SwitchToEnglishButton() {
+  const { setLanguage } = useI18n();
+  return <button type="button" onClick={() => void setLanguage("en")}>Switch to English</button>;
+}
 
 const source = { bookId: "b", bookTitle: "书籍来源", bookAuthor: "作者", coverUrl: "", annotationCount: 1, noteCount: 1, highlightCount: 0, underlineCount: 0, boldCount: 0, latestAt: "2026-10-22" };
 beforeEach(() => {
@@ -16,7 +23,11 @@ beforeEach(() => {
   vi.spyOn(articles, "list").mockResolvedValue([{ id: "a", title: "文章来源", author: "文章作者", tags: "架构,编程", source_url: "", published_at: "", visibility: "PUBLIC", created_at: "2026-10-21", updated_at: "2026-10-21" }]);
   vi.spyOn(readingPosts, "list").mockResolvedValue({ items: [], nextCursor: null });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+  setActiveLocale("zh-CN");
+});
 
 describe("reading-note navigation and data views", () => {
   it("opens book notes directly and fetches book posts only when their tab is selected", async () => {
@@ -65,5 +76,49 @@ describe("reading-note navigation and data views", () => {
     expect(api.listAnnotationBooks).toHaveBeenNthCalledWith(2, { cursor: "next", limit: 36 });
     expect(api.listAnnotations).toHaveBeenCalledWith("older");
     expect(articleNotesApi.list).not.toHaveBeenCalled();
+  });
+
+  it("renders localized filters, cards, and table headers in English", async () => {
+    render(<TestProviders locale="en"><ReadingNotesPage kind="ALL" /></TestProviders>);
+    expect(await screen.findByText("书籍想法")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Source" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Sort Notes" })).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "View" }));
+    fireEvent.click((await screen.findAllByText("Table", { exact: true })).at(-1)!);
+    expect(screen.getByRole("table", { name: "Reading notes table" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Open" }).map(link => link.getAttribute("href"))).toEqual([
+      "/reader/b",
+      "/articles/a?locator=p-4",
+    ]);
+  });
+
+  it("re-renders AnnotationNoteMarkdown checkbox labels and image fallback on live locale switch", async () => {
+    vi.mocked(api.listAnnotations).mockResolvedValue([
+      {
+        id: "md-live",
+        bookId: "b",
+        bookTitle: "书籍来源",
+        type: "NOTE",
+        quote: "摘录",
+        note: "- [x] Done\n- [ ] Todo\n\n![](https://example.com/pic.png)",
+        style: "HIGHLIGHT",
+        createdAt: "2026-10-22",
+      },
+    ]);
+    render(
+      <TestProviders locale="zh-CN">
+        <SwitchToEnglishButton />
+        <ReadingNotesPage kind="ALL" />
+      </TestProviders>,
+    );
+    expect(await screen.findByLabelText("已完成")).toBeInTheDocument();
+    expect(screen.getByLabelText("未完成")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "图片" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to English" }));
+
+    expect(await screen.findByLabelText("Completed")).toBeInTheDocument();
+    expect(screen.getByLabelText("Incomplete")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Image" })).toBeInTheDocument();
   });
 });

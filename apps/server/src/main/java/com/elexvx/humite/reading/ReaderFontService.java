@@ -2,6 +2,7 @@ package com.elexvx.humite.reading;
 
 import com.elexvx.humite.audit.AuditService;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.users.UserRepository;
 import jakarta.annotation.PostConstruct;
@@ -22,6 +23,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -35,13 +38,26 @@ public class ReaderFontService {
     private final UserRepository users;
     private final HumiteProperties properties;
     private final AuditService audit;
+    private final HumiteMessages messages;
     private Path root;
 
     public ReaderFontService(ReaderFontRepository fonts, UserRepository users, HumiteProperties properties, AuditService audit) {
+        this(fonts, users, properties, audit, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public ReaderFontService(ReaderFontRepository fonts, UserRepository users, HumiteProperties properties,
+                             AuditService audit, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(fonts, users, properties, audit, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    ReaderFontService(ReaderFontRepository fonts, UserRepository users, HumiteProperties properties,
+                      AuditService audit, HumiteMessages messages) {
         this.fonts = fonts;
         this.users = users;
         this.properties = properties;
         this.audit = audit;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
 
     @PostConstruct
@@ -52,7 +68,7 @@ public class ReaderFontService {
             ensureDirectory(root.resolve("staging"));
             ensureDirectory(root.resolve("content"));
         } catch (IOException exception) {
-            throw new IllegalStateException("字体存储目录不可用", exception);
+            throw new IllegalStateException(messages.get("error.font.storage_unavailable"), exception);
         }
     }
 
@@ -64,7 +80,7 @@ public class ReaderFontService {
         UUID actor = actor(principal);
         Format format = format(filename);
         if (sizeBytes <= 0 || sizeBytes > properties.fonts().maxFileSize()) {
-            throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "FONT_SIZE_LIMIT", "字体文件为空或超过大小限制。");
+            throw ApiException.localized(HttpStatus.PAYLOAD_TOO_LARGE, "FONT_SIZE_LIMIT", "error.font.size_limit");
         }
         String normalizedName = cleanName(displayName, filename);
         String normalizedKind = normalizeKind(kind);
@@ -79,10 +95,11 @@ public class ReaderFontService {
 
     public ReaderFontView receive(UUID id, long contentLength, InputStream input, Principal principal) throws IOException {
         UUID actor = actor(principal);
-        ReaderFontRepository.ReaderFont font = fonts.findById(id).orElseThrow(() -> ApiException.notFound("FONT_NOT_FOUND", "未找到字体上传会话。"));
+        ReaderFontRepository.ReaderFont font = fonts.findById(id)
+                .orElseThrow(() -> ApiException.localizedNotFound("FONT_NOT_FOUND", "error.font.upload_session_not_found"));
         if (font.contentPath() != null) return view(fonts.findById(id).orElseThrow());
         if (contentLength >= 0 && contentLength != font.sizeBytes()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_LENGTH_MISMATCH", "实际上传大小与字体会话声明不一致。");
+            throw ApiException.localizedBadRequest("FONT_LENGTH_MISMATCH", "error.font.length_mismatch");
         }
         Path staging = safeChild(root, font.stagingPath());
         Path target = null;
@@ -99,7 +116,9 @@ public class ReaderFontService {
                 while ((read = input.read(buffer)) >= 0) {
                     if (read == 0) continue;
                     written += read;
-                    if (written > font.sizeBytes() || written > properties.fonts().maxFileSize()) throw new IllegalArgumentException("字体上传超过声明大小");
+                    if (written > font.sizeBytes() || written > properties.fonts().maxFileSize()) {
+                        throw new FontUploadException("error.font.upload_exceeds_declared");
+                    }
                     if (signatureLength < signature.length) {
                         int copied = Math.min(signature.length - signatureLength, read);
                         System.arraycopy(buffer, 0, signature, signatureLength, copied);
@@ -111,7 +130,7 @@ public class ReaderFontService {
                 }
                 channel.force(true);
             }
-            if (written != font.sizeBytes()) throw new IllegalArgumentException("字体文件不完整");
+            if (written != font.sizeBytes()) throw new FontUploadException("error.font.upload_incomplete");
             Format format = Format.valueOf(font.format());
             validateSignature(format, signature, signatureLength);
             String fingerprint = "sha256:" + HexFormat.of().formatHex(digest.digest());
@@ -124,8 +143,12 @@ public class ReaderFontService {
             }
             target = safeChild(root, "content/" + fingerprint.substring("sha256:".length()) + "." + format.extension());
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("字体目标文件不安全");
-                if (!fingerprint.equals(fileFingerprint(target))) throw new IllegalArgumentException("字体目标文件指纹冲突");
+                if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new FontUploadException("error.font.target_unsafe");
+                }
+                if (!fingerprint.equals(fileFingerprint(target))) {
+                    throw new FontUploadException("error.font.target_fingerprint_conflict");
+                }
                 Files.deleteIfExists(staging);
             } else {
                 try {
@@ -141,19 +164,26 @@ public class ReaderFontService {
         } catch (ApiException exception) {
             deleteQuietly(staging);
             throw exception;
+        } catch (FontUploadException exception) {
+            deleteQuietly(staging);
+            audit.record(actor, "READER_FONT_UPLOADED", "READER_FONT", id.toString(), font.displayName(), font.stagingPath(), null, null, "FAILED", "{}");
+            throw ApiException.localizedBadRequest("FONT_UPLOAD_FAILED", exception.messageKey());
         } catch (Exception exception) {
             deleteQuietly(staging);
             audit.record(actor, "READER_FONT_UPLOADED", "READER_FONT", id.toString(), font.displayName(), font.stagingPath(), null, null, "FAILED", "{}");
-            throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_UPLOAD_FAILED", message(exception));
+            throw ApiException.localizedBadRequest("FONT_UPLOAD_FAILED", "error.font.upload_failed");
         }
     }
 
     public ReaderFontView setStatus(UUID id, String status, Principal principal) {
         UUID actor = actor(principal);
         String normalized = "ENABLED".equals(status) || "DISABLED".equals(status) ? status : "";
-        if (normalized.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_STATUS_INVALID", "字体状态无效。");
-        ReaderFontRepository.ReaderFont current = fonts.findById(id).orElseThrow(() -> ApiException.notFound("FONT_NOT_FOUND", "未找到字体。"));
-        if ("ENABLED".equals(normalized) && current.contentPath() == null) throw new ApiException(HttpStatus.CONFLICT, "FONT_NOT_READY", "字体文件尚未完成上传。");
+        if (normalized.isEmpty()) throw ApiException.localizedBadRequest("FONT_STATUS_INVALID", "error.font.status_invalid");
+        ReaderFontRepository.ReaderFont current = fonts.findById(id)
+                .orElseThrow(() -> ApiException.localizedNotFound("FONT_NOT_FOUND", "error.font.not_found"));
+        if ("ENABLED".equals(normalized) && current.contentPath() == null) {
+            throw ApiException.localizedConflict("FONT_NOT_READY", "error.font.not_ready");
+        }
         ReaderFontRepository.ReaderFont updated = fonts.setStatus(id, normalized);
         audit.record(actor, "ENABLED".equals(normalized) ? "READER_FONT_ENABLED" : "READER_FONT_DISABLED", "READER_FONT", id.toString(), current.displayName(), current.contentPath(), current.fingerprint(), updated.fingerprint(), "SUCCEEDED", "{}");
         return view(updated);
@@ -174,13 +204,17 @@ public class ReaderFontService {
     }
 
     public FontContent content(UUID id) {
-        ReaderFontRepository.ReaderFont font = fonts.findEnabledById(id).orElseThrow(() -> ApiException.notFound("FONT_NOT_FOUND", "字体不可用。"));
+        ReaderFontRepository.ReaderFont font = fonts.findEnabledById(id)
+                .orElseThrow(() -> ApiException.localizedNotFound("FONT_NOT_FOUND", "error.font.unavailable"));
         Path path = safeChild(root, font.contentPath());
         try {
-            if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !font.fingerprint().equals(fileFingerprint(path))) throw new IOException("字体文件校验失败");
+            if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                    || !font.fingerprint().equals(fileFingerprint(path))) {
+                throw new IOException(messages.get("error.font.file_unavailable"));
+            }
             return new FontContent(new FileSystemResource(path), font.mimeType());
         } catch (IOException exception) {
-            throw ApiException.notFound("FONT_NOT_FOUND", "字体文件不可用。");
+            throw ApiException.localizedNotFound("FONT_NOT_FOUND", "error.font.file_unavailable");
         }
     }
 
@@ -194,29 +228,39 @@ public class ReaderFontService {
     }
 
     private String normalizeKind(String value) {
-        if (!"SERIF".equals(value) && !"SANS".equals(value)) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_KIND_INVALID", "字体类型无效。");
+        if (!"SERIF".equals(value) && !"SANS".equals(value)) {
+            throw ApiException.localizedBadRequest("FONT_KIND_INVALID", "error.font.kind_invalid");
+        }
         return value;
     }
 
     private String cleanName(String value, String filename) {
         String fallback = basename(filename).replaceFirst("\\.[^.]+$", "");
         String result = value == null || value.isBlank() ? fallback : value.strip();
-        if (result.isEmpty() || result.length() > 160) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_NAME_INVALID", "字体展示名称无效。");
+        if (result.isEmpty() || result.length() > 160) {
+            throw ApiException.localizedBadRequest("FONT_NAME_INVALID", "error.font.name_invalid");
+        }
         return result;
     }
 
     private String cleanLicense(String value) {
         if (value == null || value.isBlank()) return null;
         String result = value.strip();
-        if (result.length() > 2000) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_LICENSE_INVALID", "字体许可说明过长。");
+        if (result.length() > 2000) {
+            throw ApiException.localizedBadRequest("FONT_LICENSE_INVALID", "error.font.license_invalid");
+        }
         return result;
     }
 
     private String basename(String filename) {
-        if (filename == null || filename.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_FILENAME_INVALID", "字体文件名不能为空。");
+        if (filename == null || filename.isBlank()) {
+            throw ApiException.localizedBadRequest("FONT_FILENAME_INVALID", "error.font.filename_blank");
+        }
         String normalized = filename.replace('\\', '/');
         String value = normalized.substring(normalized.lastIndexOf('/') + 1).strip();
-        if (value.isEmpty() || value.contains("..")) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_FILENAME_INVALID", "字体文件名无效。");
+        if (value.isEmpty() || value.contains("..")) {
+            throw ApiException.localizedBadRequest("FONT_FILENAME_INVALID", "error.font.filename_invalid");
+        }
         return value;
     }
 
@@ -225,7 +269,7 @@ public class ReaderFontService {
         try {
             return Format.valueOf(extension);
         } catch (IllegalArgumentException exception) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_FORMAT_UNSUPPORTED", "只支持 WOFF2、WOFF、TTF 和 OTF 字体。");
+            throw ApiException.localizedBadRequest("FONT_FORMAT_UNSUPPORTED", "error.font.format_unsupported");
         }
     }
 
@@ -237,7 +281,7 @@ public class ReaderFontService {
             case OTF -> "OTTO".equals(magic) || startsWith(signature, length, new byte[]{0, 1, 0, 0});
             case TTF -> startsWith(signature, length, new byte[]{0, 1, 0, 0}) || "true".equals(magic) || "typ1".equals(magic);
         };
-        if (!valid) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_SIGNATURE_INVALID", "字体文件签名与扩展名不匹配。");
+        if (!valid) throw ApiException.localizedBadRequest("FONT_SIGNATURE_INVALID", "error.font.signature_invalid");
     }
 
     private boolean startsWith(byte[] input, int length, byte[] expected) {
@@ -250,7 +294,14 @@ public class ReaderFontService {
         if (format == Format.WOFF || format == Format.WOFF2) return fallback;
         try {
             Font font = Font.createFont(Font.TRUETYPE_FONT, path.toFile());
-            String name = font.getFamily(Locale.SIMPLIFIED_CHINESE);
+            Locale targetLocale = messages.currentLocale();
+            String name = font.getFamily(targetLocale);
+            if ((name == null || name.isBlank()) && !Locale.ENGLISH.getLanguage().equalsIgnoreCase(targetLocale.getLanguage())) {
+                name = font.getFamily(Locale.ENGLISH);
+            }
+            if (name == null || name.isBlank()) {
+                name = font.getFamily();
+            }
             return name == null || name.isBlank() ? fallback : name;
         } catch (Exception ignored) {
             return fallback;
@@ -259,15 +310,23 @@ public class ReaderFontService {
 
     private void ensureDirectory(Path path) throws IOException {
         if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-            if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("字体目录不安全");
+            if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException(messages.get("error.font.dir_unsafe"));
+            }
         } else Files.createDirectories(path);
-        if (!path.toRealPath().startsWith(root == null ? path.toAbsolutePath().normalize() : root)) throw new IOException("字体目录越界");
+        if (!path.toRealPath().startsWith(root == null ? path.toAbsolutePath().normalize() : root)) {
+            throw new IOException(messages.get("error.font.dir_outside_root"));
+        }
     }
 
     private Path safeChild(Path base, String relative) {
-        if (relative == null || relative.isBlank()) throw new ApiException(HttpStatus.NOT_FOUND, "FONT_NOT_FOUND", "字体文件不存在。");
+        if (relative == null || relative.isBlank()) {
+            throw ApiException.localizedNotFound("FONT_NOT_FOUND", "error.font.file_missing");
+        }
         Path candidate = base.resolve(relative).normalize();
-        if (!candidate.startsWith(base.normalize())) throw new ApiException(HttpStatus.BAD_REQUEST, "FONT_PATH_INVALID", "字体路径无效。");
+        if (!candidate.startsWith(base.normalize())) {
+            throw ApiException.localizedBadRequest("FONT_PATH_INVALID", "error.font.path_invalid");
+        }
         return candidate;
     }
 
@@ -288,7 +347,18 @@ public class ReaderFontService {
         try { Files.deleteIfExists(path); } catch (IOException ignored) { }
     }
 
-    private String message(Exception exception) { return exception.getMessage() == null ? "字体上传失败" : exception.getMessage(); }
+    private static final class FontUploadException extends RuntimeException {
+        private final String messageKey;
+
+        FontUploadException(String messageKey) {
+            super(HumiteMessages.defaultInstance().get(messageKey));
+            this.messageKey = messageKey;
+        }
+
+        String messageKey() {
+            return messageKey;
+        }
+    }
 
     public record ReaderFontView(UUID id, String displayName, String familyName, String kind, String source,
                                  String status, String format, String contentUrl, String licenseNote,

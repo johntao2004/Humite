@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.elexvx.humite.common.ApiExceptionHandler;
+import com.elexvx.humite.common.HumiteLocaleFilter;
+import com.elexvx.humite.common.RequestLocaleResolver;
 import com.elexvx.humite.filemanagement.ContentStorageService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -16,7 +18,8 @@ class LibraryRootControllerTest {
     @Test
     void invalidLocationArgumentDelegatesToGlobalProblemDetailHandler() throws Exception {
         var registration = mock(LibraryRootRegistrationService.class);
-        when(registration.preview("/bad/location")).thenThrow(new IllegalArgumentException("目录不在允许范围内"));
+        when(registration.preview("/bad/location"))
+                .thenThrow(new IllegalArgumentException("Directory does not exist: /bad/location"));
         var controller = new LibraryRootController(
                 mock(LibraryRootRepository.class),
                 registration,
@@ -24,15 +27,26 @@ class LibraryRootControllerTest {
                 mock(ContentStorageService.class));
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new ApiExceptionHandler())
+                .addFilters(new HumiteLocaleFilter(RequestLocaleResolver.defaultInstance()))
                 .build();
 
         mvc.perform(post("/api/v1/library-roots/preview")
+                        .header("X-Humite-Locale", "zh-CN")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"path\":\"/bad/location\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_LIBRARY_LOCATION"))
-                .andExpect(jsonPath("$.detail").value("目录不在允许范围内"))
+                .andExpect(jsonPath("$.detail").value("书库路径无效。"))
                 .andExpect(jsonPath("$.title").value("请求无法完成"));
+
+        mvc.perform(post("/api/v1/library-roots/preview")
+                        .header("X-Humite-Locale", "en")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"path\":\"/bad/location\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_LIBRARY_LOCATION"))
+                .andExpect(jsonPath("$.detail").value("Invalid library location."))
+                .andExpect(jsonPath("$.title").value("Request could not be completed"));
     }
 
     @Test

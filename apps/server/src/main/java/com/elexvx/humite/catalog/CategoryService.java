@@ -66,26 +66,28 @@ public class CategoryService {
 
     public CategoryRepository.CategoryList categoriesForBook(UUID bookId, Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        if (!books.exists(bookId)) throw ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。");
+        if (!books.exists(bookId)) throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found");
         return categories.assignedToBook(bookId, actor.canManageFiles());
     }
 
     @Transactional
     public CategoryRepository.CategoryList replaceBookCategories(UUID bookId, List<UUID> categoryIds, Principal principal) {
         HumiteUser actor = manager(principal);
-        if (!books.exists(bookId)) throw ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。");
+        if (!books.exists(bookId)) throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found");
         return categories.replaceBookCategories(bookId, categoryIds, actor.id());
     }
 
     private HumiteUser manager(Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        if (!actor.canManageFiles()) throw ApiException.forbidden("CATEGORY_MANAGEMENT_FORBIDDEN", "只有站点所有者或管理员可以维护分类。");
+        if (!actor.canManageFiles()) {
+            throw ApiException.localizedForbidden("CATEGORY_MANAGEMENT_FORBIDDEN", "error.category.management_forbidden");
+        }
         return actor;
     }
 
     private HumiteUser requiredActor(Principal principal) {
         HumiteUser actor = optionalActor(principal);
-        if (actor == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (actor == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required");
         return actor;
     }
 
@@ -96,8 +98,9 @@ public class CategoryService {
 
     private String cleanName(String value) {
         String name = value == null ? "" : value.strip();
-        if (name.isEmpty()) throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
-                "CATEGORY_NAME_REQUIRED", "请输入分类名称。");
+        if (name.isEmpty()) {
+            throw ApiException.localizedBadRequest("CATEGORY_NAME_REQUIRED", "error.category.name_required");
+        }
         return name;
     }
 

@@ -12,13 +12,14 @@ import { FormControlLabel } from "@/ui/primitives";
 import { Stack } from "@/ui/primitives";
 import { Typography } from "@/ui/primitives";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { Book, BookMetadata, BookKnowledgeDraft, FileOperation, FileOperationPreview } from "../domain/types";
 import { FileOperationDialog } from "./FileOperationDialog";
 import { ThemaSubjectField } from "./ThemaSubjectField";
 import type { ContentMetadataSource } from "./BookContentSuggestionButton";
 import { useCoverCrop } from "./CoverCropDialog";
+import { useI18n } from "../i18n/I18nContext";
 
 interface EditableMetadata {
   title: string;
@@ -145,6 +146,7 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
   onSavedImmediately: (message: string) => void;
   onSaveFailed: (message: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const { can } = usePermissions();
   const canEdit = can("library.edit");
   const queryClient = useQueryClient();
@@ -157,14 +159,17 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
   const tableOfContentsFallback = bibliographyFallback?.tableOfContents ?? "";
   const [resetCoverOpen, setResetCoverOpen] = useState(false);
   const query = useQuery({
-    queryKey: ["book-metadata", bookId],
+    queryKey: ["book-metadata", bookId, locale],
     queryFn: () => api.getBookMetadata(bookId ?? ""),
     enabled: Boolean(bookId),
+    placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === bookId ? previousData : undefined),
   });
   const knowledgeQuery = useQuery({
-    queryKey: ["book-knowledge-draft", bookId],
+    queryKey: ["book-knowledge-draft", bookId, locale],
     queryFn: ({ signal }) => api.getBookKnowledge(bookId ?? "", signal),
-    enabled: Boolean(bookId) && can("knowledge.view"), retry: false,
+    enabled: Boolean(bookId) && can("knowledge.view"),
+    retry: false,
+    placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === bookId ? previousData : undefined),
   });
   const [knowledgeDraft, setKnowledgeDraft] = useState<BookKnowledgeDraft>();
   const knowledgeEdited = useRef(false);
@@ -179,7 +184,7 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
   const { requestCrop, cropDialog } = useCoverCrop();
   const coverInput = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!bookId) {
       initializedBookId.current = null;
       knowledgeEdited.current = false;
@@ -209,6 +214,7 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       tableOfContents: useContentsFallback ? tableOfContentsFallback : "",
     };
 
+    const listSeparator = locale === "en" ? ", " : "，";
     if (initializedBookId.current !== bookId) {
       initializedBookId.current = bookId;
       knowledgeEdited.current = false;
@@ -219,8 +225,8 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       setForm({
         title: query.data.title,
         subtitle: query.data.subtitle ?? "",
-        authors: query.data.authors.join("，"),
-        translators: query.data.translators.join("，"),
+        authors: query.data.authors.join(listSeparator),
+        translators: query.data.translators.join(listSeparator),
         language: query.data.language ?? "",
         publisher: query.data.publisher ?? "",
         publishedDate: query.data.publishedDate ?? "",
@@ -228,7 +234,7 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
         description: query.data.description ?? "",
         series: query.data.series ?? "",
         seriesIndex: query.data.seriesIndex?.toString() ?? "",
-        tags: query.data.tags.join("，"),
+        tags: query.data.tags.join(listSeparator),
         subjectCodes: query.data.subjectCodes ?? [],
         authorBiography: query.data.authorBiography?.trim() ? query.data.authorBiography : nextFallback.authorBiography,
         tableOfContents: query.data.tableOfContents?.trim() ? query.data.tableOfContents : nextFallback.tableOfContents,
@@ -238,19 +244,52 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       return;
     }
 
-    if (layout !== "detail") return;
-    displayedFallback.current = nextFallback;
+    if (layout === "detail") {
+      displayedFallback.current = nextFallback;
+    }
     setForm((current) => {
       const next = { ...current };
-      if (!editedFields.current.has("authorBiography")) {
-        next.authorBiography = query.data.authorBiography?.trim() ? query.data.authorBiography : nextFallback.authorBiography ?? "";
+      let changed = false;
+      if (!editedFields.current.has("authors")) {
+        const nextAuthors = query.data.authors.join(listSeparator);
+        if (next.authors !== nextAuthors) {
+          next.authors = nextAuthors;
+          changed = true;
+        }
       }
-      if (!editedFields.current.has("tableOfContents")) {
-        next.tableOfContents = query.data.tableOfContents?.trim() ? query.data.tableOfContents : nextFallback.tableOfContents ?? "";
+      if (!editedFields.current.has("translators")) {
+        const nextTranslators = query.data.translators.join(listSeparator);
+        if (next.translators !== nextTranslators) {
+          next.translators = nextTranslators;
+          changed = true;
+        }
       }
-      return next;
+      if (!editedFields.current.has("tags")) {
+        const nextTags = query.data.tags.join(listSeparator);
+        if (next.tags !== nextTags) {
+          next.tags = nextTags;
+          changed = true;
+        }
+      }
+      if (layout === "detail") {
+        if (!editedFields.current.has("authorBiography")) {
+          const nextAuthorBio = query.data.authorBiography?.trim() ? query.data.authorBiography : nextFallback.authorBiography ?? "";
+          if (next.authorBiography !== nextAuthorBio) {
+            next.authorBiography = nextAuthorBio;
+            changed = true;
+          }
+        }
+        if (!editedFields.current.has("tableOfContents")) {
+          const nextToc = query.data.tableOfContents?.trim() ? query.data.tableOfContents : nextFallback.tableOfContents ?? "";
+          if (next.tableOfContents !== nextToc) {
+            next.tableOfContents = nextToc;
+            changed = true;
+          }
+        }
+      }
+      return changed ? next : current;
     });
-  }, [authorBiographyFallback, bookId, layout, query.data, tableOfContentsFallback]);
+  }, [authorBiographyFallback, bookId, layout, locale, query.data, tableOfContentsFallback]);
 
   const update = (key: keyof EditableMetadata, value: string | boolean) => {
     editedFields.current.add(key);
@@ -312,7 +351,7 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       knowledgeTerms: knowledgeTermsEdited.current ? knowledgeTerms : original.knowledgeTerms,
       sources: { ...original.sources, ...Object.fromEntries(manualFields.map((field) => [field, "MANUAL" as const])) },
     };
-    const metadataQueryKey = ["book-metadata", book.id] as const;
+    const metadataQueryKey = ["book-metadata", book.id, locale] as const;
     const previousMetadata = queryClient.getQueryData<BookMetadata>(metadataQueryKey);
     queryClient.setQueryData(metadataQueryKey, optimisticMetadata);
     const rollbackBooks = updateCachedBook(
@@ -334,21 +373,29 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       manualFields,
       writeBack: shouldWriteBack,
     }).then((result) => {
-      queryClient.setQueryData(["book-metadata", book.id], result.metadata);
+      queryClient.setQueryData(["book-metadata", book.id, locale], result.metadata);
+      queryClient.removeQueries({
+        queryKey: ["book-metadata", book.id],
+        predicate: (item) => item.queryKey[2] !== locale,
+      });
       updateCachedBook(queryClient, visibleBookFromMetadata(book, result.metadata));
       invalidateBookMetadataConsumers(queryClient);
       if (metadataInput.knowledgeDraft) {
-        queryClient.setQueryData(["book-knowledge-draft", book.id], metadataInput.knowledgeDraft);
+        queryClient.setQueryData(["book-knowledge-draft", book.id, locale], metadataInput.knowledgeDraft);
+        queryClient.removeQueries({
+          queryKey: ["book-knowledge-draft", book.id],
+          predicate: (item) => item.queryKey[2] !== locale,
+        });
         void queryClient.invalidateQueries({ queryKey: ["book-knowledge"] });
       }
       if (result.writeBackPreview) setPreview(result.writeBackPreview);
-      onSavedImmediately("书籍展示信息已保存");
+      onSavedImmediately(t("metadata.edit.feedback.saved"));
       if (!result.writeBackPreview) onClose();
     }).catch((reason) => {
       rollback();
-      const message = reason instanceof Error ? reason.message : "元数据保存失败";
+      const message = reason instanceof Error ? reason.message : t("metadata.edit.feedback.saveFailed");
       setError(message);
-      onSaveFailed(`元数据保存失败，已恢复原内容：${message}`);
+      onSaveFailed(t("metadata.edit.feedback.saveFailedRestored", { message }));
     }).finally(() => {
       setPreparingWriteBack(false);
       setBusy(false);
@@ -361,10 +408,10 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
     setError("");
     try {
       const operation = await api.executeFileOperation(preview);
-      onCompleted(operation.status === "SUCCEEDED" ? "元数据已写回文件" : "元数据写回任务已提交");
+      onCompleted(operation.status === "SUCCEEDED" ? t("metadata.edit.writeBack.succeeded") : t("metadata.edit.writeBack.submitted"));
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "写回任务提交失败");
+      setError(reason instanceof Error ? reason.message : t("metadata.edit.writeBack.failed"));
     } finally {
       setBusy(false);
     }
@@ -380,11 +427,9 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
     void queryClient.invalidateQueries({ queryKey: ["file-task-history"] });
 
     if (operation.status === "SUCCEEDED") {
-      onCompleted("原文件已重命名");
-    } else if (["PLANNED", "RUNNING"].includes(operation.status)) {
-      onCompleted("重命名任务已提交，可在「文件操作记录」中查看进度");
+      onCompleted(t("metadata.edit.feedback.renamed"));
     } else {
-      onSaveFailed("重命名任务未完成，可在「文件操作记录」中查看结果");
+      onSaveFailed(operation.errorDetail || t("metadata.edit.feedback.renameIncomplete"));
     }
   };
 
@@ -404,8 +449,8 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
           subjectCodes: current.subjectCodes.length ? current.subjectCodes : source.subjectCodes ?? [],
         };
       });
-      onCompleted("已读取原书可用资料，核对后保存；已有填写内容已保留。");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "无法读取原书资料"); }
+      onCompleted(t("metadata.edit.feedback.sourceLoaded"));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : t("metadata.edit.feedback.sourceFailed")); }
     finally { setBusy(false); }
   };
 
@@ -417,23 +462,23 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       const blob = await requestCrop(file);
       if (!blob) return;
       await api.updateBookCover(book.id, blob);
-      onCompleted("书籍封面已更新");
+      onCompleted(t("metadata.edit.cover.savedNotice"));
       await query.refetch();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "封面保存失败"); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : t("metadata.edit.cover.saveFailed")); }
     finally { setBusy(false); }
   };
 
   const editorActions: ReactNode = <>
     {book && can("library.files") && <Button variant="outlined" disabled={busy || preparingWriteBack || Boolean(preview)} onClick={() => setFileOperation("RENAME")}>
-      重命名原文件
+      {t("metadata.edit.actions.renameOriginal")}
     </Button>}
-    <Button color="inherit" onClick={onClose} disabled={busy}>取消</Button>
-    {preparingWriteBack ? <Button variant="contained" disabled>正在准备…</Button>
+    <Button color="inherit" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+    {preparingWriteBack ? <Button variant="contained" disabled>{t("metadata.edit.actions.preparing")}</Button>
       : preview ? <Button variant="contained" disabled={busy || preview.conflicts.length > 0} onClick={executeWriteBack}>
-        {busy ? "正在提交…" : "确认写回原文件"}
+        {busy ? t("metadata.edit.actions.submitting") : t("metadata.edit.actions.confirmWriteBack")}
       </Button>
       : <Button variant="contained" disabled={!canEdit || busy || !form.title.trim() || !form.authors.trim()} onClick={save}>
-        {busy ? "正在保存…" : form.writeBack ? "保存并预览" : "保存"}
+        {busy ? t("common.saving") : form.writeBack ? t("metadata.edit.actions.saveAndPreview") : t("common.save")}
       </Button>}
   </>;
 
@@ -441,10 +486,10 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
     <Stack spacing={3}>
       {cropDialog}
       <Dialog open={resetCoverOpen} onClose={() => { if (!busy) setResetCoverOpen(false); }} maxWidth="xs" fullWidth>
-        <DialogTitle>恢复默认封面？</DialogTitle>
-        <DialogContent><Typography>当前上传的自定义封面图片将被删除，无法撤销。确认后将恢复书籍默认封面。</Typography></DialogContent>
+        <DialogTitle>{t("metadata.edit.cover.resetTitle")}</DialogTitle>
+        <DialogContent><Typography>{t("metadata.edit.cover.resetBody")}</Typography></DialogContent>
         <DialogActions>
-          <Button disabled={busy} onClick={() => setResetCoverOpen(false)}>取消</Button>
+          <Button disabled={busy} onClick={() => setResetCoverOpen(false)}>{t("common.cancel")}</Button>
           <Button variant="contained" disabled={!canEdit || busy} onClick={async () => {
             if (!canEdit || !book) return;
             setBusy(true); setError("");
@@ -453,14 +498,14 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
               setResetCoverOpen(false);
               await query.refetch();
               await queryClient.invalidateQueries({ predicate: ({ queryKey }) => ["book", "books", "display-books", "global-search-books", "categories", "category", "category-books", "booklists", "booklist", "booklist-books", "annotations", "annotation-books"].includes(String(queryKey[0])) });
-              onCompleted("已恢复默认封面，原上传图片将在后台清理");
-            } catch (reason) { setResetCoverOpen(false); setError(reason instanceof Error ? reason.message : "封面恢复失败"); }
+              onCompleted(t("metadata.edit.cover.resetSuccess"));
+            } catch (reason) { setResetCoverOpen(false); setError(reason instanceof Error ? reason.message : t("metadata.edit.cover.resetFailed")); }
             finally { setBusy(false); }
-          }}>{busy ? "正在恢复…" : "确认恢复"}</Button>
+          }}>{busy ? t("metadata.edit.cover.resetting") : t("metadata.edit.cover.resetConfirm")}</Button>
         </DialogActions>
       </Dialog>
       {query.isPending ? <Stack sx={{ py: 8, alignItems: "center" }}><CircularProgress /></Stack>
-        : query.isError ? <Alert severity="error">无法读取书籍元数据。</Alert> : (
+        : query.isError ? <Alert severity="error">{t("metadata.edit.readMetadataError")}</Alert> : (
           <MetadataEditorForm value={form} onChange={update} disabled={!canEdit || busy || preparingWriteBack || Boolean(preview)} aiEnabled={canEdit} aiContentSource={contentSource}
             actions={editorActions}
             knowledgeAvailable={can("knowledge.view")}
@@ -469,24 +514,24 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
             knowledgeDraft={knowledgeEdited.current ? knowledgeDraft : knowledgeQuery.data}
             onKnowledgeChange={next => { knowledgeEdited.current = true; setKnowledgeDraft(next); setPreview(null); }}
             knowledgeLoading={knowledgeQuery.isPending}
-            knowledgeError={knowledgeQuery.isError ? "知识点暂时无法读取。" : undefined}
+            knowledgeError={knowledgeQuery.isError ? t("metadata.edit.knowledgeError") : undefined}
             onRetryKnowledge={() => { void knowledgeQuery.refetch(); }}
-            coverUrl={query.data?.coverUrl ?? book?.coverUrl} coverAlt="当前书籍封面"
-            coverDetails={<Chip label={book?.format} variant="outlined" />}
+            coverUrl={query.data?.coverUrl ?? book?.coverUrl} coverAlt={t("metadata.edit.cover.currentAlt")}
+            coverDetails={book?.format ? <Chip label={book.format} variant="outlined" size="small" sx={{ maxWidth: "100%" }} /> : undefined}
             coverActions={<>
-              <Button variant="outlined" disabled={!canEdit || busy || Boolean(preview)} onClick={() => coverInput.current?.click()}>更换封面</Button>
-              <Button variant="outlined" disabled={busy || Boolean(preview)} onClick={() => void readSource()}>读取原书资料</Button>
-              <Button color="inherit" disabled={!canEdit || busy || Boolean(preview)} onClick={() => setResetCoverOpen(true)}>恢复默认封面</Button>
+              <Button variant="outlined" disabled={!canEdit || busy || Boolean(preview)} onClick={() => coverInput.current?.click()}>{t("metadata.edit.cover.replace")}</Button>
+              <Button variant="outlined" disabled={busy || Boolean(preview)} onClick={() => void readSource()}>{t("metadata.edit.cover.readSource")}</Button>
+              <Button color="inherit" disabled={!canEdit || busy || Boolean(preview)} onClick={() => setResetCoverOpen(true)}>{t("metadata.edit.cover.reset")}</Button>
               <input ref={coverInput} hidden type="file" accept="image/jpeg,image/png,image/webp" disabled={!canEdit || busy || Boolean(preview)} onChange={(event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (file) void replaceCover(file); event.target.value = ""; }} />
             </>} extraFields={() => (
               <ThemaSubjectField value={form.subjectCodes} disabled={!canEdit || busy || Boolean(preview)} contentSource={contentSource}
                 onChange={subjectCodes => { editedFields.current.add("subjectCodes"); setForm(current => ({ ...current, subjectCodes })); setPreview(null); }} />
             )}>
             {preview ? <Stack spacing={2.25} sx={{ pt: 1 }}>
-              <Typography variant="h5" component="h3">确认写回原文件</Typography>
-              <Typography>是否将刚刚保存的元信息同步到原文件？</Typography>
+              <Typography variant="h5" component="h3">{t("metadata.edit.writeBack.title")}</Typography>
+              <Typography>{t("metadata.edit.writeBack.prompt")}</Typography>
               {preview.conflicts.map((conflict) => <Alert key={`${conflict.code}-${conflict.path}`} severity="error">{conflict.message}</Alert>)}
-            </Stack> : <FormControlLabel control={<Checkbox disabled={!canEdit || busy || !can("library.files")} checked={form.writeBack && can("library.files")} onChange={(event: { target: { checked: boolean } }) => update("writeBack", event.target.checked)} />} label={`同时写回 ${book?.format ?? ""} 原文件`} />}
+            </Stack> : <FormControlLabel control={<Checkbox disabled={!canEdit || busy || !can("library.files")} checked={form.writeBack && can("library.files")} onChange={(event: { target: { checked: boolean } }) => update("writeBack", event.target.checked)} />} label={t("metadata.edit.writeBack.checkboxLabel", { format: book?.format ?? "" })} />}
           </MetadataEditorForm>
         )}
         {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}

@@ -28,7 +28,7 @@ public class FileLeaseRepository {
         lock(bookFileId);
         dsl.execute("delete from file_leases where expires_at <= now()");
         if (exists("select exists(select 1 from file_leases where book_file_id = ? and lease_type = 'WRITE' and expires_at > now())", bookFileId)) {
-            throw ApiException.conflict("FILE_OPERATING", "文件正在执行写操作，请稍后再阅读。");
+            throw ApiException.localizedConflict("FILE_OPERATING", "error.file_lease.operating");
         }
         UUID id = UUID.randomUUID();
         dsl.execute("""

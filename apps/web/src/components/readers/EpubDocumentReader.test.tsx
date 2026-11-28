@@ -323,4 +323,13 @@ describe("EpubDocumentReader flow", () => {
     view.unmount();
     expect(save).not.toHaveBeenCalled();
   });
+
+  it("renders English EPUB navigation and progress hint when locale is en", async () => {
+    render(<TestProviders locale="en"><EpubDocumentReader {...baseProps()} /></TestProviders>);
+    await waitFor(() => expect(mocks.rendition.display).toHaveBeenCalled());
+    expect(screen.getByRole("navigation", { name: "EPUB page navigation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "EPUB previous page" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "EPUB next page" })).toBeInTheDocument();
+    expect(screen.getByText("0% read · Swipe to turn pages")).toBeInTheDocument();
+  });
 });

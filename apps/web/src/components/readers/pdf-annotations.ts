@@ -2,6 +2,8 @@
 // Maps PDF page/locator/text matching to visible annotations while preserving reading text structure.
 import { annotationColorBackground, annotationColorHex, readerHighlightStyle, type AnnotationTextTheme } from "../../domain/annotation-colors";
 import type { Annotation } from "../../domain/types";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 
 interface Segment {
   start: number;
@@ -82,7 +84,7 @@ export function applyPdfTextAnnotations(
       mark.dataset.highlightColor = segment.annotation.color ?? "YELLOW";
       if (segment.annotation.id) {
         mark.setAttribute("role", "button");
-        mark.setAttribute("aria-label", "编辑划线或笔记");
+        mark.setAttribute("aria-label", translate(getActiveLocale(), "reader.annotations.editMarkerAriaLabel"));
         mark.tabIndex = notedAnnotations.has(segment.annotation.id) ? -1 : 0;
         mark.style.cursor = "pointer";
         notedAnnotations.add(segment.annotation.id);

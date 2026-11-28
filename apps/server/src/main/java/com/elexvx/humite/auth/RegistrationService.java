@@ -17,8 +17,8 @@ public class RegistrationService {
  public boolean enabled() { return policy.enabled() && users.findOwner().isPresent(); }
  @Transactional
  public void configure(String username, boolean enabled) {
-  var actor=users.findByUsername(username).orElseThrow(() -> ApiException.forbidden("OWNER_REQUIRED","仅站点所有者可修改安全设置"));
-  if(actor.role()!=UserRole.OWNER) throw ApiException.forbidden("OWNER_REQUIRED","仅站点所有者可修改安全设置");
+  var actor=users.findByUsername(username).orElseThrow(() -> ApiException.localizedForbidden("OWNER_REQUIRED","error.registration.owner_required"));
+  if(actor.role()!=UserRole.OWNER) throw ApiException.localizedForbidden("OWNER_REQUIRED","error.registration.owner_required");
   policy.lock(); policy.update(enabled);
   audit.record(actor.id(),"REGISTRATION_POLICY_CHANGED","SECURITY","registration",null,null,null,null,"SUCCEEDED","{\"enabled\":"+enabled+"}");
  }
@@ -26,8 +26,8 @@ public class RegistrationService {
  // Registration locks the policy and creates only MEMBER accounts; clients cannot select a higher role.
  @Transactional
  public void register(String username, String nickname, String password) {
-  if(!policy.lock() || users.findOwner().isEmpty()) throw ApiException.forbidden("REGISTRATION_CLOSED","当前未开放注册");
-  if(users.findByUsername(username).isPresent()) throw ApiException.conflict("USERNAME_TAKEN","用户名已被使用");
+  if(!policy.lock() || users.findOwner().isEmpty()) throw ApiException.localizedForbidden("REGISTRATION_CLOSED","error.registration.closed");
+  if(users.findByUsername(username).isPresent()) throw ApiException.localizedConflict("USERNAME_TAKEN","error.registration.username_taken");
   passwordPolicy.validate(password);
   var user=users.create(username,nickname,passwords.encode(password),UserRole.MEMBER,false);
   audit.record(user.id(),"USER_REGISTERED","USER",user.id().toString(),null,null,null,null,"SUCCEEDED",null);

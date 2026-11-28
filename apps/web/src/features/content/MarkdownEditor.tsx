@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { useI18n } from "../../i18n/I18nContext";
 
 export type MarkdownEditorProps = {
   value: string;
@@ -15,7 +16,8 @@ export type MarkdownEditorProps = {
 const MarkdownEditorImpl = lazy(() => import("./MarkdownEditorImpl"));
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
-  return <Suspense fallback={<div className="bk-markdown-editor-loading" role="status" aria-label="正在加载编辑器" />}>
+  const { t } = useI18n();
+  return <Suspense fallback={<div className="bk-markdown-editor-loading" role="status" aria-label={t("content.markdown.loadingEditor")} />}>
     <MarkdownEditorImpl {...props} />
   </Suspense>;
 }

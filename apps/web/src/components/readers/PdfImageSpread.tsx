@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { Alert, CircularProgress } from "@/ui/feedback";
 import { Box, Stack, Typography } from "@/ui/primitives";
+import { useI18n } from "../../i18n/I18nContext";
 import { tokens } from "../../theme/tokens";
 
 type PageSize = { width: number; height: number };
+type PdfImageErrorState = { kind: "key"; key: "imageReadError" | "canvasError" | "imageRenderError" } | { kind: "raw"; message: string } | null;
 
 // Fit the complete spread, rather than centering each page in an equal-width slot.
 export function pdfImageSpreadLayout(pages: PageSize[], width: number, height: number) {
@@ -18,19 +20,22 @@ export function pdfImageSpreadLayout(pages: PageSize[], width: number, height: n
 export function PdfImageSpread({ document, pageNumber, spread, muted }: {
   document: PDFDocumentProxy; pageNumber: number; spread: boolean; muted: string;
 }) {
+  const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [pages, setPages] = useState<PDFPageProxy[]>([]);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<PdfImageErrorState>(null);
 
   useEffect(() => {
     let disposed = false;
     setPages([]);
-    setError("");
+    setErrorState(null);
     const numbers = [pageNumber, ...(spread && pageNumber < document.numPages ? [pageNumber + 1] : [])];
     void Promise.all(numbers.map(number => document.getPage(number))).then(result => {
       if (!disposed) setPages(result);
-    }).catch(reason => { if (!disposed) setError(reason instanceof Error ? reason.message : "PDF 图片页读取失败"); });
+    }).catch(reason => {
+      if (!disposed) setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "imageReadError" });
+    });
     return () => { disposed = true; };
   }, [document, pageNumber, spread]);
 
@@ -44,6 +49,7 @@ export function PdfImageSpread({ document, pageNumber, spread, muted }: {
     return () => observer.disconnect();
   }, []);
 
+  const error = !errorState ? "" : errorState.kind === "raw" ? errorState.message : t(`reader.pdf.${errorState.key}`);
   const layout = pdfImageSpreadLayout(pages.map(page => page.getViewport({ scale: 1 })), size.width, size.height);
   return <Box ref={hostRef} className="pdf-image-spread" sx={{ position: "relative", width: "100%", height: "100%", minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
     {error ? <Alert severity="error">{error}</Alert> : <Box className="pdf-image-spread-pages" sx={{ display: "flex", flex: "0 0 auto", alignItems: "center", width: `${layout.width}px`, height: `${layout.height}px` }}>
@@ -54,15 +60,16 @@ export function PdfImageSpread({ document, pageNumber, spread, muted }: {
 }
 
 function PdfImageCanvas({ page, pageNumber, scale, muted }: { page: PDFPageProxy; pageNumber: number; scale: number; muted: string }) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<PdfImageErrorState>(null);
   const viewport = page.getViewport({ scale });
   useEffect(() => {
     if (scale <= 0) return;
     let disposed = false;
     setLoading(true);
-    setError("");
+    setErrorState(null);
     // Render into a private buffer so a resize never reuses a canvas still owned by PDF.js.
     const buffer = window.document.createElement("canvas");
     const outputScale = window.devicePixelRatio || 1;
@@ -71,7 +78,7 @@ function PdfImageCanvas({ page, pageNumber, scale, muted }: { page: PDFPageProxy
     buffer.height = Math.max(1, Math.ceil(nextViewport.height * outputScale));
     const context = buffer.getContext("2d", { alpha: false });
     if (!context) {
-      setError("浏览器无法创建 PDF 图片画布");
+      setErrorState({ kind: "key", key: "canvasError" });
       setLoading(false);
       return;
     }
@@ -85,16 +92,17 @@ function PdfImageCanvas({ page, pageNumber, scale, muted }: { page: PDFPageProxy
       setLoading(false);
     }).catch(reason => {
       if (!disposed && reason?.name !== "RenderingCancelledException") {
-        setError(reason instanceof Error ? reason.message : "PDF 图片页渲染失败");
+        setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "imageRenderError" });
         setLoading(false);
       }
     });
     return () => { disposed = true; task.cancel(); };
   }, [page, scale]);
 
+  const error = !errorState ? "" : errorState.kind === "raw" ? errorState.message : t(`reader.pdf.${errorState.key}`);
   return <Box sx={{ position: "relative", flex: "0 0 auto", width: `${viewport.width}px`, height: `${viewport.height}px` }}>
-    <Box component="canvas" ref={canvasRef} role="img" aria-label={`PDF 第 ${pageNumber} 页图片`} sx={{ display: error ? "none" : "block", width: "100%", height: "100%" }} />
+    <Box component="canvas" ref={canvasRef} role="img" aria-label={t("reader.pdf.imageAltAriaLabel", { page: pageNumber })} sx={{ display: error ? "none" : "block", width: "100%", height: "100%" }} />
     {error && <Alert severity="error">{error}</Alert>}
-    {loading && !error && <Stack sx={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", gap: `${tokens.spacing[2]}px`, bgcolor: "background.default" }}><CircularProgress size={tokens.spacing[8]} /><Typography variant="body2" sx={{ color: muted }}>正在加载第 {pageNumber} 页图片…</Typography></Stack>}
+    {loading && !error && <Stack sx={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", gap: `${tokens.spacing[2]}px`, bgcolor: "background.default" }}><CircularProgress size={tokens.spacing[8]} /><Typography variant="body2" sx={{ color: muted }}>{t("reader.pdf.loadingImagePage", { page: pageNumber })}</Typography></Stack>}
   </Box>;
 }

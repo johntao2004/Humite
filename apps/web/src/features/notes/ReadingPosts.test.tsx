@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import { demoBooks } from "../../data/demo";
+import { SiteLanguageMenu } from "../../components/SiteLanguageMenu";
+import { demoBooks, getDemoBooks } from "../../data/demo";
+import { getActiveLocale } from "../../i18n/active-locale";
 import { TestProviders } from "../../test/TestProviders";
 import { articleNotesApi } from "./api";
 import { articles } from "../content/api";
@@ -31,7 +33,11 @@ beforeEach(() => {
   vi.spyOn(api, "listAnnotationBooks").mockResolvedValue({ items: [] });
   vi.spyOn(api, "getBook").mockResolvedValue(demoBooks[0]);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
+});
 
 describe("reading posts", () => {
   it.each(["BOOK", "ARTICLE"] as const)("limits AI writing assistance to book posts (%s)", async kind => {
@@ -136,5 +142,74 @@ describe("reading posts", () => {
     expect(await screen.findByRole("heading", { name: "无法读取随笔" })).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "返回阅读笔记" })).toHaveLength(1);
     expect(screen.getByRole("link", { name: "返回阅读笔记" })).toHaveAttribute("href", "/annotations");
+  });
+
+  it("suppresses book lookups for both zh-CN and en unavailable-source sentinels and exposes canonical post labels", async () => {
+    const { getPostLabels, postLabels } = await import("./posts-api");
+    expect(postLabels.ALL).toBe("阅读笔记");
+    expect(getPostLabels("zh-CN")).toEqual({ ALL: "阅读笔记", BOOK: "书籍", ARTICLE: "文章" });
+    expect(getPostLabels("en")).toEqual({ ALL: "Reading Notes", BOOK: "Book", ARTICLE: "Article" });
+
+    const getBook = vi.spyOn(api, "getBook");
+    vi.mocked(readingPosts.list).mockResolvedValue({
+      items: [
+        { ...saved, id: "post-zh-unavail", sourceId: "missing-1", sourceTitle: "原文不可用" },
+        { ...saved, id: "post-en-unavail", sourceId: "missing-2", sourceTitle: "Source unavailable" },
+      ],
+      nextCursor: null,
+    });
+    render(<TestProviders locale="en"><ReadingNotesPage kind="BOOK" /></TestProviders>);
+    fireEvent.click(screen.getByRole("tab", { name: "Reading Posts" }));
+    expect(await screen.findAllByText(/Book · (原文不可用|Source unavailable)/)).toHaveLength(2);
+    expect(getBook).not.toHaveBeenCalled();
+  });
+
+  it("refetches ReadingPosts when switching locale live", async () => {
+    vi.mocked(readingPosts.list).mockImplementation(async () => ({
+      items: [{ ...saved, sourceId: "missing-1", sourceTitle: getActiveLocale() === "en" ? "Source unavailable" : "原文不可用" }],
+      nextCursor: null,
+    }));
+
+    render(<TestProviders initialPath="/annotations/books?view=posts"><SiteLanguageMenu /><ReadingNotesPage kind="BOOK" /></TestProviders>);
+    expect(await screen.findByText("书籍 · 原文不可用")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    expect(await screen.findByText("Book · Source unavailable")).toBeInTheDocument();
+    expect(screen.queryByText(/原文不可用/)).not.toBeInTheDocument();
+  });
+
+  it("refetches ReadingPostPage when switching locale live", async () => {
+    vi.mocked(readingPosts.get).mockImplementation(async () => ({
+      ...saved,
+      sourceId: "missing-1",
+      sourceTitle: getActiveLocale() === "en" ? "Source unavailable" : "原文不可用",
+    }));
+
+    render(
+      <TestProviders initialPath="/annotations/posts/book/post-1">
+        <SiteLanguageMenu />
+        <Routes><Route path="/annotations/posts/:kind/:postId" element={<ReadingPostPage />} /></Routes>
+      </TestProviders>,
+    );
+    expect(await screen.findByRole("link", { name: "原文不可用" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    expect(await screen.findByRole("link", { name: "Source unavailable" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "原文不可用" })).not.toBeInTheDocument();
+  });
+
+  it("refetches PostEditor source books when switching locale live", async () => {
+    vi.mocked(api.listBooks).mockImplementation(async () => ({ items: [getDemoBooks(getActiveLocale())[0]] }));
+
+    render(<TestProviders><SiteLanguageMenu /><PostEditor initialKind="BOOK" onClose={vi.fn()} onSaved={vi.fn()} /></TestProviders>);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "关联书籍" })).toBeEnabled());
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "关联书籍" }));
+    expect(await screen.findByText("山川与灯火")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Related Book" })).toBeEnabled());
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Related Book" }));
+    expect(await screen.findByText("Mountains and Lanterns")).toBeInTheDocument();
   });
 });

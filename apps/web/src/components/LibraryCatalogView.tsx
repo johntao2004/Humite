@@ -5,6 +5,7 @@ import { Button } from "@/ui/buttons";
 import { Box, Stack, Typography } from "@/ui/primitives";
 import { useCatalogFilterParams } from "../hooks/useCatalogFilterParams";
 import { useInfiniteScrollTrigger } from "../hooks/useInfiniteScrollTrigger";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 import { BookCatalogEmptyState } from "./BookCatalogEmptyState";
 import { bookGridSx } from "./bookGrid";
@@ -15,18 +16,6 @@ import { CatalogSection } from "./CatalogSection";
 import { LibraryPageHeader, LibraryScopeFilter } from "./LibraryPageHeader";
 import { PageContainer } from "./PageHeader";
 import { flattenUniquePaginatedItems, PaginatedItemReveal, type PaginatedItem } from "./PaginatedItemReveal";
-
-const FORMAT_FILTER_OPTIONS = [
-  { value: "ALL", label: "全部格式" },
-  { value: "EPUB", label: "EPUB" },
-  { value: "PDF", label: "PDF" },
-];
-
-const SORT_OPTIONS = [
-  { value: "recent", label: "最近入库" },
-  { value: "title", label: "按书名" },
-  { value: "author", label: "按作者" },
-];
 
 export function useCatalogInfiniteQuery<TBook extends { id: string }>({
   queryKey,
@@ -125,7 +114,7 @@ export function LibraryCatalogView<TBook extends { id: string }>({
   summaryText,
   noQueryPermissionMessage,
   loadingLabel,
-  loadingMoreLabel = "正在加载更多藏书",
+  loadingMoreLabel,
   loadErrorMessage,
   nextPageErrorMessage,
   scrollHintText,
@@ -135,6 +124,18 @@ export function LibraryCatalogView<TBook extends { id: string }>({
   renderBookCard,
   afterContainer,
 }: LibraryCatalogViewProps<TBook>) {
+  const { t } = useI18n();
+  const resolvedLoadingMoreLabel = loadingMoreLabel ?? t("catalog.library.loadingMoreLabel");
+  const formatFilterOptions = useMemo(() => [
+    { value: "ALL", label: t("catalog.filters.formatAll") },
+    { value: "EPUB", label: "EPUB" },
+    { value: "PDF", label: "PDF" },
+  ], [t]);
+  const sortOptions = useMemo(() => [
+    { value: "recent", label: t("catalog.filters.sortRecent") },
+    { value: "title", label: t("catalog.filters.sortTitle") },
+    { value: "author", label: t("catalog.filters.sortAuthor") },
+  ], [t]);
   const { categoryId, subjectCode, format, sort, updateParam, clearFilters, activeCount } = filterParams;
 
   return (
@@ -155,16 +156,16 @@ export function LibraryCatalogView<TBook extends { id: string }>({
               )}
               actions={actions}
               filter={canQuery ? {
-                label: "格式",
+                label: t("catalog.filters.formatLabel"),
                 value: format,
                 onChange: value => updateParam("format", value, "ALL"),
-                options: FORMAT_FILTER_OPTIONS,
+                options: formatFilterOptions,
               } : undefined}
               sort={canQuery ? {
-                label: "排序",
+                label: t("catalog.filters.sortLabel"),
                 value: sort,
                 onChange: value => updateParam("sort", value, "recent"),
-                options: SORT_OPTIONS,
+                options: sortOptions,
               } : undefined}
             />
           }
@@ -183,7 +184,7 @@ export function LibraryCatalogView<TBook extends { id: string }>({
             suppressEmptyState ? null : (
               <BookCatalogEmptyState
                 title={emptyTitle}
-                action={activeCount ? <Button variant="outlined" onClick={clearFilters}>清除筛选</Button> : undefined}
+                action={activeCount ? <Button variant="outlined" onClick={clearFilters}>{t("catalog.filters.clearFilters")}</Button> : undefined}
               />
             )
           ) : (
@@ -198,11 +199,11 @@ export function LibraryCatalogView<TBook extends { id: string }>({
           {(hasNextPage || isFetchingNextPage) && !isFetchNextPageError && (
             <Stack ref={triggerRef} role="status" aria-live="polite" sx={{ minHeight: 96, alignItems: "center", justifyContent: "center", mt: 3 }}>
               {isFetchingNextPage ? (
-                <CircularProgress size={22} aria-label={loadingMoreLabel} />
+                <CircularProgress size={22} aria-label={resolvedLoadingMoreLabel} />
               ) : automaticLoadingSupported ? (
                 <Typography variant="caption" color="text.disabled">{scrollHintText}</Typography>
               ) : (
-                <Button variant="outlined" onClick={onLoadMore}>继续加载</Button>
+                <Button variant="outlined" onClick={onLoadMore}>{t("catalog.library.loadMore")}</Button>
               )}
             </Stack>
           )}
@@ -210,7 +211,7 @@ export function LibraryCatalogView<TBook extends { id: string }>({
             <Alert
               severity="warning"
               sx={{ mt: 4 }}
-              action={<Button color="inherit" onClick={onRetryNextPage}>重新加载</Button>}
+              action={<Button color="inherit" onClick={onRetryNextPage}>{t("catalog.library.reload")}</Button>}
             >
               {nextPageErrorMessage}
             </Alert>

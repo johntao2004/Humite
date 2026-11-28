@@ -105,4 +105,14 @@ describe("article task lists", () => {
     expect(markdown).toMatch(/^-\s+普通项$/m);
     expect(articleMarkdownToHtml(markdown)).toBe(html);
   });
+
+  it("localizes task-list checkbox aria-labels for zh-CN and en", () => {
+    const zhHtml = articleMarkdownToHtml("- [ ] Todo\n- [x] Done", "zh-CN");
+    expect(zhHtml).toContain('aria-label="未完成"');
+    expect(zhHtml).toContain('aria-label="已完成"');
+
+    const enHtml = articleMarkdownToHtml("- [ ] Todo\n- [x] Done", "en");
+    expect(enHtml).toContain('aria-label="Incomplete"');
+    expect(enHtml).toContain('aria-label="Completed"');
+  });
 });

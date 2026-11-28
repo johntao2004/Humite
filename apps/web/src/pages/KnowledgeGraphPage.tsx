@@ -16,6 +16,7 @@ import { useAiAvailability } from '../features/ai/useAiAvailability';
 import { PageContainer, PageHeader } from '../components/PageHeader';
 import type { BookKnowledge } from '../domain/types';
 import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
+import { useI18n } from '../i18n/I18nContext';
 import { tokens } from '../theme/tokens';
 import { useHumiteTheme } from '../theme/HumiteThemeProvider';
 import { buildKnowledgeGraph, filterBooksByNode, knowledgeKey, searchKnowledgeBooks } from './knowledge-graph-model';
@@ -30,6 +31,7 @@ const MAX_NODES = 160;
 const NO_KNOWLEDGE: BookKnowledge[] = [];
 
 export function KnowledgeGraphPage() {
+  const { locale, t } = useI18n();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { mode } = useHumiteTheme();
@@ -59,14 +61,14 @@ export function KnowledgeGraphPage() {
   const mayConfigure = can("settings.ai.edit") && Boolean(canVisit?.("/settings", "#services/ai"));
   const { requireAiAvailable, presentAiUnavailableError, dialog: aiAvailabilityDialog } = useAiAvailability(mayConfigure);
   const knowledgeQueryKey = ['book-knowledge', user?.id];
-  const catalog = useQuery({ queryKey: ['books', 'knowledge-graph', user?.id], queryFn: ({ signal }) => fetchVirtualLibraryBooks(signal), enabled: Boolean(user) });
+  const catalog = useQuery({ queryKey: ['books', 'knowledge-graph', user?.id, locale], queryFn: ({ signal }) => fetchVirtualLibraryBooks(signal, locale), enabled: Boolean(user) });
   const knowledgeQuery = useQuery({ queryKey: knowledgeQueryKey, queryFn: ({ signal }) => api.listBookKnowledge(signal), enabled: Boolean(user), refetchInterval: generating ? false : 30000 });
   const knowledge = knowledgeQuery.data ?? NO_KNOWLEDGE;
   const knowledgeByBookId = useMemo(() => new Map(knowledge.map(item => [item.bookId, item])), [knowledge]);
   const selectedBookSet = useMemo(() => new Set(selectedBooks), [selectedBooks]);
   const books = useMemo(() => catalog.data?.pages.flatMap(value => value.items) ?? [], [catalog.data]);
-  const matches = useMemo(() => searchKnowledgeBooks(books, knowledge, query), [books, knowledge, query]);
-  const fullGraph = useMemo(() => buildKnowledgeGraph(knowledge, new Set(matches.map(book => book.id))), [knowledge, matches]);
+  const matches = useMemo(() => searchKnowledgeBooks(books, knowledge, query, locale), [books, knowledge, locale, query]);
+  const fullGraph = useMemo(() => buildKnowledgeGraph(knowledge, new Set(matches.map(book => book.id)), locale), [knowledge, locale, matches]);
   const data = useMemo(() => {
     const nodes = fullGraph.nodes.slice(0, MAX_NODES);
     const ids = new Set(nodes.map(node => node.id));
@@ -99,7 +101,7 @@ export function KnowledgeGraphPage() {
     onDestroy: () => { graphRef.current = null; },
   }), [data, isMobile, mode]);
 
-  const analysisBooks = useMemo(() => searchKnowledgeBooks(books, [], analysisQuery), [books, analysisQuery]);
+  const analysisBooks = useMemo(() => searchKnowledgeBooks(books, [], analysisQuery, locale), [analysisQuery, books, locale]);
   const visibleAnalysisBooks = analysisBooks.slice(0, analysisLimit);
   const toggleBook = (id: string, checked: boolean) => setSelectedBooks(current => checked ? [...new Set([...current, id])] : current.filter(value => value !== id));
 
@@ -127,11 +129,11 @@ export function KnowledgeGraphPage() {
           requestedBooks.slice(index).forEach(id => failedIds.add(id));
           break;
         }
-        failedIds.add(bookId); failures.push(error instanceof Error ? error.message : '知识点提取失败，请重试。');
+        failedIds.add(bookId); failures.push(error instanceof Error && error.message.trim() ? error.message : t('knowledge.page.extractFailedFallback'));
       }
     }
-    if (completedCount) setGenerationMessage(`已完成 ${completedCount} 本书的正文分析。`);
-    if (failures.length) setGenerationError(`${failures.length} 本分析失败：${failures[0]}`);
+    if (completedCount) setGenerationMessage(t('knowledge.page.completedSummary', { count: completedCount }));
+    if (failures.length) setGenerationError(t('knowledge.page.failedSummary', { count: failures.length, reason: failures[0] }));
     setSelectedBooks(current => current.filter(id => failedIds.has(id)));
     setGenerating(null); setBatchBusy(false);
   }
@@ -143,57 +145,57 @@ export function KnowledgeGraphPage() {
     setPage(1);
   };
   const detailsBody = selected ? <>
-    <div className="bk-knowledge-selection"><Typography component="h2">{selected.data.label}</Typography><Button onClick={clearSelection}>清除筛选</Button></div>
-    <section aria-label="图谱筛选结果"><Tag>{filteredBooks.length} 本相关书籍</Tag>
+    <div className="bk-knowledge-selection"><Typography component="h2">{selected.data.label}</Typography><Button onClick={clearSelection}>{t('knowledge.page.clearSelection')}</Button></div>
+    <section aria-label={t('knowledge.page.resultsAriaLabel')}><Tag>{t('knowledge.page.relatedBooksCount', { count: filteredBooks.length })}</Tag>
       <div className="bk-knowledge-related-books">{filteredBooks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(book => {
         const analysis = knowledgeByBookId.get(book.id);
-        const evidence = analysis?.points.find(point => knowledgeKey(point.name) === selected.id);
+        const evidence = analysis?.points.find(point => knowledgeKey(point.name, locale) === selected.id);
         return <article key={book.id} className="bk-knowledge-related-book"><Typography component="h3"><Link to={`/reader/${book.id}`}>{book.title}</Link></Typography><span>{book.author}</span>
-          {analysis && <small>已分析 {analysis.sampledSections}/{analysis.totalSections} {book.format === 'PDF' ? '页' : '章'}</small>}
-          {evidence && <blockquote><p>{evidence.quote}</p><Link to={`/reader/${book.id}?locator=${encodeURIComponent(book.format === 'PDF' ? `pdf:page=${Number(evidence.locator.replace('page:', ''))}` : evidence.locator)}`}>查看原文 · {evidence.locator}</Link></blockquote>}
+          {analysis && <small>{t('knowledge.page.analyzedProgress', { sampled: analysis.sampledSections, total: analysis.totalSections, unit: book.format === 'PDF' ? t('knowledge.page.unitPage') : t('knowledge.page.unitChapter') })}</small>}
+          {evidence && <blockquote><p>{evidence.quote}</p><Link to={`/reader/${book.id}?locator=${encodeURIComponent(book.format === 'PDF' ? `pdf:page=${Number(evidence.locator.replace('page:', ''))}` : evidence.locator)}`}>{t('knowledge.page.viewSourceLocator', { locator: evidence.locator })}</Link></blockquote>}
         </article>;
       })}</div>
       {filteredBooks.length > PAGE_SIZE && <Pagination size="small" current={currentPage} pageSize={PAGE_SIZE} total={filteredBooks.length} showSizeChanger={false} onChange={setPage} />}
     </section>
   </> : null;
   return <PageContainer>
-    <PageHeader title="知识图谱" action={
+    <PageHeader title={t('knowledge.page.title')} action={
       <div className="bk-knowledge-header-actions">
-        <div className="bk-knowledge-controls" role="group" aria-label="视图操作">
-          <Button onClick={() => { clearSelection(); clearQuery(); void graphRef.current?.fitView(); }}>重置视图</Button>
+        <div className="bk-knowledge-controls" role="group" aria-label={t('knowledge.page.controlsAriaLabel')}>
+          <Button onClick={() => { clearSelection(); clearQuery(); void graphRef.current?.fitView(); }}>{t('knowledge.page.resetView')}</Button>
         </div>
-        {canGenerate && <Button onClick={() => setDrawer('analysis')}>{batchBusy ? '分析中…' : '分析书籍'}</Button>}
+        {canGenerate && <Button onClick={() => setDrawer('analysis')}>{batchBusy ? t('knowledge.page.analyzingButton') : t('knowledge.page.analyzeButton')}</Button>}
       </div>
     } />
-    <section className="bk-knowledge" aria-label="正文知识网络">
+    <section className="bk-knowledge" aria-label={t('knowledge.page.workspaceAriaLabel')}>
       <div className={`bk-knowledge-workspace${selected ? ' has-selection' : ''}`}>
-        <div className="bk-knowledge-canvas" aria-label="可拖动缩放的知识点网络">
-          {error ? <Alert type="error" showIcon title="暂时无法加载知识图谱" action={<Button onClick={() => { void catalog.refetch(); void knowledgeQuery.refetch(); }}>重试</Button>} />
+        <div className="bk-knowledge-canvas" aria-label={t('knowledge.page.canvasAriaLabel')}>
+          {error ? <Alert type="error" showIcon title={t('knowledge.page.loadError')} action={<Button onClick={() => { void catalog.refetch(); void knowledgeQuery.refetch(); }}>{t('common.retry')}</Button>} />
             : pending ? <Skeleton active paragraph={{ rows: 10 }} />
-            : !data.nodes.length ? <div className="bk-knowledge-empty"><Empty description={query ? '没有匹配的正文知识点' : '还没有正文知识点'} />{query ? <Button onClick={clearQuery}>清除搜索</Button> : null}</div>
-            : <><Suspense fallback={<Skeleton active paragraph={{ rows: 10 }} />}><KnowledgeNetwork key={mode} options={options} /></Suspense><div className="bk-knowledge-zoom"><Button aria-label="放大图谱" onClick={() => void graphRef.current?.zoomBy(1.25)}>＋</Button><Button aria-label="缩小图谱" onClick={() => void graphRef.current?.zoomBy(0.8)}>−</Button><Button onClick={() => void graphRef.current?.fitView()}>适应</Button></div></>}
+            : !data.nodes.length ? <div className="bk-knowledge-empty"><Empty description={query ? t('knowledge.page.emptySearch') : t('knowledge.page.emptyAll')} />{query ? <Button onClick={clearQuery}>{t('knowledge.page.clearSearch')}</Button> : null}</div>
+            : <><Suspense fallback={<Skeleton active paragraph={{ rows: 10 }} />}><KnowledgeNetwork key={mode} options={options} /></Suspense><div className="bk-knowledge-zoom"><Button aria-label={t('knowledge.page.zoomInAriaLabel')} onClick={() => void graphRef.current?.zoomBy(1.25)}>＋</Button><Button aria-label={t('knowledge.page.zoomOutAriaLabel')} onClick={() => void graphRef.current?.zoomBy(0.8)}>−</Button><Button onClick={() => void graphRef.current?.fitView()}>{t('knowledge.page.fitView')}</Button></div></>}
         </div>
-        {!isMobile && selected && <aside className="bk-knowledge-details" aria-label="知识点筛选">{detailsBody}</aside>}
+        {!isMobile && selected && <aside className="bk-knowledge-details" aria-label={t('knowledge.page.detailsAriaLabel')}>{detailsBody}</aside>}
       </div>
-      <div className="bk-knowledge-footer"><div className="bk-knowledge-summary"><div className="bk-knowledge-legend"><span><i style={{ background: tokens.color.semantic.accentTeal }} />单书知识点</span><span><i style={{ background: tokens.color.semantic.primary }} />跨书知识点</span></div><span>已分析 {completed} / {books.length} 本</span></div></div>
+      <div className="bk-knowledge-footer"><div className="bk-knowledge-summary"><div className="bk-knowledge-legend"><span><i style={{ background: tokens.color.semantic.accentTeal }} />{t('knowledge.page.legendSingle')}</span><span><i style={{ background: tokens.color.semantic.primary }} />{t('knowledge.page.legendMulti')}</span></div><span>{t('knowledge.page.footerSummary', { completed, total: books.length })}</span></div></div>
     </section>
-    {isMobile && <Drawer open={Boolean(selected)} onClose={clearSelection} anchor="bottom" title={selected?.data.label ?? '知识点详情'} slotProps={{ paper: { sx: { height: 'min(68dvh, 520px)', borderRadius: '16px 16px 0 0' } } }}>
+    {isMobile && <Drawer open={Boolean(selected)} onClose={clearSelection} anchor="bottom" title={selected?.data.label ?? t('knowledge.page.mobileDetailsTitle')} slotProps={{ paper: { sx: { height: 'min(68dvh, 520px)', borderRadius: '16px 16px 0 0' } } }}>
       {selected && <div className="bk-knowledge-drawer-body">{detailsBody}</div>}
     </Drawer>}
-    {canGenerate && <Drawer open={drawer === 'analysis'} onClose={() => setDrawer(null)} anchor="right" title="正文分析" slotProps={{ paper: { sx: { width: `min(100vw, ${tokens.layout.touchTarget * 10}px)` } } }}>
+    {canGenerate && <Drawer open={drawer === 'analysis'} onClose={() => setDrawer(null)} anchor="right" title={t('knowledge.page.drawerTitle')} slotProps={{ paper: { sx: { width: `min(100vw, ${tokens.layout.touchTarget * 10}px)` } } }}>
       <div className="bk-knowledge-drawer-body">
-        <TextField aria-label="搜索待分析书籍" placeholder="搜索书名或作者" value={analysisQuery} onChange={event => { setAnalysisQuery(event.target.value); setAnalysisLimit(PAGE_SIZE); if (analysisListRef.current) analysisListRef.current.scrollTop = 0; }} />
+        <TextField aria-label={t('knowledge.page.searchBooksAriaLabel')} placeholder={t('knowledge.page.searchBooksPlaceholder')} value={analysisQuery} onChange={event => { setAnalysisQuery(event.target.value); setAnalysisLimit(PAGE_SIZE); if (analysisListRef.current) analysisListRef.current.scrollTop = 0; }} />
         <div className="bk-knowledge-analysis-summary"><Checkbox disabled={batchBusy || !visibleAnalysisBooks.length} checked={Boolean(visibleAnalysisBooks.length) && visibleAnalysisBooks.every(book => selectedBookSet.has(book.id))} onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
           const visibleIds = new Set(visibleAnalysisBooks.map(book => book.id));
           setSelectedBooks(current => event.target.checked ? [...new Set([...current, ...visibleIds])] : current.filter(id => !visibleIds.has(id)));
-        }}>选择已加载</Checkbox><span>已选 {selectedBooks.length} 本</span></div>
-        <div className="bk-knowledge-analysis-list" ref={analysisListRef} role="region" aria-label="待分析书籍" tabIndex={0} onScroll={event => { const list = event.currentTarget; if (list.scrollHeight - list.scrollTop - list.clientHeight <= tokens.layout.touchTarget) setAnalysisLimit(current => Math.min(current + PAGE_SIZE, analysisBooks.length)); }}>{visibleAnalysisBooks.map(book => {
+        }}>{t('knowledge.page.selectLoaded')}</Checkbox><span>{t('knowledge.page.selectedCount', { count: selectedBooks.length })}</span></div>
+        <div className="bk-knowledge-analysis-list" ref={analysisListRef} role="region" aria-label={t('knowledge.page.analysisListAriaLabel')} tabIndex={0} onScroll={event => { const list = event.currentTarget; if (list.scrollHeight - list.scrollTop - list.clientHeight <= tokens.layout.touchTarget) setAnalysisLimit(current => Math.min(current + PAGE_SIZE, analysisBooks.length)); }}>{visibleAnalysisBooks.map(book => {
           const analysis = knowledgeByBookId.get(book.id);
-          return <div key={book.id} className="bk-knowledge-analysis-row"><Checkbox aria-label={`选择 ${book.title}`} checked={selectedBookSet.has(book.id)} disabled={batchBusy} onChange={(event: React.ChangeEvent<HTMLInputElement>) => toggleBook(book.id, event.target.checked)} /><span><strong>{book.title}</strong><small>{book.author}</small></span><small>{generating === book.id ? '分析中' : analysis?.status === 'READY' ? `${analysis.points.length} 个知识点 · ${analysis.sampledSections}/${analysis.totalSections} ${book.format === 'PDF' ? '页' : '章'}` : analysis?.status === 'FAILED' ? '分析失败' : '未分析'}</small></div>;
-        })}{!analysisBooks.length && <Empty description="没有匹配书籍" />}</div>
+          return <div key={book.id} className="bk-knowledge-analysis-row"><Checkbox aria-label={t('knowledge.page.selectBookAriaLabel', { title: book.title })} checked={selectedBookSet.has(book.id)} disabled={batchBusy} onChange={(event: React.ChangeEvent<HTMLInputElement>) => toggleBook(book.id, event.target.checked)} /><span><strong>{book.title}</strong><small>{book.author}</small></span><small>{generating === book.id ? t('knowledge.page.statusGenerating') : analysis?.status === 'READY' ? t('knowledge.page.statusReady', { points: analysis.points.length, sampled: analysis.sampledSections, total: analysis.totalSections, unit: book.format === 'PDF' ? t('knowledge.page.unitPage') : t('knowledge.page.unitChapter') }) : analysis?.status === 'FAILED' ? t('knowledge.page.statusFailed') : t('knowledge.page.statusUnanalyzed')}</small></div>;
+        })}{!analysisBooks.length && <Empty description={t('knowledge.page.emptyAnalysisBooks')} />}</div>
         {generationError && <Alert type="error" showIcon title={generationError} />}
         {generationMessage && <Alert type="success" showIcon title={generationMessage} />}
-        <Button type="primary" block loading={batchBusy} disabled={!selectedBooks.length || batchBusy} onClick={() => void analyzeSelection()}>开始分析</Button>
+        <Button type="primary" block loading={batchBusy} disabled={!selectedBooks.length || batchBusy} onClick={() => void analyzeSelection()}>{t('knowledge.page.startAnalysis')}</Button>
       </div>
     </Drawer>}
     {aiAvailabilityDialog}

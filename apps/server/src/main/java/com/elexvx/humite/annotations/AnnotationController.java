@@ -72,7 +72,9 @@ public class AnnotationController {
     ResponseEntity<byte[]> export(@PathVariable UUID bookId, @PathVariable ExportFormat format, Principal principal) {
         var items = annotations.list(userId(principal), bookId).stream()
                 .filter(annotation -> annotation.type() != AnnotationType.BOOKMARK).toList();
-        if (items.isEmpty()) throw ApiException.notFound("ANNOTATIONS_NOT_FOUND", "这本书还没有可导出的笔记或划线。");
+        if (items.isEmpty()) {
+            throw ApiException.localizedNotFound("ANNOTATIONS_NOT_FOUND", "error.annotations.export_empty");
+        }
         var file = exportService.export(items.getFirst().bookTitle(), items.getFirst().bookAuthor(), items, format);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(file.mediaType()))
@@ -84,7 +86,8 @@ public class AnnotationController {
 
     @PostMapping
     Annotation create(@Valid @RequestBody CreateAnnotation input, Principal principal) {
-        books.findPreferredFile(input.bookId()).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        books.findPreferredFile(input.bookId())
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         return annotationService.create(userId(principal), input.bookId(), input.type(), input.locator(), input.quote(),
                 input.note(), input.style(), input.color());
     }

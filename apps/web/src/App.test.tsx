@@ -7,6 +7,7 @@ import App from "./App";
 import { articles } from "./features/content/api";
 import { articleCollections } from "./features/article-collections/api";
 import { api, DEFAULT_SITE_SETTINGS } from "./api/client";
+import { vaultAccessApi } from "./features/vault/access-api";
 import { readingPosts } from "./features/notes/posts-api";
 import { articleNotesApi } from "./features/notes/api";
 import { TestProviders } from "./test/TestProviders";
@@ -18,8 +19,9 @@ const member = {
   id: "user-member",
   username: "member",
   displayName: "家庭成员",
-  role: "MEMBER",
+  role: "MEMBER" as const,
   mustChangePassword: false,
+  preferredLanguage: null,
 };
 
 function RouteLocationProbe() {
@@ -388,5 +390,63 @@ describe("App route permissions", () => {
     render(<TestProviders initialPath="/annotations?q=not-found"><App /><RouteLocationProbe /></TestProviders>);
     expect(await screen.findByRole("heading", { name: "暂无阅读笔记" }, { timeout: 15_000 })).toBeInTheDocument();
     expect(screen.getByTestId("route-location")).toHaveTextContent("/annotations/books?q=not-found&view=annotations");
+  });
+
+  it("localizes 401, 403, /forgot-password, and /recover in English", async () => {
+    const anonView = render(<TestProviders initialPath="/articles" locale="en"><App /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "Sign in required" }, { timeout: 15_000 })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+    anonView.unmount();
+
+    sessionStorage.setItem("humite-demo-session", JSON.stringify(member));
+    const deniedView = render(<TestProviders initialPath="/admin/users" locale="en"><App /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "Access denied" }, { timeout: 15_000 })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to library" })).toHaveAttribute("href", "/library/all");
+    deniedView.unmount();
+
+    sessionStorage.clear();
+    const forgotView = render(<TestProviders initialPath="/forgot-password" locale="en"><App /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "Forgot Password" }, { timeout: 15_000 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send Reset Link" })).toBeInTheDocument();
+    forgotView.unmount();
+
+    render(<TestProviders initialPath={`/recover#reset=${"a".repeat(43)}`} locale="en"><App /><RouteLocationProbe /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "Reset Password" }, { timeout: 15_000 })).toBeInTheDocument();
+    expect(screen.getByTestId("route-location")).toHaveTextContent(`/forgot-password#reset=${"a".repeat(43)}`);
+  });
+
+  it("switches /forgot-password to 2FA reset when mail is disabled and keeps protected routes blocked during pending 2FA login", async () => {
+    vi.spyOn(api, "recoveryOptions").mockResolvedValue({ mailEnabled: false, twoFactorConfigured: true });
+    const forgotView = render(<TestProviders initialPath="/forgot-password"><App /></TestProviders>);
+    expect(await screen.findByRole("button", { name: "当前未启用邮件服务，请使用已绑定的 2FA 身份验证器或备用验证码重置密码。" }, { timeout: 15_000 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重置密码" })).toBeInTheDocument();
+    forgotView.unmount();
+
+    vi.spyOn(api, "login").mockResolvedValue({ requiresTwoFactor: true, bound: true, enrollmentRequired: false });
+    const loginView = render(<TestProviders initialPath="/login"><App /><RouteLocationProbe /></TestProviders>);
+    fireEvent.click(await screen.findByRole("button", { name: "登录" }, { timeout: 15_000 }));
+    expect(await screen.findByRole("heading", { name: "二次身份验证" })).toBeInTheDocument();
+    expect(sessionStorage.getItem("humite-demo-session")).toBeNull();
+    loginView.unmount();
+
+    const blockedView = render(<TestProviders initialPath="/articles"><App /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "需要登录" })).toBeInTheDocument();
+    blockedView.unmount();
+
+    sessionStorage.setItem("humite-demo-session", JSON.stringify(member));
+    const lockSpy = vi.spyOn(vaultAccessApi, "lock");
+    vi.spyOn(vaultAccessApi, "status").mockResolvedValue({
+      enabled: false,
+      configured: true,
+      bound: false,
+      verified: false,
+      expiresAt: 0,
+      loginTwoFactorEnabled: false,
+    });
+    vi.spyOn(api, "recoveryEmail").mockResolvedValue({ email: "" });
+    render(<TestProviders initialPath="/profile"><App /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "两步验证（2FA）" }, { timeout: 15_000 })).toBeInTheDocument();
+    expect(await screen.findByText("尚未绑定身份验证器。")).toBeInTheDocument();
+    expect(lockSpy).not.toHaveBeenCalled();
   });
 });

@@ -3,7 +3,12 @@ package com.elexvx.humite.ingestion.upload;
 import static com.elexvx.humite.ingestion.upload.BookUploadModels.*;
 
 import com.elexvx.humite.ai.AiMetadataService;
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.LocalizedIllegalArgumentException;
+import com.elexvx.humite.common.LocalizedIllegalStateException;
 import com.elexvx.humite.config.HumiteProperties;
+import com.elexvx.humite.filemanagement.FileInspector;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
@@ -55,6 +60,7 @@ public class MetadataEnrichmentService {
     private final HttpClient http;
     private final JsonTransport transport;
     private final long requestIntervalNanos;
+    private final HumiteMessages messages;
     private final Object rateLimitLock = new Object();
     private long lastRequestAtNanos;
     private boolean hasLastRequest;
@@ -63,19 +69,34 @@ public class MetadataEnrichmentService {
         this(uploads, properties, ai, json, null, null);
     }
 
-    @Autowired
     public MetadataEnrichmentService(BookUploadRepository uploads, HumiteProperties properties, AiMetadataService ai,
                                      ObjectMapper json, MetadataProviderSettingsService providerSettings,
                                      WikidataMetadataProvider wikidata) {
         this(uploads, properties, ai, json, providerSettings, wikidata,
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build(),
-                Duration.ofSeconds(1), null);
+                Duration.ofSeconds(1), null, null);
+    }
+
+    @Autowired
+    public MetadataEnrichmentService(BookUploadRepository uploads, HumiteProperties properties, AiMetadataService ai,
+                                     ObjectMapper json, MetadataProviderSettingsService providerSettings,
+                                     WikidataMetadataProvider wikidata, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(uploads, properties, ai, json, providerSettings, wikidata,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build(),
+                Duration.ofSeconds(1), null, messagesProvider == null ? null : messagesProvider.getIfAvailable());
     }
 
     MetadataEnrichmentService(BookUploadRepository uploads, HumiteProperties properties, AiMetadataService ai,
                               ObjectMapper json, MetadataProviderSettingsService providerSettings,
                               WikidataMetadataProvider wikidata, HttpClient http, Duration requestInterval,
                               JsonTransport transport) {
+        this(uploads, properties, ai, json, providerSettings, wikidata, http, requestInterval, transport, null);
+    }
+
+    MetadataEnrichmentService(BookUploadRepository uploads, HumiteProperties properties, AiMetadataService ai,
+                              ObjectMapper json, MetadataProviderSettingsService providerSettings,
+                              WikidataMetadataProvider wikidata, HttpClient http, Duration requestInterval,
+                              JsonTransport transport, HumiteMessages messages) {
         this.uploads = uploads;
         this.properties = properties;
         this.ai = ai;
@@ -87,6 +108,7 @@ public class MetadataEnrichmentService {
                 : http;
         this.requestIntervalNanos = requestInterval == null ? Duration.ofSeconds(1).toNanos() : Math.max(0, requestInterval.toNanos());
         this.transport = transport == null ? this::httpGetJson : transport;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
     }
 
     public EnrichmentResult enrich(MetadataDraft local) {
@@ -94,10 +116,11 @@ public class MetadataEnrichmentService {
     }
 
     public EnrichmentResult enrich(MetadataDraft local, boolean includeAi, String providerId, boolean forceAi) {
+        Locale locale = messages.currentLocale();
         List<MetadataCandidate> candidates = new ArrayList<>();
         List<String> ignoredErrors = new ArrayList<>();
-        if (enabled(MetadataSource.OPEN_LIBRARY, ignoredErrors)) candidates.addAll(safely("OPEN_LIBRARY", () -> openLibrary(local, false)));
-        if (!Thread.currentThread().isInterrupted() && enabled(MetadataSource.WIKIDATA, ignoredErrors) && wikidata != null) {
+        if (enabled(MetadataSource.OPEN_LIBRARY, ignoredErrors, locale)) candidates.addAll(safely("OPEN_LIBRARY", () -> openLibrary(local, false)));
+        if (!Thread.currentThread().isInterrupted() && enabled(MetadataSource.WIKIDATA, ignoredErrors, locale) && wikidata != null) {
             try { candidates.addAll(wikidata.searchWithErrors(local, false).candidates()); }
             catch (Exception ignored) { /* Provider failure does not block ordinary local correction. */ }
         }
@@ -112,16 +135,19 @@ public class MetadataEnrichmentService {
 
     /** Collect edition-level candidates without changing any user-authored draft field. */
     public MatchResult match(MetadataDraft draft, String providerId, boolean refresh) {
+        Locale locale = messages.currentLocale();
         List<MetadataCandidate> sourceCandidates = new ArrayList<>();
         List<String> errors = new ArrayList<>();
-        if (enabled(MetadataSource.OPEN_LIBRARY, errors)) {
-            collect("Open Library", errors, () -> sourceCandidates.addAll(openLibrary(draft, refresh)));
+        if (enabled(MetadataSource.OPEN_LIBRARY, errors, locale)) {
+            collect("Open Library", errors, locale, () -> sourceCandidates.addAll(openLibrary(draft, refresh)));
         }
-        if (!Thread.currentThread().isInterrupted() && enabled(MetadataSource.WIKIDATA, errors) && wikidata != null) {
-            collect("Wikidata", errors, () -> {
+        if (!Thread.currentThread().isInterrupted() && enabled(MetadataSource.WIKIDATA, errors, locale) && wikidata != null) {
+            collect("Wikidata", errors, locale, () -> {
                 WikidataMetadataProvider.SearchResult result = wikidata.searchWithErrors(draft, refresh);
                 if (result.candidates() != null) sourceCandidates.addAll(result.candidates());
-                if (result.errorDetail() != null && !result.errorDetail().isBlank()) errors.add("Wikidata：" + limitError(result.errorDetail()));
+                if (result.errorDetail() != null && !result.errorDetail().isBlank()) {
+                    errors.add(messages.get(locale, "ingestion.enrichment.provider_error", "Wikidata", limitError(result.errorDetail(), locale)));
+                }
             });
         }
 
@@ -129,16 +155,16 @@ public class MetadataEnrichmentService {
         AiMetadataService.MatchResult aiResult;
         if (Thread.currentThread().isInterrupted()) {
             aiResult = new AiMetadataService.MatchResult(List.of(), List.of(), List.of());
-            errors.add("AI 匹配：请求已中断，可稍后重试");
+            errors.add(messages.get(locale, "ingestion.enrichment.ai_interrupted"));
         } else {
             try {
                 aiResult = ai == null
-                        ? new AiMetadataService.MatchResult(List.of(), List.of(), List.of("AI 匹配服务不可用"))
+                        ? new AiMetadataService.MatchResult(List.of(), List.of(), List.of(messages.get(locale, "ingestion.enrichment.ai_unavailable")))
                         : ai.match(draft, balancedProviderCandidates(uniqueSources, 15), providerId, refresh);
                 errors.addAll(aiResult.errors());
             } catch (Exception exception) {
                 aiResult = new AiMetadataService.MatchResult(List.of(), List.of(), List.of());
-                errors.add("AI 匹配：" + providerError(exception));
+                errors.add(messages.get(locale, "ingestion.enrichment.ai_error", providerError(exception, locale)));
             }
         }
 
@@ -151,25 +177,38 @@ public class MetadataEnrichmentService {
         for (MetadataCandidate candidate : uniqueAi.subList(0, priorityAi)) addCandidate(combined, seen, candidate);
         for (MetadataCandidate candidate : uniqueSources.subList(prioritySources, uniqueSources.size())) addCandidate(combined, seen, candidate);
         for (MetadataCandidate candidate : uniqueAi.subList(priorityAi, uniqueAi.size())) addCandidate(combined, seen, candidate);
-        String errorDetail = errors.isEmpty() ? null : String.join("；", errors.stream().map(this::limitError).toList());
-        if (combined.isEmpty() && errorDetail == null) errorDetail = "未找到匹配的版本，请检查书名、作者或 ISBN 后重试。";
+        String separator = messages.get(locale, "ingestion.enrichment.error_separator");
+        String errorDetail = errors.isEmpty() ? null : String.join(separator, errors.stream().map(value -> limitError(value, locale)).toList());
+        if (combined.isEmpty() && errorDetail == null) errorDetail = messages.get(locale, "ingestion.enrichment.no_match");
         return new MatchResult(List.copyOf(combined), errorDetail);
     }
 
     public byte[] downloadCover(MetadataCandidate candidate, long maxBytes) throws Exception {
         if (candidate == null || candidate.provider() == MetadataSource.AI || candidate.coverUrl() == null) {
-            throw new IllegalArgumentException("候选项没有可下载的权威封面");
+            throw new LocalizedIllegalArgumentException(messages, "error.enrichment.cover_missing");
         }
-        URI uri = URI.create(candidate.coverUrl().replace("http://", "https://"));
+        URI uri;
+        try {
+            uri = URI.create(candidate.coverUrl().replace("http://", "https://"));
+        } catch (IllegalArgumentException invalidUri) {
+            throw new LocalizedIllegalArgumentException(messages, "error.enrichment.cover_invalid_url", invalidUri);
+        }
         assertCoverHost(uri);
-        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(8)).header("User-Agent", "Humite/1.0").GET().build();
+        HttpRequest request;
+        try {
+            request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(8)).header("User-Agent", "Humite/1.0").GET().build();
+        } catch (IllegalArgumentException invalidRequest) {
+            throw new LocalizedIllegalArgumentException(messages, "error.enrichment.cover_invalid_url", invalidRequest);
+        }
         var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
         assertCoverHost(response.uri());
         if (response.statusCode() != 200 || response.body().length == 0 || response.body().length > maxBytes) {
-            throw new IllegalArgumentException("在线封面不可用或超过大小限制");
+            throw new LocalizedIllegalArgumentException(messages, "error.enrichment.cover_unavailable_or_too_large");
         }
         String contentType = response.headers().firstValue("content-type").orElse("").toLowerCase(Locale.ROOT);
-        if (!contentType.startsWith("image/") || contentType.contains("svg")) throw new IllegalArgumentException("在线封面格式不安全");
+        if (!contentType.startsWith("image/") || contentType.contains("svg")) {
+            throw new LocalizedIllegalArgumentException(messages, "error.enrichment.cover_unsafe_format");
+        }
         return response.body();
     }
 
@@ -273,7 +312,8 @@ public class MetadataEnrichmentService {
             return supplier.get();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Metadata enrichment interrupted while querying " + provider, interrupted);
+            throw new LocalizedIllegalStateException(
+                    messages, "error.enrichment.interrupted_provider", interrupted, provider);
         } catch (Exception ignored) {
             return List.of();
         }
@@ -321,11 +361,18 @@ public class MetadataEnrichmentService {
     }
 
     static URI validateProviderUri(String value) {
-        URI uri = URI.create(value);
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException invalidUri) {
+            throw new LocalizedIllegalArgumentException(
+                    HumiteMessages.defaultInstance(), "error.enrichment.provider_host_disallowed", invalidUri);
+        }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
         if (!"https".equalsIgnoreCase(uri.getScheme()) || !METADATA_API_HOSTS.contains(host)
                 || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443) || uri.getFragment() != null) {
-            throw new IllegalArgumentException("metadata provider host is not allowed");
+            throw new LocalizedIllegalArgumentException(
+                    HumiteMessages.defaultInstance(), "error.enrichment.provider_host_disallowed");
         }
         return uri;
     }
@@ -333,12 +380,24 @@ public class MetadataEnrichmentService {
     static JsonNode readJsonResponse(URI requestUri, HttpResponse<InputStream> response, ObjectMapper json) throws Exception {
         try (InputStream body = response.body()) {
             int status = response.statusCode();
-            if (status != 200) throw new IllegalStateException(status >= 300 && status < 400
-                    ? "metadata provider redirect was rejected" : "metadata provider returned " + status);
+            if (status != 200) {
+                HumiteMessages humiteMessages = HumiteMessages.defaultInstance();
+                if (status >= 300 && status < 400) {
+                    throw new LocalizedIllegalStateException(humiteMessages, "error.enrichment.provider_redirect_rejected");
+                }
+                throw new LocalizedIllegalStateException(
+                        humiteMessages, "error.enrichment.provider_http_status", String.valueOf(status));
+            }
             URI responseUri = validateProviderUri(response.uri().toASCIIString());
-            if (!requestUri.equals(responseUri)) throw new IllegalStateException("metadata provider redirect was rejected");
+            if (!requestUri.equals(responseUri)) {
+                throw new LocalizedIllegalStateException(
+                        HumiteMessages.defaultInstance(), "error.enrichment.provider_redirect_rejected");
+            }
             long declaredLength = response.headers().firstValueAsLong("content-length").orElse(-1L);
-            if (declaredLength > MAX_METADATA_RESPONSE_BYTES) throw new IllegalStateException("metadata provider response exceeds size limit");
+            if (declaredLength > MAX_METADATA_RESPONSE_BYTES) {
+                throw new LocalizedIllegalStateException(
+                        HumiteMessages.defaultInstance(), "error.enrichment.provider_response_too_large");
+            }
             byte[] bytes = readBounded(body);
             return json.readTree(bytes);
         }
@@ -346,15 +405,18 @@ public class MetadataEnrichmentService {
 
     static byte[] readBounded(InputStream input) throws IOException {
         byte[] bytes = input.readNBytes(MAX_METADATA_RESPONSE_BYTES + 1);
-        if (bytes.length > MAX_METADATA_RESPONSE_BYTES) throw new IOException("metadata provider response exceeds size limit");
+        if (bytes.length > MAX_METADATA_RESPONSE_BYTES) {
+            String msg = HumiteMessages.defaultInstance().get("error.enrichment.provider_response_too_large");
+            throw new FileInspector.LocalizedIoException("error.enrichment.provider_response_too_large", msg);
+        }
         return bytes;
     }
 
-    private boolean enabled(MetadataSource provider, List<String> errors) {
+    private boolean enabled(MetadataSource provider, List<String> errors, Locale locale) {
         if (providerSettings != null) {
             try { return providerSettings.isEnabled(provider); }
             catch (Exception exception) {
-                errors.add(provider.name() + "：" + providerError(exception));
+                errors.add(messages.get(locale, "ingestion.enrichment.provider_error", provider.name(), providerError(exception, locale)));
                 return false;
             }
         }
@@ -364,7 +426,7 @@ public class MetadataEnrichmentService {
     private void assertCoverHost(URI uri) {
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
         if (!"https".equalsIgnoreCase(uri.getScheme()) || !COVER_HOSTS.contains(host)) {
-            throw new IllegalArgumentException("在线封面来源不受信任");
+            throw new LocalizedIllegalArgumentException(messages, "error.enrichment.cover_untrusted_source");
         }
     }
 
@@ -447,27 +509,27 @@ public class MetadataEnrichmentService {
         return provider + "|title|" + normalize(candidate.title()) + "|" + normalize(String.join("|", candidate.authors() == null ? List.of() : candidate.authors()));
     }
 
-    private void collect(String provider, List<String> errors, CandidateCollector collector) {
+    private void collect(String provider, List<String> errors, Locale locale, CandidateCollector collector) {
         try {
             collector.collect();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            errors.add(provider + "：" + providerError(interrupted));
+            errors.add(messages.get(locale, "ingestion.enrichment.provider_error", provider, providerError(interrupted, locale)));
         } catch (Exception exception) {
-            errors.add(provider + "：" + providerError(exception));
+            errors.add(messages.get(locale, "ingestion.enrichment.provider_error", provider, providerError(exception, locale)));
         }
     }
 
-    private String providerError(Exception exception) {
-        if (exception instanceof java.net.http.HttpTimeoutException) return "请求超时，可稍后重试";
-        if (exception instanceof InterruptedException) return "请求已中断，可稍后重试";
+    private String providerError(Exception exception, Locale locale) {
+        if (exception instanceof java.net.http.HttpTimeoutException) return messages.get(locale, "error.enrichment.timeout");
+        if (exception instanceof InterruptedException) return messages.get(locale, "error.enrichment.interrupted");
         String message = exception.getMessage();
-        if (message == null || message.isBlank()) return "暂时不可用，可稍后重试";
-        return limitError(message);
+        if (message == null || message.isBlank()) return messages.get(locale, "error.enrichment.unavailable");
+        return limitError(message, locale);
     }
 
-    private String limitError(String value) {
-        if (value == null || value.isBlank()) return "暂时不可用，可稍后重试";
+    private String limitError(String value, Locale locale) {
+        if (value == null || value.isBlank()) return messages.get(locale, "error.enrichment.unavailable");
         String clean = value.replaceAll("[\\p{Cntrl}]", " ").strip();
         return clean.substring(0, Math.min(200, clean.length()));
     }
@@ -484,7 +546,14 @@ public class MetadataEnrichmentService {
     private boolean blank(String value) { return value == null || value.isBlank(); }
     private String normalize(String value) { return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}\\s]+", ""); }
     private List<String> meaningfulAuthors(List<String> values) {
-        return values == null ? List.of() : values.stream().filter(value -> value != null && !value.isBlank() && !"未知作者".equals(value.strip())).toList();
+        if (values == null) {
+            return List.of();
+        }
+        return values.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .map(String::strip)
+                .filter(value -> !"未知作者".equals(value) && !"Unknown Author".equalsIgnoreCase(value))
+                .toList();
     }
     private boolean unknownAuthors(List<String> values) { return meaningfulAuthors(values).isEmpty(); }
     private String encode(String value) { return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8); }

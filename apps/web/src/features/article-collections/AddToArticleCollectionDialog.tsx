@@ -7,6 +7,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useState, type ChangeEvent } from "react";
 import { useAuth } from "../../auth/AuthContext";
 import { usePermissions } from "../../auth/permissions";
+import { toLocaleLower } from "../../i18n/format";
+import { useI18n } from "../../i18n/I18nContext";
+import type { AppLocale } from "../../i18n/types";
 import { tokens } from "../../theme/tokens";
 import { ArticleCollectionFormDialog } from "./ArticleCollectionFormDialog";
 import {
@@ -23,6 +26,7 @@ export function AddToArticleCollectionDialog({ articleId, articleTitle, articleV
   onClose: () => void;
   onSaved?: (collection: ArticleCollectionDetail, message: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const { user } = useAuth();
   const { can } = usePermissions();
   const queryClient = useQueryClient();
@@ -34,15 +38,16 @@ export function AddToArticleCollectionDialog({ articleId, articleTitle, articleV
   const deferredQuery = useDeferredValue(query);
   const enabled = open && Boolean(user) && can("articles.view") && can("articles.collections.edit");
   const collectionsQuery = useQuery({
-    queryKey: ["article-collections", user?.id, "picker"],
+    queryKey: ["article-collections", user?.id, "picker", locale],
     queryFn: () => articleCollections.list(),
     enabled,
   });
+  const normalizedQuery = toLocaleLower(deferredQuery.trim(), locale);
   const collections = (collectionsQuery.data?.items ?? []).filter((item) => item.ownedByViewer && item.editable)
-    .filter((item) => `${item.title} ${item.description}`.toLocaleLowerCase().includes(deferredQuery.trim().toLocaleLowerCase()));
+    .filter((item) => toLocaleLower(`${item.title} ${item.description}`, locale).includes(normalizedQuery));
 
-  const refresh = async (collection: ArticleCollectionDetail) => {
-    if (user) queryClient.setQueryData(["article-collection", collection.id, user.id], collection);
+  const refresh = async (collection: ArticleCollectionDetail, requestLocale: AppLocale) => {
+    if (user) queryClient.setQueryData(["article-collection", collection.id, user.id, requestLocale], collection);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["article-collections"] }),
       queryClient.invalidateQueries({ queryKey: ["article-collection", collection.id] }),
@@ -51,42 +56,47 @@ export function AddToArticleCollectionDialog({ articleId, articleTitle, articleV
   };
 
   const add = async (collectionId: string, title: string) => {
+    const requestLocale = locale;
     setBusyId(collectionId);
     setError("");
     setNotice("");
     try {
       const latest = await articleCollections.get(collectionId);
       if (latest.articles.some((item) => item.id === articleId)) {
-        setNotice(`《${articleTitle}》已经在“${title}”中，没有重复添加。`);
+        setNotice(t("content.collections.addDialog.alreadyExists", { articleTitle, collectionTitle: title }));
         return;
       }
       if (latest.visibility === "MEMBERS" && articleVisibility === "PRIVATE") {
-        setNotice("这篇私密文章无法加入共享合集。");
+        setNotice(t("content.collections.addDialog.privateBlocked"));
         return;
       }
       const result = await articleCollections.addArticles(collectionId, [articleId], latest.revision);
-      await refresh(result);
-      onSaved?.(result, `已将《${articleTitle}》加入“${result.title}”`);
+      await refresh(result, requestLocale);
+      onSaved?.(result, t("content.collections.addDialog.addedNotice", { articleTitle, collectionTitle: result.title }));
       onClose();
     } catch (reason) {
-      setError(articleCollectionError(reason, "加入合集失败，请重试。"));
+      setError(articleCollectionError(reason, t("content.collections.addDialog.addFailed")));
     } finally {
       setBusyId(null);
     }
   };
 
   const addCreated = async (collection: ArticleCollectionDetail) => {
+    const requestLocale = locale;
     setCreateOpen(false);
     setBusyId(collection.id);
     setError("");
     try {
       const result = await articleCollections.addArticles(collection.id, [articleId], collection.revision);
-      await refresh(result);
-      onSaved?.(result, `已将《${articleTitle}》加入“${result.title}”`);
+      await refresh(result, requestLocale);
+      onSaved?.(result, t("content.collections.addDialog.addedNotice", { articleTitle, collectionTitle: result.title }));
       onClose();
     } catch (reason) {
       await queryClient.invalidateQueries({ queryKey: ["article-collections"] });
-      setError(`私密合集已创建，但《${articleTitle}》没有加入。${articleCollectionError(reason, "请重新选择合集后重试。")}`);
+      setError(t("content.collections.addDialog.createdPrivateFailedAdd", {
+        articleTitle,
+        reason: articleCollectionError(reason, t("content.collections.addDialog.retrySelect")),
+      }));
     } finally {
       setBusyId(null);
     }
@@ -101,42 +111,42 @@ export function AddToArticleCollectionDialog({ articleId, articleTitle, articleV
 
   return <>
     <Dialog open={open && !createOpen} onClose={close} fullWidth maxWidth="sm">
-      <DialogTitle>将《{articleTitle}》加入合集</DialogTitle>
+      <DialogTitle>{t("content.collections.addDialog.title", { title: articleTitle })}</DialogTitle>
       <DialogContent>
         <Stack sx={{ gap: `${tokens.spacing[4]}px` }}>
           {error && <Alert severity="error">{error}</Alert>}
           {notice && <Alert severity="info">{notice}</Alert>}
-          <TextField label="搜索合集" value={query} onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} placeholder="按名称或说明搜索" />
+          <TextField label={t("content.collections.addDialog.searchLabel")} value={query} onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} placeholder={t("content.collections.addDialog.searchPlaceholder")} />
           {collectionsQuery.isPending ? (
             <Stack sx={{ alignItems: "center", py: `${tokens.spacing[8]}px` }}><CircularProgress /></Stack>
           ) : collectionsQuery.isError ? (
             <Stack sx={{ gap: `${tokens.spacing[3]}px`, alignItems: "flex-start" }}>
-              <Alert severity="error">暂时无法加载可选合集。</Alert>
-              <Button onClick={() => void collectionsQuery.refetch()}>重试</Button>
+              <Alert severity="error">{t("content.collections.addDialog.loadError")}</Alert>
+              <Button onClick={() => void collectionsQuery.refetch()}>{t("common.retry")}</Button>
             </Stack>
           ) : collections.length ? (
-            <List aria-label="可加入的合集" sx={{ p: 0, border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px`, overflow: "hidden" }}>
+            <List aria-label={t("content.collections.addDialog.listAriaLabel")} sx={{ p: 0, border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px`, overflow: "hidden" }}>
               {collections.map((collection, index) => {
                 const blocked = articleVisibility === "PRIVATE" && collection.visibility === "MEMBERS";
                 return <ListItem key={collection.id} divider={index < collections.length - 1} secondaryAction={
                   <Button size="small" disabled={Boolean(busyId) || blocked} onClick={() => void add(collection.id, collection.title)}>
-                    {blocked ? "不可加入" : busyId === collection.id ? "加入中…" : "加入"}
+                    {blocked ? t("content.collections.addDialog.blockedButton") : busyId === collection.id ? t("content.collections.addDialog.addingButton") : t("content.collections.addDialog.addButton")}
                   </Button>
                 }>
                   <ListItemText primary={collection.title} secondary={<Stack component="span" direction="row" sx={{ alignItems: "center", flexWrap: "wrap", gap: `${tokens.spacing[2]}px`, mt: `${tokens.spacing[1]}px` }}>
-                    <Typography component="span" variant="caption" color="text.secondary">{collection.visibility === "PRIVATE" ? "仅自己可见" : "书库成员可见"} · {collection.articleCount} 篇文章</Typography>
-                    {blocked && <Typography component="span" variant="caption" color="warning.main">私密文章无法加入共享合集</Typography>}
+                    <Typography component="span" variant="caption" color="text.secondary">{collection.visibility === "PRIVATE" ? t("content.collections.visibility.private") : t("content.collections.visibility.members")} · {t("content.collections.articleCount", { count: collection.articleCount })}</Typography>
+                    {blocked && <Typography component="span" variant="caption" color="warning.main">{t("content.collections.addDialog.blockedSecondary")}</Typography>}
                   </Stack>} />
                 </ListItem>;
               })}
             </List>
           ) : (
-            <Typography color="text.secondary" sx={{ py: `${tokens.spacing[5]}px`, textAlign: "center" }}>{query ? "没有找到匹配的合集" : "暂无可加入的私密合集"}</Typography>
+            <Typography color="text.secondary" sx={{ py: `${tokens.spacing[5]}px`, textAlign: "center" }}>{query ? t("content.collections.addDialog.emptyMatching") : t("content.collections.addDialog.emptyAvailable")}</Typography>
           )}
-          <Button variant={collections.length ? "outlined" : "contained"} onClick={() => { setError(""); setCreateOpen(true); }}>新建私密合集</Button>
+          <Button variant={collections.length ? "outlined" : "contained"} onClick={() => { setError(""); setCreateOpen(true); }}>{t("content.collections.addDialog.createPrivateButton")}</Button>
         </Stack>
       </DialogContent>
-      <DialogActions><Button onClick={close} disabled={Boolean(busyId)}>关闭</Button></DialogActions>
+      <DialogActions><Button onClick={close} disabled={Boolean(busyId)}>{t("common.close")}</Button></DialogActions>
     </Dialog>
     <ArticleCollectionFormDialog
       open={open && createOpen}

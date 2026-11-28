@@ -1,7 +1,10 @@
 // 统一整站与阅读器主题状态，把持久选择传播至 Ant Design 和共享 UI。
 // Shares theme state across site and reader, propagating persisted choices to Ant Design and shared UI.
 import zhCN from "antd/locale/zh_CN";
+import enUS from "antd/locale/en_US";
+import dayjs from "dayjs";
 import "dayjs/locale/zh-cn";
+import "dayjs/locale/en";
 import { FeedbackProvider } from "../ui/notifications";
 import { ConfirmationProvider } from "../ui/confirmations";
 import { ConfigProvider } from "../ui/antd";
@@ -10,6 +13,10 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { ReaderTheme } from "../components/readers/reader-fonts";
 import { humiteThemeOptions, createAntdTheme, createHumiteTheme } from "./theme";
 import { readLocalPreference, removeLocalPreference, saveLocalPreference } from "../utils/local-preferences";
+import { dayjsLocaleFor } from "../i18n/format";
+import { I18nProvider, useI18n } from "../i18n/I18nContext";
+
+const isVitestEnv = import.meta.env.MODE === "test";
 
 export const themePreferenceKey = "humite-theme-preference";
 const darkScheme = "(prefers-color-scheme: dark)";
@@ -67,11 +74,14 @@ function applyColorVariables(mode: ReaderTheme) {
   });
 }
 
-export function HumiteThemeProvider({ children }: PropsWithChildren) {
+function HumiteThemeProviderContent({ children }: PropsWithChildren) {
+  const { locale } = useI18n();
   const [manualTheme, setManualTheme] = useState(readManualTheme);
   const systemPrefersDark = useSyncExternalStore(subscribeToSystemTheme, readSystemPrefersDark);
   const isAuto = manualTheme === null;
   const mode = manualTheme ?? (systemPrefersDark ? "NIGHT" : "PAPER");
+
+  dayjs.locale(dayjsLocaleFor(locale));
 
   const setMode = useCallback((nextMode: ReaderTheme) => {
     setManualTheme(nextMode);
@@ -87,6 +97,10 @@ export function HumiteThemeProvider({ children }: PropsWithChildren) {
     applyColorVariables(mode);
   }, [mode]);
 
+  useLayoutEffect(() => {
+    dayjs.locale(dayjsLocaleFor(locale));
+  }, [locale]);
+
   useEffect(() => {
     const syncPreference = (event: StorageEvent) => {
       if (event.key === themePreferenceKey || event.key === null) setManualTheme(readManualTheme());
@@ -101,7 +115,7 @@ export function HumiteThemeProvider({ children }: PropsWithChildren) {
 
   return (
     <HumiteThemeContext.Provider value={value}>
-      <ConfigProvider locale={zhCN} theme={antdTheme} wave={{ disabled: true }} spin={{ indicator: hiddenLoadingIndicator }}>
+      <ConfigProvider locale={locale === "en" ? enUS : zhCN} theme={antdTheme} wave={{ disabled: true }} spin={{ indicator: hiddenLoadingIndicator }}>
         <UiThemeProvider theme={uiTheme}>
           <CssBaseline />
           <FeedbackProvider><ConfirmationProvider>{children}</ConfirmationProvider></FeedbackProvider>
@@ -109,6 +123,18 @@ export function HumiteThemeProvider({ children }: PropsWithChildren) {
       </ConfigProvider>
     </HumiteThemeContext.Provider>
   );
+}
+
+export function HumiteThemeProvider({ children }: PropsWithChildren) {
+  const { hasProvider } = useI18n();
+  if (!hasProvider) {
+    return (
+      <I18nProvider browserLanguagesOverride={isVitestEnv ? ["zh-CN"] : undefined}>
+        <HumiteThemeProviderContent>{children}</HumiteThemeProviderContent>
+      </I18nProvider>
+    );
+  }
+  return <HumiteThemeProviderContent>{children}</HumiteThemeProviderContent>;
 }
 
 export function useHumiteTheme() {

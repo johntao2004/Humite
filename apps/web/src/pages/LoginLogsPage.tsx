@@ -10,24 +10,27 @@ import { RefreshButton } from "../ui/buttons";
 import { DataTable, Pagination, Skeleton } from "../ui/antd";
 import { Box, Stack, Typography } from "../ui/primitives";
 import { MobileRecordCard, MobileRecordField, useIsMobileViewport } from "../ui/ResponsiveList";
-import { paginationControlProps, tablePaginationDefaults } from "../ui/table-pagination";
+import { paginationControlProps, useTablePaginationDefaults } from "../ui/table-pagination";
 import { api } from "../api/client";
+import { useI18n } from "../i18n/I18nContext";
 
 type Entry = Awaited<ReturnType<typeof api.listLoginLogs>>["items"][number];
 
 export function LoginLogsPage() {
+  const { t, locale, formatDateTime } = useI18n();
   const isMobile = useIsMobileViewport();
+  const paginationDefaults = useTablePaginationDefaults();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(5);
   const query = useQuery({
     queryKey: ["login-logs", page, pageSize],
     queryFn: () => api.listLoginLogs(page, pageSize),
   });
-  const users = useQuery({ queryKey: ["users"], queryFn: api.listUsers });
+  const users = useQuery({ queryKey: ["users", locale], queryFn: api.listUsers });
   const resolveUserLabel = (entry: Entry) =>
-    users.data?.find((user) => user.id === entry.actorId)?.username ?? entry.subjectId ?? "未知用户";
+    users.data?.find((user) => user.id === entry.actorId)?.username ?? (entry.subjectId || t("settings.loginLogs.unknownUser"));
   const formatOccurredAt = (value: string) =>
-    new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
+    formatDateTime(value, { dateStyle: "medium", timeStyle: "medium" });
   const handlePageChange = (p: number, size: number) => {
     setPage(size === pageSize ? p - 1 : 0);
     setPageSize(size);
@@ -40,20 +43,20 @@ export function LoginLogsPage() {
       <Stack sx={{ mb: 2 }}>
         <ActionToolbar>
           <RefreshButton onClick={() => query.refetch()} disabled={query.isFetching}>
-            刷新
+            {t("common.refresh")}
           </RefreshButton>
         </ActionToolbar>
       </Stack>
       {query.isError ? (
-        <Alert severity="error">无法读取登录日志，请重试。</Alert>
+        <Alert severity="error">{t("settings.loginLogs.loadError")}</Alert>
       ) : isMobile ? (
         query.isPending ? (
           <Skeleton active />
         ) : items.length === 0 ? (
-          <EmptyState compact title="暂无登录日志" />
+          <EmptyState compact title={t("settings.loginLogs.empty")} />
         ) : (
           <Stack spacing={2}>
-            <Stack component="section" aria-label="登录日志" spacing={2}>
+            <Stack component="section" aria-label={t("settings.loginLogs.sectionAriaLabel")} spacing={2}>
               {items.map((entry) => {
                 const userLabel = resolveUserLabel(entry);
                 return (
@@ -72,12 +75,12 @@ export function LoginLogsPage() {
                       <Chip
                         size="small"
                         color={entry.outcome === "SUCCEEDED" ? "success" : "error"}
-                        label={entry.outcome === "SUCCEEDED" ? "登录成功" : "登录失败"}
+                        label={entry.outcome === "SUCCEEDED" ? t("settings.loginLogs.outcomes.succeeded") : t("settings.loginLogs.outcomes.failed")}
                         sx={{ flexShrink: 0 }}
                       />
                     </Stack>
-                    <MobileRecordField label="来源 IP" value={entry.ip || "未记录"} />
-                    <MobileRecordField label="登录时间" value={formatOccurredAt(entry.occurredAt)} />
+                    <MobileRecordField label={t("settings.loginLogs.columns.sourceIp")} value={entry.ip || t("settings.loginLogs.ipUnrecorded")} />
+                    <MobileRecordField label={t("settings.loginLogs.columns.occurredAt")} value={formatOccurredAt(entry.occurredAt)} />
                   </MobileRecordCard>
                 );
               })}
@@ -85,7 +88,7 @@ export function LoginLogsPage() {
             {total > 0 && (
               <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                 <Pagination
-                  {...paginationControlProps(tablePaginationDefaults)}
+                  {...paginationControlProps(paginationDefaults)}
                   current={page + 1}
                   pageSize={pageSize}
                   total={total}
@@ -97,28 +100,28 @@ export function LoginLogsPage() {
         )
       ) : (
         <DataTable<Entry>
-          aria-label="登录日志"
+          aria-label={t("settings.loginLogs.sectionAriaLabel")}
           rowKey="id"
           loading={query.isPending}
           dataSource={items}
           scroll={{ x: true }}
-          locale={{ emptyText: <EmptyState compact title="暂无登录日志" /> }}
+          locale={{ emptyText: <EmptyState compact title={t("settings.loginLogs.empty")} /> }}
           pagination={{ current: page + 1, pageSize, total, onChange: handlePageChange }}
           columns={[
-            { title: "用户", key: "user", render: (_, entry) => resolveUserLabel(entry) },
+            { title: t("settings.loginLogs.columns.user"), key: "user", render: (_, entry) => resolveUserLabel(entry) },
             {
-              title: "结果",
+              title: t("settings.loginLogs.columns.outcome"),
               key: "outcome",
               render: (_, entry) => (
                 <Chip
                   size="small"
                   color={entry.outcome === "SUCCEEDED" ? "success" : "error"}
-                  label={entry.outcome === "SUCCEEDED" ? "登录成功" : "登录失败"}
+                  label={entry.outcome === "SUCCEEDED" ? t("settings.loginLogs.outcomes.succeeded") : t("settings.loginLogs.outcomes.failed")}
                 />
               ),
             },
-            { title: "来源 IP", dataIndex: "ip", render: (value) => value || "未记录" },
-            { title: "登录时间", dataIndex: "occurredAt", render: formatOccurredAt },
+            { title: t("settings.loginLogs.columns.sourceIp"), dataIndex: "ip", render: (value) => value || t("settings.loginLogs.ipUnrecorded") },
+            { title: t("settings.loginLogs.columns.occurredAt"), dataIndex: "occurredAt", render: formatOccurredAt },
           ]}
         />
       )}

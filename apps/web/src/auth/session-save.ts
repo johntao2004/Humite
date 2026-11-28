@@ -1,3 +1,5 @@
+import { getActiveLocale } from "../i18n/active-locale";
+import { translate } from "../i18n/messages";
 import { randomId } from "../utils/random-id";
 // 保存钩子在凭据有效时执行，并保留按用户隔离的持久检查点供离线或过期后恢复。
 // Save hooks run while credentials are still valid. Progress also has a per-user
@@ -55,7 +57,7 @@ export function persistPosition<T>(bookId: string, locator: string, progress: nu
   const user=persistenceUser;
   const entry={bookId,locator,progress,revision:randomId()};
   if(user) write(user,{...read(user),[bookId]:entry});
-  const task=chain.catch(()=>undefined).then(()=>{ if(user && persistenceUser!==user) throw new Error("登录用户已变化，进度保留待原用户登录后同步。"); return send(); }).then(result=>{
+  const task=chain.catch(()=>undefined).then(()=>{ if(user && persistenceUser!==user) throw new Error(translate(getActiveLocale(), "errors.sessionUserChanged")); return send(); }).then(result=>{
     if(user) { const records=read(user); if(records[bookId]?.revision===entry.revision) { delete records[bookId]; write(user,records); } }
     return result;
   });

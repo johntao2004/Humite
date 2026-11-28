@@ -10,14 +10,15 @@ import { postHref, type PostFilter } from "../features/notes/posts-api";
 import { Tabs } from "../ui/antd";
 import { Button } from "../ui/buttons";
 import { BookNotesContent } from "../features/notes/BookNotesContent";
-
-const pageTitles: Record<PostFilter, string> = {
-  ALL: "阅读笔记",
-  BOOK: "书籍笔记",
-  ARTICLE: "文章笔记",
-};
+import { useI18n } from "../i18n/I18nContext";
 
 export function ReadingNotesPage({ kind }: { kind: PostFilter }) {
+  const { t } = useI18n();
+  const pageTitles: Record<PostFilter, string> = {
+    ALL: t("notes.page.allTitle"),
+    BOOK: t("notes.page.bookTitle"),
+    ARTICLE: t("notes.page.articleTitle"),
+  };
   const { user } = useAuth();
   const { can } = usePermissions();
   const [params, setParams] = useSearchParams();
@@ -49,16 +50,16 @@ export function ReadingNotesPage({ kind }: { kind: PostFilter }) {
   return <PageContainer>
     <PageHeader
       back={selectedBookId
-        ? <PageBackAction inline onClick={clearBookSelection}>返回书籍笔记</PageBackAction>
+        ? <PageBackAction inline onClick={clearBookSelection}>{t("notes.page.backToBookNotes")}</PageBackAction>
         : selectedArticleId
-          ? <PageBackAction inline onClick={() => openArticle()}>返回文章笔记</PageBackAction>
+          ? <PageBackAction inline onClick={() => openArticle()}>{t("notes.page.backToArticleNotes")}</PageBackAction>
           : undefined}
       title={pageTitles[kind]}
-      action={canWritePosts ? <Button variant="contained" onClick={() => setWriting(true)}>写随笔</Button> : undefined}
+      action={canWritePosts ? <Button variant="contained" onClick={() => setWriting(true)}>{t("notes.page.writePost")}</Button> : undefined}
     />
     {kind === "ALL" ? selectedNotes : <Tabs activeKey={tab} onChange={changeTab} items={[
-      { key: "notes", label: "笔记与摘录", children: tab === "notes" ? selectedNotes : null },
-      ...(canViewPosts ? [{ key: "posts", label: "阅读随笔", children: tab === "posts" ? <ReadingPosts kind={kind} /> : null }] : []),
+      { key: "notes", label: t("notes.page.notesTab"), children: tab === "notes" ? selectedNotes : null },
+      ...(canViewPosts ? [{ key: "posts", label: t("notes.page.postsTab"), children: tab === "posts" ? <ReadingPosts kind={kind} /> : null }] : []),
     ]} />}
     {writing && canWritePosts && <PostEditor initialKind={kind === "ALL" ? articleId ? "ARTICLE" : "BOOK" : kind} allowKindChange={kind === "ALL" && !bookId && !articleId} initialSourceId={params.get("sourceId") || bookId || articleId || undefined} onClose={closeEditor} onSaved={post => { closeEditor(); navigate(postHref(post)); }} />}
   </PageContainer>;

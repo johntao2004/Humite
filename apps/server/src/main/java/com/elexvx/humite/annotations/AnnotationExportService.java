@@ -3,6 +3,8 @@ package com.elexvx.humite.annotations;
 import com.elexvx.humite.annotations.AnnotationRepository.Annotation;
 import com.elexvx.humite.annotations.AnnotationRepository.AnnotationStyle;
 import com.elexvx.humite.annotations.AnnotationRepository.AnnotationType;
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.RequestLocaleResolver;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -21,6 +23,7 @@ import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.ss.util.WorkbookUtil;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.apache.poi.xssf.usermodel.XSSFFont;
@@ -35,6 +38,8 @@ import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPageMar;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPageSz;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSectPr;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -43,39 +48,64 @@ import org.springframework.stereotype.Service;
 public class AnnotationExportService {
     static final String DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     static final String XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.SIMPLIFIED_CHINESE);
     private static final String PRIMARY = "C9704D";
     private static final String INK = "2A2722";
     private static final String MUTED = "756E64";
     private static final String PAPER = "FAF7F0";
     private static final String CJK_FONT = "Arial Unicode MS";
 
+    private final HumiteMessages messages;
+
+    public AnnotationExportService() {
+        this((HumiteMessages) null);
+    }
+
+    @Autowired
+    public AnnotationExportService(ObjectProvider<HumiteMessages> messagesProvider) {
+        this(messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    AnnotationExportService(HumiteMessages messages) {
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
+    }
+
     public ExportedFile export(String title, String author, List<Annotation> source, ExportFormat format) {
+        return export(title, author, source, format, messages.currentLocale());
+    }
+
+    public ExportedFile export(String title, String author, List<Annotation> source, ExportFormat format, Locale locale) {
+        Locale target = normalizeLocale(locale);
         List<Annotation> annotations = source.stream()
                 .filter(annotation -> annotation.type() != AnnotationType.BOOKMARK)
                 .sorted(Comparator.comparing(Annotation::createdAt).thenComparing(Annotation::id))
                 .toList();
-        if (annotations.isEmpty()) throw new IllegalArgumentException("没有可导出的批注");
-        String safeTitle = sanitizeFilename(title);
+        if (annotations.isEmpty()) {
+            throw new IllegalArgumentException(messages.get(target, "annotations.export.empty"));
+        }
+        String safeTitle = sanitizeFilename(title, target);
+        String displayTitle = title == null || title.isBlank()
+                ? messages.get(target, "annotations.export.untitled_book") : title;
+        String displayAuthor = author == null ? "" : author;
         return switch (format) {
-            case DOCX -> new ExportedFile("《" + safeTitle + "》阅读笔记.docx", DOCX_MEDIA_TYPE,
-                    createWord(title, author, annotations));
-            case XLSX -> new ExportedFile("《" + safeTitle + "》阅读笔记.xlsx", XLSX_MEDIA_TYPE,
-                    createExcel(title, author, annotations));
+            case DOCX -> new ExportedFile(messages.get(target, "annotations.export.filename.docx", safeTitle),
+                    DOCX_MEDIA_TYPE, createWord(displayTitle, displayAuthor, annotations, target));
+            case XLSX -> new ExportedFile(messages.get(target, "annotations.export.filename.xlsx", safeTitle),
+                    XLSX_MEDIA_TYPE, createExcel(displayTitle, displayAuthor, annotations, target));
         };
     }
 
-    private byte[] createWord(String title, String author, List<Annotation> annotations) {
+    private byte[] createWord(String title, String author, List<Annotation> annotations, Locale locale) {
+        DateTimeFormatter dateTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", locale);
         try (XWPFDocument document = new XWPFDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             configurePage(document);
-            document.getProperties().getCoreProperties().setTitle(title + " · 阅读笔记");
-            document.getProperties().getCoreProperties().setSubjectProperty("Humite阅读批注导出");
+            document.getProperties().getCoreProperties().setTitle(messages.get(locale, "annotations.export.doc_title", title));
+            document.getProperties().getCoreProperties().setSubjectProperty(messages.get(locale, "annotations.export.doc_subject"));
             document.getProperties().getCoreProperties().setCreator("Humite");
 
             XWPFParagraph kicker = document.createParagraph();
             kicker.setAlignment(ParagraphAlignment.CENTER);
             kicker.setSpacingAfter(140);
-            addRun(kicker, "Humite · 阅读摘录", 10, PRIMARY, true);
+            addRun(kicker, messages.get(locale, "annotations.export.kicker"), 10, PRIMARY, true);
 
             XWPFParagraph heading = document.createParagraph();
             heading.setAlignment(ParagraphAlignment.CENTER);
@@ -85,14 +115,17 @@ public class AnnotationExportService {
             XWPFParagraph metadata = document.createParagraph();
             metadata.setAlignment(ParagraphAlignment.CENTER);
             metadata.setSpacingAfter(360);
-            addRun(metadata, author + "  ·  " + annotations.size() + " 条批注  ·  导出于 " + DATE_TIME.format(java.time.OffsetDateTime.now()), 10, MUTED, false);
+            addRun(metadata, messages.get(locale, "annotations.export.meta",
+                    author, String.valueOf(annotations.size()), dateTime.format(java.time.OffsetDateTime.now())),
+                    10, MUTED, false);
 
             int index = 1;
             for (Annotation annotation : annotations) {
                 XWPFParagraph label = document.createParagraph();
                 label.setSpacingBefore(index == 1 ? 0 : 240);
                 label.setSpacingAfter(100);
-                addRun(label, String.format(Locale.ROOT, "%02d", index) + "  " + label(annotation) + "  ·  " + DATE_TIME.format(annotation.createdAt()), 10, PRIMARY, true);
+                addRun(label, String.format(Locale.ROOT, "%02d", index) + "  " + label(annotation, locale)
+                        + "  ·  " + dateTime.format(annotation.createdAt()), 10, PRIMARY, true);
 
                 if (annotation.quote() != null && !annotation.quote().isBlank()) {
                     XWPFParagraph quote = document.createParagraph();
@@ -100,7 +133,9 @@ public class AnnotationExportService {
                     quote.setIndentationRight(240);
                     quote.setSpacingAfter(annotation.note() == null || annotation.note().isBlank() ? 120 : 80);
                     quote.setSpacingBetween(1.25);
-                    XWPFRun quoteRun = addRun(quote, "“" + annotation.quote().trim() + "”", 12, INK, false);
+                    XWPFRun quoteRun = addRun(quote,
+                            messages.get(locale, "annotations.export.quote", annotation.quote().trim()),
+                            12, INK, false);
                     styleAnnotationRun(quoteRun, annotation);
                 }
                 if (annotation.note() != null && !annotation.note().isBlank()) {
@@ -108,7 +143,7 @@ public class AnnotationExportService {
                     note.setIndentationLeft(360);
                     note.setSpacingAfter(120);
                     note.setSpacingBetween(1.2);
-                    addRun(note, "笔记  ", 10, MUTED, true);
+                    addRun(note, messages.get(locale, "annotations.export.note_prefix") + "  ", 10, MUTED, true);
                     addRun(note, annotation.note().trim(), 11, INK, false);
                 }
                 index += 1;
@@ -117,51 +152,68 @@ public class AnnotationExportService {
             XWPFFooter footer = document.createFooter(org.apache.poi.wp.usermodel.HeaderFooterType.DEFAULT);
             XWPFParagraph footerParagraph = footer.createParagraph();
             footerParagraph.setAlignment(ParagraphAlignment.CENTER);
-            addRun(footerParagraph, "由Humite导出 · 仅包含当前账户的私人阅读数据", 9, MUTED, false);
+            addRun(footerParagraph, messages.get(locale, "annotations.export.footer"), 9, MUTED, false);
             document.write(output);
             return output.toByteArray();
         } catch (IOException exception) {
-            throw new IllegalStateException("Word 导出生成失败", exception);
+            throw new IllegalStateException(messages.get(locale, "annotations.export.word_failed"), exception);
         }
     }
 
-    private byte[] createExcel(String title, String author, List<Annotation> annotations) {
+    private byte[] createExcel(String title, String author, List<Annotation> annotations, Locale locale) {
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            workbook.getProperties().getCoreProperties().setTitle(title + " · 阅读笔记");
+            workbook.getProperties().getCoreProperties().setTitle(messages.get(locale, "annotations.export.doc_title", title));
             workbook.getProperties().getCoreProperties().setCreator("Humite");
-            XSSFSheet overview = workbook.createSheet("概览");
-            XSSFSheet details = workbook.createSheet("批注明细");
+            String overviewName = WorkbookUtil.createSafeSheetName(messages.get(locale, "annotations.export.sheet.overview"));
+            String detailsName = WorkbookUtil.createSafeSheetName(messages.get(locale, "annotations.export.sheet.details"));
+            XSSFSheet overview = workbook.createSheet(overviewName);
+            XSSFSheet details = workbook.createSheet(detailsName);
             overview.setDisplayGridlines(false);
             details.setDisplayGridlines(false);
-            writeOverview(workbook, overview, title, author, annotations);
-            writeDetails(workbook, details, title, author, annotations);
+            writeOverview(workbook, overview, detailsName, title, author, annotations, locale);
+            writeDetails(workbook, details, title, author, annotations, locale);
             workbook.getCreationHelper().createFormulaEvaluator().evaluateAll();
             workbook.setActiveSheet(0);
             workbook.setForceFormulaRecalculation(true);
             workbook.write(output);
             return output.toByteArray();
         } catch (IOException exception) {
-            throw new IllegalStateException("Excel 导出生成失败", exception);
+            throw new IllegalStateException(messages.get(locale, "annotations.export.excel_failed"), exception);
         }
     }
 
-    private void writeOverview(XSSFWorkbook workbook, XSSFSheet sheet, String title, String author, List<Annotation> annotations) {
+    private void writeOverview(XSSFWorkbook workbook, XSSFSheet sheet, String detailsSheetName,
+                               String title, String author, List<Annotation> annotations, Locale locale) {
+        DateTimeFormatter dateTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", locale);
         sheet.setColumnWidth(0, 18 * 256);
         sheet.setColumnWidth(1, 34 * 256);
         sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, 3));
         Cell titleCell = sheet.createRow(0).createCell(0);
-        titleCell.setCellValue(title + " · 阅读笔记");
+        titleCell.setCellValue(messages.get(locale, "annotations.export.doc_title", title));
         titleCell.setCellStyle(titleStyle(workbook));
         int lastDetailRow = Math.max(2, annotations.size() + 1);
-        String[] labels = {"作者", "批注总数", "笔记", "高亮", "下划线", "加粗", "导出时间"};
-        String[] values = {author, null, null, null, null, null, DATE_TIME.format(java.time.OffsetDateTime.now())};
+        String noteTypeLabel = typeLabel(AnnotationType.NOTE, locale);
+        String highlightStyleLabel = styleLabel(AnnotationStyle.HIGHLIGHT, locale);
+        String underlineStyleLabel = styleLabel(AnnotationStyle.UNDERLINE, locale);
+        String boldStyleLabel = styleLabel(AnnotationStyle.BOLD, locale);
+        String detailsSheetRef = "'" + detailsSheetName.replace("'", "''") + "'";
+        String[] labels = {
+                messages.get(locale, "annotations.export.overview.author"),
+                messages.get(locale, "annotations.export.overview.total"),
+                noteTypeLabel,
+                highlightStyleLabel,
+                underlineStyleLabel,
+                boldStyleLabel,
+                messages.get(locale, "annotations.export.overview.exported_at")
+        };
+        String[] values = {author, null, null, null, null, null, dateTime.format(java.time.OffsetDateTime.now())};
         String[] formulas = {
                 null,
-                "COUNTA('批注明细'!A2:A" + lastDetailRow + ")",
-                "COUNTIF('批注明细'!D2:D" + lastDetailRow + ",\"笔记\")",
-                "COUNTIF('批注明细'!E2:E" + lastDetailRow + ",\"高亮\")",
-                "COUNTIF('批注明细'!E2:E" + lastDetailRow + ",\"下划线\")",
-                "COUNTIF('批注明细'!E2:E" + lastDetailRow + ",\"加粗\")",
+                "COUNTA(" + detailsSheetRef + "!A2:A" + lastDetailRow + ")",
+                "COUNTIF(" + detailsSheetRef + "!D2:D" + lastDetailRow + ",\"" + escapeFormulaString(noteTypeLabel) + "\")",
+                "COUNTIF(" + detailsSheetRef + "!E2:E" + lastDetailRow + ",\"" + escapeFormulaString(highlightStyleLabel) + "\")",
+                "COUNTIF(" + detailsSheetRef + "!E2:E" + lastDetailRow + ",\"" + escapeFormulaString(underlineStyleLabel) + "\")",
+                "COUNTIF(" + detailsSheetRef + "!E2:E" + lastDetailRow + ",\"" + escapeFormulaString(boldStyleLabel) + "\")",
                 null,
         };
         CellStyle labelStyle = summaryLabelStyle(workbook);
@@ -180,8 +232,21 @@ public class AnnotationExportService {
         sheet.createFreezePane(0, 2);
     }
 
-    private void writeDetails(XSSFWorkbook workbook, XSSFSheet sheet, String title, String author, List<Annotation> annotations) {
-        String[] headers = {"序号", "书名", "作者", "类型", "样式", "颜色", "高亮片段", "笔记", "定位", "创建时间", "更新时间"};
+    private void writeDetails(XSSFWorkbook workbook, XSSFSheet sheet, String title, String author,
+                              List<Annotation> annotations, Locale locale) {
+        String[] headers = {
+                messages.get(locale, "annotations.export.header.index"),
+                messages.get(locale, "annotations.export.header.title"),
+                messages.get(locale, "annotations.export.header.author"),
+                messages.get(locale, "annotations.export.header.type"),
+                messages.get(locale, "annotations.export.header.style"),
+                messages.get(locale, "annotations.export.header.color"),
+                messages.get(locale, "annotations.export.header.quote"),
+                messages.get(locale, "annotations.export.header.note"),
+                messages.get(locale, "annotations.export.header.locator"),
+                messages.get(locale, "annotations.export.header.created_at"),
+                messages.get(locale, "annotations.export.header.updated_at")
+        };
         Row header = sheet.createRow(0);
         header.setHeightInPoints(28);
         CellStyle headerStyle = tableHeaderStyle(workbook);
@@ -196,8 +261,11 @@ public class AnnotationExportService {
             Annotation annotation = annotations.get(index);
             Row row = sheet.createRow(index + 1);
             row.setHeightInPoints(44);
-            Object[] values = {index + 1, title, author, typeLabel(annotation.type()), styleLabel(annotation.style()),
-                    colorLabel(annotation.color()), annotation.quote(), annotation.note(), annotation.locator()};
+            Object[] values = {
+                    index + 1, title, author, typeLabel(annotation.type(), locale),
+                    styleLabel(annotation.style(), locale), colorLabel(annotation.color(), locale),
+                    annotation.quote(), annotation.note(), annotation.locator()
+            };
             for (int column = 0; column < values.length; column += 1) {
                 Cell cell = row.createCell(column);
                 if (values[column] instanceof Number number) cell.setCellValue(number.doubleValue());
@@ -329,26 +397,36 @@ public class AnnotationExportService {
         return style;
     }
 
-    private String label(Annotation annotation) {
-        return annotation.type() == AnnotationType.NOTE ? "高亮笔记" : styleLabel(annotation.style());
+    private String label(Annotation annotation, Locale locale) {
+        return annotation.type() == AnnotationType.NOTE
+                ? messages.get(locale, "annotations.export.label.highlight_note")
+                : styleLabel(annotation.style(), locale);
     }
 
-    private String typeLabel(AnnotationType type) {
-        return switch (type) { case NOTE -> "笔记"; case HIGHLIGHT -> "划线"; case BOOKMARK -> "书签"; };
+    private String typeLabel(AnnotationType type, Locale locale) {
+        return switch (type) {
+            case NOTE -> messages.get(locale, "annotations.export.type.note");
+            case HIGHLIGHT -> messages.get(locale, "annotations.export.type.highlight");
+            case BOOKMARK -> messages.get(locale, "annotations.export.type.bookmark");
+        };
     }
 
-    private String styleLabel(AnnotationStyle style) {
-        return switch (style) { case HIGHLIGHT -> "高亮"; case UNDERLINE -> "下划线"; case BOLD -> "加粗"; };
+    private String styleLabel(AnnotationStyle style, Locale locale) {
+        return switch (style) {
+            case HIGHLIGHT -> messages.get(locale, "annotations.export.style.highlight");
+            case UNDERLINE -> messages.get(locale, "annotations.export.style.underline");
+            case BOLD -> messages.get(locale, "annotations.export.style.bold");
+        };
     }
 
-    private String colorLabel(String color) {
-        if (color == null) return "黄色";
+    private String colorLabel(String color, Locale locale) {
+        if (color == null) return messages.get(locale, "annotations.export.color.yellow");
         return switch (color) {
-            case "GREEN", "TEAL" -> "绿色";
-            case "PINK" -> "粉色";
-            case "BLUE" -> "蓝色";
-            case "ORANGE", "CORAL" -> "橙色";
-            default -> "黄色";
+            case "GREEN", "TEAL" -> messages.get(locale, "annotations.export.color.green");
+            case "PINK" -> messages.get(locale, "annotations.export.color.pink");
+            case "BLUE" -> messages.get(locale, "annotations.export.color.blue");
+            case "ORANGE", "CORAL" -> messages.get(locale, "annotations.export.color.orange");
+            default -> messages.get(locale, "annotations.export.color.yellow");
         };
     }
 
@@ -369,9 +447,21 @@ public class AnnotationExportService {
                 (byte) Integer.parseInt(value.substring(4, 6), 16)};
     }
 
-    private String sanitizeFilename(String title) {
-        String sanitized = title == null ? "未命名书籍" : title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
-        return sanitized.isBlank() ? "未命名书籍" : sanitized.substring(0, Math.min(sanitized.length(), 80));
+    private String sanitizeFilename(String title, Locale locale) {
+        String untitled = messages.get(locale, "annotations.export.untitled_book");
+        String sanitized = title == null ? untitled : title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        return sanitized.isBlank() ? untitled : sanitized.substring(0, Math.min(sanitized.length(), 80));
+    }
+
+    private static Locale normalizeLocale(Locale locale) {
+        if (locale != null && RequestLocaleResolver.EN.getLanguage().equalsIgnoreCase(locale.getLanguage())) {
+            return RequestLocaleResolver.EN;
+        }
+        return RequestLocaleResolver.ZH_CN;
+    }
+
+    private static String escapeFormulaString(String value) {
+        return value.replace("\"", "\"\"");
     }
 
     public enum ExportFormat { DOCX, XLSX }

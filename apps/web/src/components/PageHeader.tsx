@@ -2,6 +2,7 @@ import { Box, flattenSx, headingTypographySx, mergeClassNames, Stack, Typography
 import type { SxProps, Theme } from "@/ui/primitives";
 import { createContext, useContext, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useI18n } from "../i18n/I18nContext";
 import { ArrowBackRounded } from "../ui/icons";
 
 export const EmbeddedSettingsContext = createContext(false);
@@ -81,7 +82,8 @@ export function PageBackAction({ children, to, onClick, inline = false }: {
   onClick?: () => void;
   inline?: boolean;
 }) {
-  const label = typeof children === "string" || typeof children === "number" ? String(children) : "返回";
+  const { t } = useI18n();
+  const label = typeof children === "string" || typeof children === "number" ? String(children) : t("common.back");
   const control = to
     ? <Link to={to} className="bk-back-button" aria-label={label} title={label}><ArrowBackRounded aria-hidden="true" /></Link>
     : <button type="button" className="bk-back-button" aria-label={label} title={label} onClick={onClick}><ArrowBackRounded aria-hidden="true" /></button>;
@@ -92,13 +94,11 @@ export function PageBackAction({ children, to, onClick, inline = false }: {
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   back,
   embeddedDescription,
   action,
 }: {
-  eyebrow?: string;
   title: string;
   back?: ReactNode;
   // 仅嵌入式设置标题支持说明文案，标准页头不显示描述。
@@ -109,7 +109,6 @@ export function PageHeader({
   const embedded = useContext(EmbeddedSettingsContext);
   return (
     <Stack sx={{ mb: embedded ? 0 : { xs: `${tokens.spacing[3]}px`, sm: `${tokens.spacing[6]}px` } }}>
-      {!embedded && eyebrow && <Typography variant="overline" color="text.secondary" sx={{ fontWeight: tokens.typography.fontWeight.medium, display: { xs: "none", sm: "block" } }}>{eyebrow}</Typography>}
       <Stack
         direction="row"
         sx={{

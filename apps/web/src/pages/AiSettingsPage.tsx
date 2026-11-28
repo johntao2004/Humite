@@ -22,9 +22,25 @@ import { Typography } from "@/ui/primitives";
 import { SectionHeader, PageContainer } from "../components/PageHeader";
 import { api, request } from "../api/client";
 import type { AiProviderModelOption, AiProviderSetting, AiProviderSettingInput, AiSettings, AiSettingsInput } from "../domain/types";
+import { getActiveLocale } from "../i18n/active-locale";
+import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
+import type { AppLocale } from "../i18n/types";
 import "./settings-page.css";
 
 const customModelValue = "__custom__";
+
+type AiDiscoveryHintKey = "empty" | "error";
+
+type AiTestMessageState = {
+  provider: string;
+  model: string;
+  seconds: string;
+} | null;
+
+type AiTestErrorState =
+  | { kind: "fallback" }
+  | { kind: "raw"; message: string }
+  | null;
 
 function isValidHttpUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -62,27 +78,28 @@ function validateAiDraft(
   maxCandidatesText: string,
   timeoutSecondsText: string,
   customMode: boolean,
+  t: I18nContextValue["t"],
 ): { valid: boolean; maxCandidates: number; timeoutSeconds: number; error: string } {
   const trimmedCandidates = maxCandidatesText.trim();
   const maxCandidates = Number(trimmedCandidates);
   if (!trimmedCandidates || !Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > 10) {
-    return { valid: false, maxCandidates: draft.maxCandidates, timeoutSeconds: draft.timeoutSeconds, error: "最多返回候选数需为 1–10 的整数。" };
+    return { valid: false, maxCandidates: draft.maxCandidates, timeoutSeconds: draft.timeoutSeconds, error: t("settings.ai.validation.invalidMaxCandidates") };
   }
   const trimmedTimeout = timeoutSecondsText.trim();
   const timeoutSeconds = Number(trimmedTimeout);
   if (!trimmedTimeout || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 5 || timeoutSeconds > 120) {
-    return { valid: false, maxCandidates, timeoutSeconds: draft.timeoutSeconds, error: "平台超时需为 5–120 秒的整数。" };
+    return { valid: false, maxCandidates, timeoutSeconds: draft.timeoutSeconds, error: t("settings.ai.validation.invalidTimeout") };
   }
   const active = draft.providers.find((p) => p.id === selectedProviderId) ?? draft.providers[0];
   if (active) {
     if (!active.label.trim()) {
-      return { valid: false, maxCandidates, timeoutSeconds, error: "请填写平台显示名称。" };
+      return { valid: false, maxCandidates, timeoutSeconds, error: t("settings.ai.validation.displayNameRequired") };
     }
     if (active.baseUrl.trim() && !isValidHttpUrl(active.baseUrl)) {
-      return { valid: false, maxCandidates, timeoutSeconds, error: "请输入有效的 HTTP/HTTPS 接口地址。" };
+      return { valid: false, maxCandidates, timeoutSeconds, error: t("settings.ai.validation.invalidBaseUrl") };
     }
     if (customMode && !active.model.trim()) {
-      return { valid: false, maxCandidates, timeoutSeconds, error: "请输入自定义模型 ID。" };
+      return { valid: false, maxCandidates, timeoutSeconds, error: t("settings.ai.validation.customModelRequired") };
     }
   }
   return { valid: true, maxCandidates, timeoutSeconds, error: "" };
@@ -96,17 +113,19 @@ interface AiFormState {
 }
 
 export function AiSettingsPage() {
+  const { t, locale } = useI18n();
   const { can } = usePermissions();
   const queryClient = useQueryClient();
   const canEdit = can("settings.ai.edit");
-  const query = useQuery({ queryKey: ["ai-settings"], queryFn: api.getAiSettings });
+  const query = useQuery({ queryKey: ["ai-settings", locale], queryFn: api.getAiSettings });
   const [customModeByProvider, setCustomModeByProvider] = useState<Record<string, boolean>>({});
-  const [modelsByProvider, setModelsByProvider] = useState<Record<string, { models: AiProviderModelOption[]; source: string; hint?: string }>>({});
+  const [modelsByProvider, setModelsByProvider] = useState<Record<string, { models: AiProviderModelOption[]; source: string; hintKey?: AiDiscoveryHintKey }>>({});
   const [loadingModels, setLoadingModels] = useState(false);
 
   const [testing, setTesting] = useState(false);
-  const [testMessage, setTestMessage] = useState("");
-  const [testError, setTestError] = useState("");
+  const [testMessage, setTestMessage] = useState<AiTestMessageState>(null);
+  const [testError, setTestError] = useState<AiTestErrorState>(null);
+  const [crossLocaleResyncSeq, setCrossLocaleResyncSeq] = useState(0);
 
   const customModeRef = useRef<Record<string, boolean>>({});
   customModeRef.current = customModeByProvider;
@@ -114,6 +133,7 @@ export function AiSettingsPage() {
   const modelFetchSeqRef = useRef(0);
   const lastModelFetchKeyRef = useRef("");
   const mountedRef = useRef(true);
+  const inFlightSaveLocaleRef = useRef<AppLocale | null>(null);
 
   const initialForm = useMemo<AiFormState | null>(() => {
     if (!query.data) return null;
@@ -136,6 +156,7 @@ export function AiSettingsPage() {
     initial: initialForm,
     canEdit,
     resyncOnInitialChange: false,
+    resyncKey: `${locale}:${crossLocaleResyncSeq}`,
     validate: (state) =>
       validateAiDraft(
         state.draft,
@@ -143,14 +164,17 @@ export function AiSettingsPage() {
         state.maxCandidatesText,
         state.timeoutSecondsText,
         Boolean(customModeRef.current[state.selectedProviderId]),
+        t,
       ).error,
     save: (state) => {
+      inFlightSaveLocaleRef.current = getActiveLocale();
       const check = validateAiDraft(
         state.draft,
         state.selectedProviderId,
         state.maxCandidatesText,
         state.timeoutSecondsText,
         Boolean(customModeRef.current[state.selectedProviderId]),
+        t,
       );
       const providers = state.draft.providers.map((provider) => ({
         ...provider,
@@ -177,14 +201,32 @@ export function AiSettingsPage() {
       };
     },
     onSaved: (next) => {
-      queryClient.setQueryData(["ai-settings"], next);
+      const requestLocale = inFlightSaveLocaleRef.current ?? locale;
+      inFlightSaveLocaleRef.current = null;
+      if (getActiveLocale() === requestLocale) {
+        queryClient.setQueryData(["ai-settings", requestLocale], next);
+        queryClient.removeQueries({
+          queryKey: ["ai-settings"],
+          predicate: (item) => item.queryKey[1] !== requestLocale,
+        });
+      } else {
+        queryClient.removeQueries({
+          queryKey: ["ai-settings"],
+          predicate: (item) => item.queryKey[1] === requestLocale,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["ai-settings"] }).then(() => {
+          if (mountedRef.current) {
+            setCrossLocaleResyncSeq((seq) => seq + 1);
+          }
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["ai-status"] });
     },
     onEdit: () => {
-      setTestMessage("");
-      setTestError("");
+      setTestMessage(null);
+      setTestError(null);
     },
-    errorFallback: "AI 设置保存失败，请重试。",
+    errorFallback: t("settings.ai.saveError"),
   });
 
   const clearModelTimer = useCallback(() => {
@@ -246,7 +288,7 @@ export function AiSettingsPage() {
         [provider.id]: {
           models,
           source: response?.source ?? "remote",
-          hint: models.length === 0 ? "未获取到可用模型，可选择自定义模型手动输入模型 ID。" : undefined,
+          hintKey: models.length === 0 ? "empty" : undefined,
         },
       }));
     } catch {
@@ -256,7 +298,7 @@ export function AiSettingsPage() {
         [provider.id]: {
           models: [],
           source: "fallback",
-          hint: "未能获取实时模型列表，可选择自定义模型手动输入模型 ID。",
+          hintKey: "error",
         },
       }));
     } finally {
@@ -294,7 +336,7 @@ export function AiSettingsPage() {
   };
 
   if (query.isPending) return <PageContainer><Stack sx={{ minHeight: 260, alignItems: "center", justifyContent: "center" }}><CircularProgress /></Stack></PageContainer>;
-  if (query.isError || !query.data) return <PageContainer><Alert severity="error">无法读取 AI 设置，请刷新页面后重试。</Alert></PageContainer>;
+  if (query.isError || !query.data) return <PageContainer><Alert severity="error">{t("settings.ai.loadError")}</Alert></PageContainer>;
   if (!draft) return <PageContainer><Stack sx={{ minHeight: 260, alignItems: "center", justifyContent: "center" }}><CircularProgress /></Stack></PageContainer>;
 
   const updateField = <K extends keyof AiSettingsInput>(key: K, value: AiSettingsInput[K], immediate: boolean) => {
@@ -321,8 +363,19 @@ export function AiSettingsPage() {
   const discoveryHint = !selectedProvider
     ? undefined
     : !selectedCanQueryModels
-      ? "填写接口地址与 API 密钥后可自动获取可用模型，或选择自定义模型手动输入。"
-      : modelDiscoveryState?.hint;
+      ? t("settings.ai.provider.hintNeedCredentials")
+      : modelDiscoveryState?.hintKey === "empty"
+        ? t("settings.ai.provider.hintEmptyModels")
+        : modelDiscoveryState?.hintKey === "error"
+          ? t("settings.ai.provider.hintFetchFailed")
+          : undefined;
+  const testMessageText = testMessage ? t("settings.ai.provider.testSuccess", testMessage) : "";
+  const testErrorText =
+    testError === null
+      ? ""
+      : testError.kind === "raw"
+        ? testError.message
+        : t("settings.ai.provider.testFailed");
 
   return (
     <PageContainer>
@@ -330,33 +383,33 @@ export function AiSettingsPage() {
         {saveError && <_AntAlert type="error" role="alert" description={saveError} showIcon />}
 
         <SettingsPanel
-          title="匹配策略"
-          description="匹配书目信息时会向 AI 平台发送书名等书目信息。使用阅读或写作辅助时，会发送部分正文或当前草稿。加密书库的内容不会发送给 AI 平台。"
+          title={t("settings.ai.strategy.title")}
+          description={t("settings.ai.strategy.description")}
           action={statusNode}
         >
           <div className="bk-settings-toggle-list">
             <div className="bk-settings-toggle-row">
               <SettingLabel
-                title="启用 AI 服务"
-                description="统一控制助读、编辑辅助、知识点提取与书目匹配；关闭后不会调用 AI 平台。"
+                title={t("settings.ai.strategy.enabledTitle")}
+                description={t("settings.ai.strategy.enabledDesc")}
               />
               <Switch
                 disabled={!canEdit}
                 checked={draft.enabled}
-                slotProps={{ input: { "aria-label": "启用 AI 服务" } }}
+                slotProps={{ input: { "aria-label": t("settings.ai.strategy.enabledTitle") } }}
                 sx={{ flexShrink: 0 }}
                 onChange={(_, checked) => updateField("enabled", checked, true)}
               />
             </div>
             <div className="bk-settings-toggle-row">
               <SettingLabel
-                title="用 AI 补查书目信息"
-                description="常规来源找不到与 ISBN、书名或作者可靠匹配的结果时，尝试用 AI 查找。"
+                title={t("settings.ai.strategy.autoMatchTitle")}
+                description={t("settings.ai.strategy.autoMatchDesc")}
               />
               <Switch
                 checked={draft.autoMatch}
                 disabled={!draft.enabled || !canEdit}
-                slotProps={{ input: { "aria-label": "用 AI 补查书目信息" } }}
+                slotProps={{ input: { "aria-label": t("settings.ai.strategy.autoMatchTitle") } }}
                 sx={{ flexShrink: 0 }}
                 onChange={(_, checked) => updateField("autoMatch", checked, true)}
               />
@@ -365,7 +418,7 @@ export function AiSettingsPage() {
           <div className="bk-settings-field-grid">
             <TextField
               fullWidth
-              label="最多返回几个候选"
+              label={t("settings.ai.strategy.maxCandidatesLabel")}
               type="number"
               disabled={!canEdit}
               value={maxCandidatesText}
@@ -379,6 +432,7 @@ export function AiSettingsPage() {
                     nextMax,
                     prev.timeoutSecondsText,
                     Boolean(customModeRef.current[prev.selectedProviderId]),
+                    t,
                   );
                   return {
                     ...prev,
@@ -391,7 +445,7 @@ export function AiSettingsPage() {
             />
             <TextField
               fullWidth
-              label="平台超时（秒）"
+              label={t("settings.ai.strategy.timeoutLabel")}
               type="number"
               disabled={!canEdit}
               value={timeoutSecondsText}
@@ -405,6 +459,7 @@ export function AiSettingsPage() {
                     prev.maxCandidatesText,
                     nextTimeout,
                     Boolean(customModeRef.current[prev.selectedProviderId]),
+                    t,
                   );
                   return {
                     ...prev,
@@ -419,15 +474,15 @@ export function AiSettingsPage() {
         </SettingsPanel>
 
         <SettingsPanel
-          title="AI 平台"
-          description="选择要使用的厂商并配置模型与接口，修改将自动保存。"
+          title={t("settings.ai.provider.title")}
+          description={t("settings.ai.provider.description")}
           action={
             <Button
               disabled={testing || !canEdit}
               onClick={async () => {
                 setTesting(true);
-                setTestError("");
-                setTestMessage("");
+                setTestError(null);
+                setTestMessage(null);
                 try {
                   await flush();
                   const result = await request<{ provider: string; model: string; elapsedMs: number }>(
@@ -435,25 +490,33 @@ export function AiSettingsPage() {
                     { method: "POST" },
                     { timeoutMs: 150000 },
                   );
-                  setTestMessage(`${result.provider} · ${result.model} 连接成功（${(result.elapsedMs / 1000).toFixed(1)} 秒）。使用已保存配置，未发送书籍或私人内容。`);
+                  setTestMessage({
+                    provider: result.provider,
+                    model: result.model,
+                    seconds: (result.elapsedMs / 1000).toFixed(1),
+                  });
                 } catch (reason) {
-                  setTestError(reason instanceof Error ? reason.message : "连接测试失败，请重试。");
+                  setTestError(
+                    reason instanceof Error && reason.message
+                      ? { kind: "raw", message: reason.message }
+                      : { kind: "fallback" },
+                  );
                 } finally {
                   setTesting(false);
                 }
               }}
             >
-              {testing ? "检测中…" : "测试已保存配置"}
+              {testing ? t("settings.ai.provider.testingButton") : t("settings.ai.provider.testButton")}
             </Button>
           }
         >
           <Stack spacing={2} sx={{ width: "100%", maxWidth: "none" }}>
             <div className="bk-settings-field-grid">
               <FormControl fullWidth>
-                <InputLabel id="ai-provider-select-label">选择厂商</InputLabel>
+                <InputLabel id="ai-provider-select-label">{t("settings.ai.provider.selectLabel")}</InputLabel>
                 <Select
                   labelId="ai-provider-select-label"
-                  label="选择厂商"
+                  label={t("settings.ai.provider.selectLabel")}
                   value={selectedProvider?.id ?? ""}
                   disabled={!canEdit}
                   onChange={(event: { target: { value: string } }) => {
@@ -477,7 +540,7 @@ export function AiSettingsPage() {
               {selectedProvider && (
                 <TextField
                   fullWidth
-                  label="显示名称"
+                  label={t("settings.ai.provider.displayNameLabel")}
                   value={selectedProvider.label}
                   disabled={!canEdit}
                   onChange={(event) => updateProvider(selectedProvider.id, { label: event.target.value }, false)}
@@ -510,8 +573,8 @@ export function AiSettingsPage() {
                 onBlur={handleFieldBlur}
               />
             )}
-            {testMessage && <_AntAlert type="success" description={testMessage} showIcon />}
-            {!saveError && testError && <_AntAlert type="error" role="alert" description={testError} showIcon />}
+            {testMessageText && <_AntAlert type="success" description={testMessageText} showIcon />}
+            {!saveError && testErrorText && <_AntAlert type="error" role="alert" description={testErrorText} showIcon />}
           </Stack>
         </SettingsPanel>
       </Stack>
@@ -544,12 +607,13 @@ function ProviderPanel({
   onChange: (patch: Partial<AiProviderSettingInput>, immediate: boolean) => void;
   onBlur: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Stack spacing={2}>
       <div className="bk-settings-field-grid">
         <TextField
           fullWidth
-          label="接口地址"
+          label={t("settings.ai.provider.baseUrlLabel")}
           value={provider.baseUrl}
           disabled={disabled}
           onChange={(event) => onChange({ baseUrl: event.target.value }, false)}
@@ -558,13 +622,13 @@ function ProviderPanel({
         <TextField
           fullWidth
           type="password"
-          label="API 密钥"
+          label={t("settings.ai.provider.apiKeyLabel")}
           value={provider.apiKey ?? ""}
           disabled={disabled}
           onChange={(event) => onChange({ apiKey: event.target.value, clearApiKey: false }, false)}
           onBlur={onBlur}
-          placeholder={status?.apiKeyConfigured ? "已配置，留空保持不变" : "请输入 API 密钥"}
-          helperText={status?.apiKeyConfigured ? "密钥已保存，留空保持不变。" : undefined}
+          placeholder={status?.apiKeyConfigured ? t("settings.ai.provider.apiKeyPlaceholderConfigured") : t("settings.ai.provider.apiKeyPlaceholderEmpty")}
+          helperText={status?.apiKeyConfigured ? t("settings.ai.provider.apiKeyHelperConfigured") : undefined}
           autoComplete="new-password"
         />
       </div>
@@ -589,7 +653,7 @@ function ProviderPanel({
               onChange={(event) => onChange({ clearApiKey: event.target.checked, apiKey: "" }, event.target.checked)}
             />
           }
-          label="清除密钥"
+          label={t("settings.ai.provider.clearApiKeyLabel")}
         />
       )}
     </Stack>
@@ -619,6 +683,7 @@ function ModelField({
   onCustomModelChange: (model: string) => void;
   onBlur: () => void;
 }) {
+  const { t } = useI18n();
   const currentModel = provider.model.trim();
   const options = useMemo(() => {
     const seen = new Set<string>();
@@ -639,13 +704,13 @@ function ModelField({
   return (
     <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
       <FormControl fullWidth>
-        <InputLabel id={`ai-model-preset-${provider.id}`}>模型预设</InputLabel>
+        <InputLabel id={`ai-model-preset-${provider.id}`}>{t("settings.ai.provider.modelPresetLabel")}</InputLabel>
         <Select
           labelId={`ai-model-preset-${provider.id}`}
-          label="模型预设"
+          label={t("settings.ai.provider.modelPresetLabel")}
           value={selectValue}
           disabled={disabled}
-          placeholder="填写凭证后自动获取，或选择自定义模型"
+          placeholder={t("settings.ai.provider.modelPresetPlaceholder")}
           onChange={(event: { target: { value: string } }) => {
             if (event.target.value === customModelValue) {
               onEnterCustomMode();
@@ -655,13 +720,13 @@ function ModelField({
           }}
         >
           {options.map((preset) => <MenuItem key={preset.value} value={preset.value}>{preset.label}</MenuItem>)}
-          <MenuItem value={customModelValue}>自定义模型</MenuItem>
+          <MenuItem value={customModelValue}>{t("settings.ai.provider.customModelOption")}</MenuItem>
         </Select>
       </FormControl>
       {loadingModels ? (
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
           <CircularProgress size={14} />
-          <Typography variant="caption" color="text.secondary">正在获取可用模型…</Typography>
+          <Typography variant="caption" color="text.secondary">{t("settings.ai.provider.loadingModels")}</Typography>
         </Stack>
       ) : discoveryHint ? (
         <Typography variant="caption" color="text.secondary">{discoveryHint}</Typography>
@@ -669,7 +734,7 @@ function ModelField({
       {customMode && (
         <TextField
           fullWidth
-          label="自定义模型 ID"
+          label={t("settings.ai.provider.customModelIdLabel")}
           value={provider.model}
           disabled={disabled}
           onChange={(event) => onCustomModelChange(event.target.value)}

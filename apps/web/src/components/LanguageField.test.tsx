@@ -86,3 +86,38 @@ it("shows an unknown legacy value as a generic label and disables the picker", (
   rerender(<TestProviders><LanguageField value="qzx" onChange={vi.fn()} disabled /></TestProviders>);
   expect(screen.getByRole("combobox", { name: "语言" })).toBeDisabled();
 });
+
+it("renders private-use x-* tags without shared labels as unrecognized language in English", () => {
+  render(<TestProviders locale="en"><LanguageField value="x-legacy" onChange={vi.fn()} /></TestProviders>);
+  const select = document.querySelector(".ant-select")!;
+  expect(select).toHaveTextContent("Unrecognized language");
+  expect(select).not.toHaveTextContent("x-legacy");
+});
+
+it("resolves canonical ISO language terms in English even when the server term label is frozen Chinese", async () => {
+  vi.spyOn(api, "listMetadataTerms").mockResolvedValue({
+    items: [
+      { id: "lang-no", kind: "LANGUAGE", value: "no", label: "挪威语" },
+      { id: "lang-haw", kind: "LANGUAGE", value: "haw", label: "夏威夷语" },
+      { id: "lang-custom", kind: "LANGUAGE", value: "x-ancient-dialect", label: "Ancient Dialect" },
+    ],
+  });
+  render(<TestProviders locale="en"><LanguageField value="zh,no" onChange={vi.fn()} /></TestProviders>);
+  const combobox = screen.getByRole("combobox", { name: "Language" });
+  expect(document.querySelector(".ant-select")).toHaveTextContent("Chinese");
+  expect(document.querySelector(".ant-select")).toHaveTextContent("Norwegian");
+
+  await waitFor(() => expect(api.listMetadataTerms).toHaveBeenCalled());
+  fireEvent.mouseDown(combobox);
+  fireEvent.change(combobox, { target: { value: "haw" } });
+  await waitFor(() => {
+    const visible = [...document.querySelectorAll(".ant-select-item-option-content")].map((n) => n.textContent?.trim());
+    expect(visible).toContain("Hawaiian");
+    expect(visible).not.toContain("夏威夷语");
+  });
+  fireEvent.change(combobox, { target: { value: "Ancient" } });
+  await waitFor(() => {
+    const visible = [...document.querySelectorAll(".ant-select-item-option-content")].map((n) => n.textContent?.trim());
+    expect(visible).toContain("Ancient Dialect");
+  });
+});

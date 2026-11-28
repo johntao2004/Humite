@@ -3,6 +3,7 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { passwordRequirements } from "./password-policy";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
 import { ChangePasswordPage } from "../pages/ChangePasswordPage";
 import { PasswordPolicySettings } from "../pages/PasswordPolicySettings";
 import { Route, Routes } from "react-router-dom";
@@ -13,6 +14,7 @@ const user = { role: "OWNER", mustChangePassword: false, canChangePasswordWithou
 vi.mock("./AuthContext", async original=>({...await original<object>(),useAuth:()=>({user,changePassword:change})}));
 const strict={minLength:12,requireUppercase:true,requireLowercase:true,requireDigit:true,requireSpecial:true};
 afterEach(()=>{
+  localStorage.clear();
   vi.restoreAllMocks();
   change.mockReset();
   user.mustChangePassword = false;
@@ -103,4 +105,153 @@ it("auto-saves complexity switches immediately and validates minLength without a
   fireEvent.click(screen.getByRole("switch", { name: "要求数字" }));
   await waitFor(() => expect(save).toHaveBeenCalledWith({ ...strict, minLength: 16, requireDigit: false }));
   expect(await screen.findByRole("status")).toHaveTextContent("已自动保存");
+});
+
+it("localizes password requirements in English", async () => {
+  expect(passwordRequirements(strict, "short", "en").map(rule => rule.label)).toEqual([
+    "12–64 characters long",
+    "Cannot be whitespace only",
+    "Contains an uppercase letter A–Z",
+    "Contains a lowercase letter a–z",
+    "Contains a digit 0–9",
+    "Contains an ASCII symbol or punctuation (e.g. ! @ #)",
+  ]);
+
+  const { PasswordRequirements, usePasswordPolicy } = await import("./password-policy");
+  vi.spyOn(api, "passwordPolicy").mockResolvedValue(strict);
+  function Fixture() {
+    const policy = usePasswordPolicy();
+    return <PasswordRequirements policy={policy} value="abc" />;
+  }
+  render(<TestProviders locale="en"><Fixture /></TestProviders>);
+  expect(screen.getByText("Loading password requirements…")).toBeInTheDocument();
+  expect(await screen.findByText("Unmet: 12–64 characters long")).toBeInTheDocument();
+});
+
+it("localizes ChangePasswordPage labels, unmet list separator, and alerts in English", async () => {
+  vi.spyOn(api, "passwordPolicy").mockResolvedValue(strict);
+  change.mockResolvedValue(undefined);
+
+  const embeddedView = render(<TestProviders locale="en"><ChangePasswordPage embedded /></TestProviders>);
+  await screen.findByText("12–64 characters long");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save Password" }));
+  expect(await screen.findByText("Please enter your current password.")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("Current Password"), { target: { value: "Previous-Password1!" } });
+  fireEvent.change(screen.getByLabelText("New Password"), { target: { value: "abc" } });
+  fireEvent.change(screen.getByLabelText("Confirm New Password"), { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Password" }));
+
+  const policyAlert = await screen.findByRole("alert");
+  expect(policyAlert).toHaveTextContent("12–64 characters long; Contains an uppercase letter A–Z; Contains a digit 0–9");
+  expect(policyAlert).not.toHaveTextContent("；");
+
+  fireEvent.change(screen.getByLabelText("New Password"), { target: { value: "Strong-Password1!" } });
+  fireEvent.change(screen.getByLabelText("Confirm New Password"), { target: { value: "Strong-Password1!" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Password" }));
+  expect(await screen.findByText("Sign-in password updated.")).toBeInTheDocument();
+  embeddedView.unmount();
+
+  user.mustChangePassword = true;
+  user.canChangePasswordWithoutCurrent = true;
+  render(
+    <TestProviders initialPath="/change-password" locale="en">
+      <Routes>
+        <Route path="/change-password" element={<ChangePasswordPage />} />
+        <Route path="/library" element={<p>Entered Library</p>} />
+      </Routes>
+    </TestProviders>,
+  );
+  expect(screen.getByRole("heading", { name: "Change Password" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Save & Enter Library" })).toBeInTheDocument();
+});
+
+it("updates ChangePasswordPage validation and fallback alerts live when switching SiteLanguageMenu", async () => {
+  vi.spyOn(api, "passwordPolicy").mockResolvedValue(strict);
+  change.mockRejectedValueOnce("non-error-failure");
+
+  render(<TestProviders initialPath="/change-password" locale="zh-CN"><ChangePasswordPage /></TestProviders>);
+  await screen.findByText("长度为 12–64 个字符");
+
+  fireEvent.click(screen.getByRole("button", { name: "保存密码" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("请输入当前密码。");
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => {
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Please enter your current password.");
+    expect(alert.textContent).not.toMatch(/[\u3400-\u9FFF]/);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "简体中文" }));
+  fireEvent.change(await screen.findByLabelText("当前密码"), { target: { value: "Previous-Password1!" } });
+  fireEvent.change(screen.getByLabelText("新密码"), { target: { value: "abc" } });
+  fireEvent.change(screen.getByLabelText("确认新密码"), { target: { value: "def" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存密码" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("两次输入的新密码不一致");
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => {
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("The two new passwords do not match");
+    expect(alert.textContent).not.toMatch(/[\u3400-\u9FFF]/);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "简体中文" }));
+  fireEvent.change(await screen.findByLabelText("确认新密码"), { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存密码" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("长度为 12–64 个字符；包含大写字母 A–Z；包含数字 0–9");
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => {
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("12–64 characters long; Contains an uppercase letter A–Z; Contains a digit 0–9");
+    expect(alert).not.toHaveTextContent("；");
+    expect(alert.textContent).not.toMatch(/[\u3400-\u9FFF]/);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "简体中文" }));
+  fireEvent.change(await screen.findByLabelText("新密码"), { target: { value: "Strong-Password1!" } });
+  fireEvent.change(screen.getByLabelText("确认新密码"), { target: { value: "Strong-Password1!" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存密码" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("密码更新失败");
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => {
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Failed to update password");
+    expect(alert.textContent).not.toMatch(/[\u3400-\u9FFF]/);
+  });
+});
+
+it("localizes PasswordPolicySettings and updates minLength validation live on locale switch", async () => {
+  user.role = "OWNER";
+  vi.spyOn(api, "passwordPolicy").mockResolvedValue(strict);
+  render(
+    <TestProviders locale="zh-CN">
+      <SiteLanguageMenu />
+      <PasswordPolicySettings />
+    </TestProviders>,
+  );
+
+  const lengthField = await screen.findByLabelText("密码最小长度");
+  fireEvent.change(lengthField, { target: { value: "4" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("最小长度需为 8–64 的整数。");
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => {
+    expect(screen.getByRole("heading", { name: "Password Complexity" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Minimum Password Length")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Require uppercase letters" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Minimum length must be an integer between 8 and 64.");
+  });
 });

@@ -1,7 +1,9 @@
 // 验证空初始模型预设、凭证与本地端点自动获取模型、自定义模型编辑、统一设置布局与测试已保存配置。
 // Checks empty initial model presets, credential/local live model discovery, custom model entry, unified layout, and saved-config testing.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
+import { getActiveLocale } from "../i18n/active-locale";
 import { TestProviders } from "../test/TestProviders";
 import { api, request } from "../api/client";
 import { AiSettingsPage } from "./AiSettingsPage";
@@ -13,6 +15,14 @@ vi.mock("../api/client", () => ({
     getAiSettings: vi.fn(),
     updateAiSettings: vi.fn(),
     listAiProviderModels: vi.fn(),
+    updateLanguagePreference: vi.fn(async (preferredLanguage: "zh-CN" | "en" | null) => ({
+      id: "admin",
+      username: "admin",
+      displayName: "管理员",
+      role: "ADMIN" as const,
+      mustChangePassword: false,
+      preferredLanguage,
+    })),
   },
 }));
 
@@ -38,6 +48,11 @@ beforeEach(() => {
   vi.mocked(api.updateAiSettings).mockResolvedValue(settings);
   vi.mocked(api.listAiProviderModels).mockResolvedValue({ models: [], source: "empty" });
   vi.mocked(request).mockReset();
+});
+
+afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
 });
 
 it("tests saved provider settings directly when there are no pending changes", async () => {
@@ -218,4 +233,137 @@ it("restores the saved enabled provider and saved model on load", async () => {
   expect(screen.getByText("saved-custom-model")).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "自定义模型 ID" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "OpenAI" })).toBeNull();
+});
+
+it("localizes AiSettingsPage in English and updates validation, discovery hints, and test feedback live on locale switch", async () => {
+  vi.mocked(api.listAiProviderModels).mockResolvedValueOnce({ models: [], source: "empty" });
+  vi.mocked(request)
+    .mockResolvedValueOnce({ provider: "DeepSeek", model: "deepseek-chat", elapsedMs: 500 })
+    .mockRejectedValueOnce("non-error");
+
+  render(
+    <TestProviders locale="zh-CN">
+      <SiteLanguageMenu />
+      <AiSettingsPage />
+    </TestProviders>,
+  );
+
+  // Trigger empty-models hint in zh-CN
+  const keyInput = await screen.findByLabelText("API 密钥");
+  fireEvent.change(keyInput, { target: { value: "sk-empty" } });
+  fireEvent.blur(keyInput);
+  expect(await screen.findByText("未获取到可用模型，可选择自定义模型手动输入模型 ID。")).toBeInTheDocument();
+
+  // Trigger test success in zh-CN
+  fireEvent.click(screen.getByRole("button", { name: "测试已保存配置" }));
+  expect(await screen.findByText(/DeepSeek · deepseek-chat 连接成功（0\.5 秒）/)).toBeInTheDocument();
+
+  // Trigger validation error in zh-CN
+  const maxCandidatesInput = screen.getByLabelText("最多返回几个候选");
+  fireEvent.change(maxCandidatesInput, { target: { value: "99" } });
+  expect(await screen.findByText("最多返回候选数需为 1–10 的整数。")).toBeInTheDocument();
+
+  // Live switch to English: hint & validation error update immediately
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => {
+    expect(screen.getByRole("heading", { name: "Matching Policy" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "AI Provider" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Enable AI Service" })).toBeInTheDocument();
+    expect(screen.getByText("No available models were returned. Choose Custom Model to enter a model ID manually.")).toBeInTheDocument();
+    expect(screen.getByText("Max candidates must be an integer between 1 and 10.")).toBeInTheDocument();
+  });
+
+  // Restore valid maxCandidates, then trigger non-Error test failure in English and switch back to zh-CN
+  fireEvent.change(screen.getByLabelText("Max Candidates Returned"), { target: { value: "4" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test Saved Config" }));
+  expect(await screen.findByText("Connection test failed. Please try again.")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "简体中文" }));
+  expect(await screen.findByText("连接测试失败，请重试。")).toBeInTheDocument();
+});
+
+it("refetches and resyncs clean provider display labels when locale switches live", async () => {
+  vi.mocked(api.getAiSettings).mockImplementation(async () => ({
+    ...settings,
+    providers: settings.providers.map((provider) => {
+      if (provider.id === "zhipu") {
+        return { ...provider, enabled: true, label: getActiveLocale() === "en" ? "Zhipu AI" : "智谱" };
+      }
+      if (provider.id === "ollama") {
+        return { ...provider, label: getActiveLocale() === "en" ? "Ollama (Local)" : "Ollama（本地）" };
+      }
+      return { ...provider, enabled: false };
+    }),
+  }));
+
+  render(
+    <TestProviders locale="zh-CN">
+      <SiteLanguageMenu />
+      <AiSettingsPage />
+    </TestProviders>,
+  );
+
+  expect(await screen.findByDisplayValue("智谱")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+  expect(await screen.findByDisplayValue("Zhipu AI")).toBeInTheDocument();
+  expect(screen.queryByDisplayValue("智谱")).not.toBeInTheDocument();
+});
+
+it("does not poison en cache or form when an in-flight zh-CN save resolves after switching to en", async () => {
+  let resolvePut!: (value: typeof settings) => void;
+  let enabledState = false;
+
+  const localizedSettings = (locale: "zh-CN" | "en", enabled: boolean) => ({
+    ...settings,
+    enabled,
+    providers: settings.providers.map((provider) => {
+      if (provider.id === "zhipu") {
+        return { ...provider, enabled: true, label: locale === "en" ? "Zhipu AI" : "智谱" };
+      }
+      if (provider.id === "ollama") {
+        return { ...provider, label: locale === "en" ? "Ollama (Local)" : "Ollama（本地）" };
+      }
+      return { ...provider, enabled: false };
+    }),
+  });
+
+  vi.mocked(api.getAiSettings).mockImplementation(async () => localizedSettings(getActiveLocale(), enabledState));
+  vi.mocked(api.updateAiSettings).mockImplementation(() => new Promise((resolve) => {
+    resolvePut = (value) => {
+      enabledState = value.enabled;
+      resolve(value);
+    };
+  }));
+
+  render(
+    <TestProviders locale="zh-CN">
+      <SiteLanguageMenu />
+      <AiSettingsPage />
+    </TestProviders>,
+  );
+
+  expect(await screen.findByDisplayValue("智谱")).toBeInTheDocument();
+
+  // Trigger an in-flight PUT in zh-CN
+  fireEvent.click(screen.getByRole("switch", { name: "启用 AI 服务" }));
+  await waitFor(() => expect(api.updateAiSettings).toHaveBeenCalledTimes(1));
+
+  // Switch live to en while PUT is still pending; GET ["ai-settings", "en"] settles first
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Matching Policy" })).toBeInTheDocument());
+
+  // Now settle the in-flight zh-CN PUT with Chinese provider labels
+  resolvePut(localizedSettings("zh-CN", true));
+
+  await waitFor(() => {
+    expect(screen.getByDisplayValue("Zhipu AI")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Enable AI Service" })).toBeChecked();
+  });
+  expect(screen.queryByDisplayValue("智谱")).not.toBeInTheDocument();
 });

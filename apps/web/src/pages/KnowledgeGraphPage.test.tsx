@@ -6,6 +6,9 @@ import { useLocation } from 'react-router-dom';
 import { api } from '../api/client';
 import { articles } from '../features/content/api';
 import type { Book, BookKnowledge } from '../domain/types';
+import { getDemoBooks } from '../data/demo';
+import { getActiveLocale } from '../i18n/active-locale';
+import { SiteLanguageMenu } from '../components/SiteLanguageMenu';
 import { TestProviders } from '../test/TestProviders';
 import { KnowledgeGraphPage } from './KnowledgeGraphPage';
 
@@ -175,4 +178,27 @@ it('appends books on reaching the bottom and resets the loaded batch on search',
   fireEvent.change(screen.getByRole('textbox', {name: '搜索待分析书籍'}), {target: {value: '书籍1'}});
   expect(within(list).getAllByRole('checkbox').length).toBeLessThanOrEqual(24);
   expect(list.scrollTop).toBe(0);
+});
+
+it('localizes knowledge graph header, legend, and analysis drawer in English', async () => {
+  render(<TestProviders locale="en"><KnowledgeGraphPage /></TestProviders>);
+  expect(await screen.findByRole('heading', { name: 'Knowledge Graph' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reset View' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Analyze Books' })).toBeInTheDocument();
+  expect(await screen.findByText('Analyzed 1 / 2 books')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze Books' }));
+  expect(await screen.findByRole('button', { name: 'Start Analysis' })).toBeInTheDocument();
+});
+
+it('refetches localized catalog titles when switching locale live in the analysis drawer', async () => {
+  vi.mocked(api.listBooks).mockImplementation(async () => ({ items: [getDemoBooks(getActiveLocale())[0]] }));
+  render(<TestProviders><SiteLanguageMenu /><KnowledgeGraphPage /></TestProviders>);
+  fireEvent.click(await screen.findByRole('button', { name: '分析书籍' }));
+  expect(await screen.findByText('山川与灯火')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '切换界面语言' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'English' }));
+
+  expect(await screen.findByText('Mountains and Lanterns')).toBeInTheDocument();
+  expect(screen.queryByText('山川与灯火')).not.toBeInTheDocument();
 });

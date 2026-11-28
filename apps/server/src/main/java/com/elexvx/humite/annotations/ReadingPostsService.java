@@ -6,6 +6,7 @@ import com.elexvx.humite.catalog.BookReviewRepository.BookReview;
 import com.elexvx.humite.catalog.BookReviewService;
 import com.elexvx.humite.catalog.ReviewVisibility;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.users.UserRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
@@ -15,6 +16,8 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,17 +29,32 @@ public class ReadingPostsService {
     private final BookRepository catalog;
     private final ArticleService articleAccess;
     private final UserRepository users;
+    private final HumiteMessages messages;
 
     public ReadingPostsService(ArticlePostRepository articles, BookReviewService books, BookRepository catalog,
                                ArticleService articleAccess, UserRepository users) {
+        this(articles, books, catalog, articleAccess, users, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public ReadingPostsService(ArticlePostRepository articles, BookReviewService books, BookRepository catalog,
+                               ArticleService articleAccess, UserRepository users,
+                               ObjectProvider<HumiteMessages> messagesProvider) {
+        this(articles, books, catalog, articleAccess, users,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    ReadingPostsService(ArticlePostRepository articles, BookReviewService books, BookRepository catalog,
+                        ArticleService articleAccess, UserRepository users, HumiteMessages messages) {
         this.articles=articles; this.books=books; this.catalog=catalog; this.articleAccess=articleAccess; this.users=users;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
 
     @Transactional(readOnly=true)
     public Page mine(Kind kind, UUID sourceId, String cursor, Principal principal) {
         if (sourceId == null) return mine(kind,cursor,principal);
         actor(principal);
-        if (kind != Kind.BOOK) throw ApiException.badRequest("UNSUPPORTED_POST_FILTER","暂仅支持按书籍筛选随笔。");
+        if (kind != Kind.BOOK) throw ApiException.localizedBadRequest("UNSUPPORTED_POST_FILTER","error.posts.unsupported_filter");
         var rows=books.list(sourceId,principal);
         String label=rows.isEmpty() ? null : ownedSourceTitle(Kind.BOOK,sourceId,principal);
         var items=rows.stream().map(row -> decorate(book(row),label,true)).toList();
@@ -57,8 +75,9 @@ public class ReadingPostsService {
         var articleIds=top.stream().filter(p -> p.kind()==Kind.ARTICLE).map(Post::sourceId).distinct().toList();
         var bookTitles=catalog.references(bookIds);
         var articleTitles=articleAccess.references(articleIds,principal);
+        String unavailableLabel=messages.get("posts.source_unavailable");
         var selected=top.stream().map(post -> {
-            String title=(post.kind()==Kind.BOOK ? bookTitles : articleTitles).getOrDefault(post.sourceId(),"原文不可用");
+            String title=(post.kind()==Kind.BOOK ? bookTitles : articleTitles).getOrDefault(post.sourceId(),unavailableLabel);
             return decorate(post,title,false);
         }).toList();
         String next=sorted.size()>30 ? encode(selected.getLast()) : null;
@@ -71,7 +90,7 @@ public class ReadingPostsService {
         Post post;
         if (kind==Kind.BOOK) post=book(books.get(id,principal));
         else if (kind==Kind.ARTICLE) post=article(articles.visible(id,user.id()).orElseThrow(this::missing));
-        else throw ApiException.badRequest("POST_KIND_INVALID","请选择书籍或文章。");
+        else throw ApiException.localizedBadRequest("POST_KIND_INVALID","error.posts.kind_invalid");
         return decorate(post,post.userId().equals(user.id()) ? ownedSourceTitle(kind,post.sourceId(),principal)
                 : sourceTitle(kind,post.sourceId(),principal),true);
     }
@@ -95,35 +114,35 @@ public class ReadingPostsService {
             var saved=books.update(id,title.trim(),markdown,visibility,revision,principal);
             return decorate(book(saved),ownedSourceTitle(kind,saved.bookId(),principal),true);
         }
-        if (kind!=Kind.ARTICLE) throw ApiException.badRequest("POST_KIND_INVALID","请选择书籍或文章。");
+        if (kind!=Kind.ARTICLE) throw ApiException.localizedBadRequest("POST_KIND_INVALID","error.posts.kind_invalid");
         var existing=articles.visible(id,user.id()).filter(post -> post.userId().equals(user.id())).orElseThrow(this::missing);
         String label=ownedSourceTitle(kind,existing.sourceId(),principal);
         var saved=articles.update(id,user.id(),revision,title.trim(),markdown,visibility==null ? ReviewVisibility.PRIVATE : visibility)
-                .orElseThrow(() -> ApiException.conflict("REVISION_CONFLICT","随笔已在其他页面更新，请刷新后重试。"));
+                .orElseThrow(() -> ApiException.localizedConflict("REVISION_CONFLICT","error.posts.revision_conflict"));
         return decorate(article(saved),label,true);
     }
 
     private String sourceTitle(Kind kind, UUID id, Principal principal) {
-        if (kind==Kind.BOOK) return catalog.reference(id).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND","未找到这本书。")).title();
+        if (kind==Kind.BOOK) return catalog.reference(id).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND","error.catalog.book_not_found")).title();
         if (kind==Kind.ARTICLE) return articleAccess.reference(id,principal).title();
-        throw ApiException.badRequest("POST_KIND_INVALID","请选择书籍或文章。");
+        throw ApiException.localizedBadRequest("POST_KIND_INVALID","error.posts.kind_invalid");
     }
     private String ownedSourceTitle(Kind kind, UUID id, Principal principal) {
         try { return sourceTitle(kind,id,principal); }
         catch (ApiException unavailable) {
             if (unavailable.status().value()!=404) throw unavailable;
-            return "原文不可用";
+            return messages.get("posts.source_unavailable");
         }
     }
     private com.elexvx.humite.users.HumiteUser actor(Principal principal) {
-        if (principal==null) throw ApiException.forbidden("AUTH_REQUIRED","请先登录。");
-        return users.findByUsername(principal.getName()).orElseThrow(() -> ApiException.forbidden("AUTH_REQUIRED","请先登录。"));
+        if (principal==null) throw ApiException.localizedForbidden("AUTH_REQUIRED","error.security.auth_required");
+        return users.findByUsername(principal.getName()).orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED","error.security.auth_required"));
     }
     private void validate(String title, String markdown) {
-        if (title==null || title.isBlank() || title.length()>200) throw ApiException.badRequest("POST_TITLE_INVALID","请填写不超过 200 字的标题。");
-        if (markdown==null || markdown.isBlank() || markdown.length()>500_000) throw ApiException.badRequest("POST_BODY_INVALID","请填写不超过 500000 字的正文。");
+        if (title==null || title.isBlank() || title.length()>200) throw ApiException.localizedBadRequest("POST_TITLE_INVALID","error.posts.title_invalid");
+        if (markdown==null || markdown.isBlank() || markdown.length()>500_000) throw ApiException.localizedBadRequest("POST_BODY_INVALID","error.posts.body_invalid");
     }
-    private ApiException missing() { return ApiException.notFound("POST_NOT_FOUND","随笔不存在或无权访问。"); }
+    private ApiException missing() { return ApiException.localizedNotFound("POST_NOT_FOUND","error.posts.not_found"); }
     private Post book(BookReview row) { return new Post(row.id(),Kind.BOOK,row.bookId(),null,row.userId(),row.authorName(),row.title(),row.markdown(),null,row.visibility(),row.revision(),row.createdAt(),row.updatedAt()); }
     private Post article(ArticlePostRepository.ArticlePost row) { return new Post(row.id(),Kind.ARTICLE,row.sourceId(),null,row.userId(),row.authorName(),row.title(),row.markdown(),null,row.visibility(),row.revision(),row.createdAt(),row.updatedAt()); }
     private Post decorate(Post post,String sourceTitle,boolean body) { return new Post(post.id(),post.kind(),post.sourceId(),sourceTitle,post.userId(),post.authorName(),post.title(),body?post.markdown():null,post.markdown().substring(0,Math.min(240,post.markdown().length())),post.visibility(),post.revision(),post.createdAt(),post.updatedAt()); }
@@ -135,7 +154,7 @@ public class ReadingPostsService {
             var parts=new String(Base64.getUrlDecoder().decode(value),StandardCharsets.UTF_8).split("\\|",-1);
             if(parts.length!=2) throw new IllegalArgumentException();
             return new Cursor(OffsetDateTime.parse(parts[0]),UUID.fromString(parts[1]));
-        } catch (RuntimeException invalid) { throw ApiException.badRequest("CURSOR_INVALID","分页位置无效。"); }
+        } catch (RuntimeException invalid) { throw ApiException.localizedBadRequest("CURSOR_INVALID","error.posts.invalid_cursor"); }
     }
     private record Cursor(OffsetDateTime time,UUID id) {}
     public record Page(List<Post> items,String nextCursor) {}

@@ -23,3 +23,15 @@ it('keeps an empty real catalog empty and never requests external or executable 
     expect(mingLibraryCatalog([{...book, coverUrl}], 'http://localhost:4176')[0].coverUrl).toBe('');
   }
 });
+
+it('localizes catalog subject paths and uncategorized fallback per locale', () => {
+  const uncategorized = { ...book, id: 'uncat', subjectCodes: [] };
+  expect(mingLibraryCatalog([book, uncategorized], 'http://localhost:4176', 'en').map(item => item.category)).toEqual([
+    expect.stringContaining('Computing'),
+    'Uncategorized',
+  ]);
+  expect(mingLibraryCatalog([book, uncategorized], 'http://localhost:4176', 'zh-CN').map(item => item.category)).toEqual([
+    expect.stringContaining('计算机'),
+    '未分类',
+  ]);
+});

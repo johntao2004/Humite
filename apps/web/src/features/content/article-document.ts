@@ -1,4 +1,7 @@
 import JSZip from "jszip";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
+import type { AppLocale } from "../../i18n/types";
 import type { Article } from "./api";
 import { safeHtml } from "./import";
 
@@ -129,8 +132,8 @@ function uniqueId(document: Document, preferred: string) {
   return candidate;
 }
 
-function prepareArticleBody(article: Pick<Article, "title" | "html">) {
-  const parsed = new DOMParser().parseFromString(safeHtml(article.html), "text/html");
+function prepareArticleBody(article: Pick<Article, "title" | "html">, locale: AppLocale = getActiveLocale()) {
+  const parsed = new DOMParser().parseFromString(safeHtml(article.html, locale), "text/html");
   const body = parsed.body;
   Array.from(body.querySelectorAll("p")).forEach((paragraph, index) => {
     if (!paragraph.id) paragraph.id = uniqueId(parsed, `p-${index + 1}`);
@@ -171,35 +174,36 @@ function prepareArticleBody(article: Pick<Article, "title" | "html">) {
   return { contents, toc };
 }
 
-function articleXhtml(title: string, contents: string) {
+function articleXhtml(title: string, contents: string, locale: AppLocale) {
   return `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="${XHTML_NS}" xmlns:epub="${EPUB_NS}" lang="zh-CN" xml:lang="zh-CN">
+<html xmlns="${XHTML_NS}" xmlns:epub="${EPUB_NS}" lang="${locale}" xml:lang="${locale}">
   <head><title>${escapeXml(title)}</title><meta charset="utf-8" /><link rel="stylesheet" type="text/css" href="article.css" /></head>
   <body epub:type="bodymatter"><main>${contents}</main></body>
 </html>`;
 }
 
-function navigationXhtml(title: string, toc: Array<{ id: string; label: string }>) {
+function navigationXhtml(title: string, toc: Array<{ id: string; label: string }>, locale: AppLocale) {
   const entries = toc.map(({ id, label }) => {
     const href = `article.xhtml#${encodeURIComponent(id)}`;
     return `<li><a href="${escapeXml(href)}">${escapeXml(label)}</a></li>`;
   }).join("");
+  const tocHeading = escapeXml(translate(locale, "content.reader.epubTocHeading"));
   return `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="${XHTML_NS}" xmlns:epub="${EPUB_NS}" lang="zh-CN" xml:lang="zh-CN">
+<html xmlns="${XHTML_NS}" xmlns:epub="${EPUB_NS}" lang="${locale}" xml:lang="${locale}">
   <head><title>${escapeXml(title)}</title><meta charset="utf-8" /></head>
-  <body><nav epub:type="toc" id="toc"><h1>目录</h1><ol>${entries}</ol></nav></body>
+  <body><nav epub:type="toc" id="toc"><h1>${tocHeading}</h1><ol>${entries}</ol></nav></body>
 </html>`;
 }
 
-function packageOpf(article: Pick<Article, "id" | "title" | "author">) {
+function packageOpf(article: Pick<Article, "id" | "title" | "author">, locale: AppLocale) {
   const modified = new Date().toISOString().replace(/\.\d{3}Z$/u, "Z");
   return `<?xml version="1.0" encoding="utf-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="humite-article-id" xml:lang="zh-CN">
+<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="humite-article-id" xml:lang="${locale}">
   <metadata>
     <dc:identifier id="humite-article-id">urn:humite:article:${escapeXml(article.id)}</dc:identifier>
     <dc:title>${escapeXml(article.title)}</dc:title>
     <dc:creator>${escapeXml(article.author)}</dc:creator>
-    <dc:language>zh-CN</dc:language>
+    <dc:language>${locale}</dc:language>
     <meta property="dcterms:modified">${modified}</meta>
   </metadata>
   <manifest>
@@ -211,18 +215,21 @@ function packageOpf(article: Pick<Article, "id" | "title" | "author">) {
 </package>`;
 }
 
-export async function buildArticleEpub(article: Pick<Article, "id" | "title" | "author" | "html">): Promise<Blob> {
-  const { contents, toc } = prepareArticleBody(article);
+export async function buildArticleEpub(
+  article: Pick<Article, "id" | "title" | "author" | "html">,
+  locale: AppLocale = getActiveLocale(),
+): Promise<Blob> {
+  const { contents, toc } = prepareArticleBody(article, locale);
   const zip = new JSZip();
   zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
   zip.file("META-INF/container.xml", `<?xml version="1.0" encoding="utf-8"?>
 <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
   <rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml" /></rootfiles>
 </container>`);
-  zip.file("EPUB/package.opf", packageOpf(article));
-  zip.file("EPUB/article.xhtml", articleXhtml(article.title, contents));
+  zip.file("EPUB/package.opf", packageOpf(article, locale));
+  zip.file("EPUB/article.xhtml", articleXhtml(article.title, contents, locale));
   zip.file("EPUB/article.css", ARTICLE_CSS);
-  zip.file("EPUB/nav.xhtml", navigationXhtml(article.title, toc));
+  zip.file("EPUB/nav.xhtml", navigationXhtml(article.title, toc, locale));
   return zip.generateAsync({
     type: "blob",
     mimeType: "application/epub+zip",

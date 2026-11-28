@@ -28,3 +28,9 @@ it('creates a series on Enter and searches its canonical option after remount', 
   await waitFor(() => expect(search).toHaveBeenCalledWith('SERIES', '现代', expect.any(AbortSignal)));
   expect([...document.querySelectorAll('.ant-select-item-option-content')].map(node => node.textContent)).toContain('现代文库');
 });
+
+it('renders English series label when locale is en', () => {
+  vi.spyOn(api, 'listMetadataTerms').mockResolvedValue({ items: [] });
+  render(<TestProviders locale="en"><SeriesField value="" onChange={vi.fn()} /></TestProviders>);
+  expect(screen.getByRole('combobox', { name: 'Series' })).toBeInTheDocument();
+});

@@ -519,4 +519,31 @@ describe("BookDetailPage", () => {
     await waitFor(() => expect(screen.getByTestId("route-location")).toHaveTextContent("/library/all?q=夜航&format=PDF&sort=title"));
     expect(await screen.findByRole("heading", { name: "全部藏书" })).toBeInTheDocument();
   });
+
+  it("renders English metadata formatting, Thema paths, visibility, and tag separators when locale is en", async () => {
+    const book = demoBooks[0];
+    sessionStorage.setItem("humite-demo-session", JSON.stringify(member));
+    vi.spyOn(api, "getBook").mockResolvedValue(book);
+    vi.mocked(api.getBookMetadata).mockResolvedValue({
+      ...metadataForBook(book),
+      language: "zh,en,ru",
+      publishedDate: "2025-03",
+      tags: ["Fiction", "Classic"],
+      subjectCodes: ["FB"],
+      publiclyVisible: false,
+    });
+    render(
+      <TestProviders locale="en" initialPath={`/library/books/${book.id}`}>
+        <Routes><Route path="/library/books/:bookId" element={<BookDetailPage />} /></Routes>
+      </TestProviders>,
+    );
+    expect(await screen.findByRole("heading", { name: "Book Details", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to Library" })).toBeInTheDocument();
+    const bibliography = await screen.findByRole("region", { name: "Bibliographic Details" });
+    expect(await within(bibliography).findByText("2025-03")).toBeInTheDocument();
+    expect(within(bibliography).getByText("Chinese, English, Russian")).toBeInTheDocument();
+    expect(within(bibliography).getByText("Fiction, Classic")).toBeInTheDocument();
+    expect(within(bibliography).getByText("Library only")).toBeInTheDocument();
+    expect(within(bibliography).getByRole("link", { name: /Fiction \(F\) \/ Fiction: literary and general non-genre \(FB\)/ })).toBeInTheDocument();
+  });
 });

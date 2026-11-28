@@ -1,61 +1,127 @@
 // 临时密码与普通改密共用密码要求提示，完成后同步认证状态。
 // Temporary-password and ordinary password changes share policy feedback and refresh auth state after success.
 import { FormActions } from "../components/PageHeader";
+import { Form, Input } from "@/ui/antd";
 import { Alert } from "@/ui/feedback";
 import { Button } from "@/ui/buttons";
 import { PasswordRequirements, usePasswordPolicy, passwordRequirements } from "../auth/password-policy";
-import { Stack } from "@/ui/primitives";
-import { TextField } from "@/ui/forms";
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { AuthFrame } from "../components/AuthFrame";
+import { useI18n } from "../i18n/I18nContext";
+import type { MessageKey } from "../i18n/messages";
+
+type ChangePasswordError =
+  | { kind: "key"; key: MessageKey }
+  | { kind: "policyRules"; password: string }
+  | { kind: "raw"; message: string }
+  | null;
+
+interface ChangePasswordValues {
+  currentPassword?: string;
+  newPassword: string;
+  confirmPassword: string;
+}
 
 export function ChangePasswordPage({ embedded = false }: { embedded?: boolean }) {
+  const { locale, t } = useI18n();
   const policy = usePasswordPolicy();
   const { changePassword, user } = useAuth();
   const requiresCurrentPassword = !user?.mustChangePassword || !user.canChangePasswordWithoutCurrent;
   const navigate = useNavigate();
-  const [currentPassword, setCurrentPassword] = useState("");
+  const [formInstance] = Form.useForm<ChangePasswordValues>();
   const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [success, setSuccess] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ChangePasswordError>(null);
   const [loading, setLoading] = useState(false);
 
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submit = async (values: ChangePasswordValues) => {
+    const currentPassword = values.currentPassword ?? "";
+    const nextPassword = values.newPassword ?? "";
+    const confirmPassword = values.confirmPassword ?? "";
     setSuccess(false);
-    if (requiresCurrentPassword && !currentPassword.trim()) return setError("请输入当前密码。");
-    if (newPassword !== confirmPassword) return setError("两次输入的新密码不一致");
-    if (!policy.data || policy.isError) return setError("请先加载密码规则。");
-    const missing = passwordRequirements(policy.data,newPassword).filter(rule=>!rule.met);
-    if (missing.length) return setError(missing.map(rule=>rule.label).join("；"));
+    if (requiresCurrentPassword && !currentPassword.trim()) return setError({ kind: "key", key: "auth.changePassword.currentPasswordRequired" });
+    if (nextPassword !== confirmPassword) return setError({ kind: "key", key: "auth.changePassword.passwordMismatch" });
+    if (!policy.data || policy.isError) return setError({ kind: "key", key: "auth.changePassword.loadPolicyFirst" });
+    const missing = passwordRequirements(policy.data, nextPassword, locale).filter(rule => !rule.met);
+    if (missing.length) return setError({ kind: "policyRules", password: nextPassword });
     setLoading(true);
-    setError("");
+    setError(null);
     try {
-      await changePassword(requiresCurrentPassword ? { currentPassword, newPassword } : { newPassword });
-      if (embedded) { setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); setSuccess(true); }
-      else navigate(user?.mustChangePassword ? "/library" : "/profile", { replace: true });
+      await changePassword(requiresCurrentPassword ? { currentPassword, newPassword: nextPassword } : { newPassword: nextPassword });
+      if (embedded) {
+        formInstance.resetFields();
+        setNewPassword("");
+        setSuccess(true);
+      } else {
+        navigate(user?.mustChangePassword ? "/library" : "/profile", { replace: true });
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "密码更新失败");
+      setError(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "key", key: "auth.changePassword.failed" });
     } finally {
       setLoading(false);
     }
   };
 
+  const errorMessage = !error
+    ? ""
+    : error.kind === "raw"
+      ? error.message
+      : error.kind === "key"
+        ? t(error.key)
+        : !policy.data || policy.isError
+          ? t("auth.changePassword.loadPolicyFirst")
+          : passwordRequirements(policy.data, error.password, locale)
+              .filter(rule => !rule.met)
+              .map(rule => rule.label)
+              .join(t("auth.changePassword.listSeparator"));
+
+  const submitLabel = loading
+    ? t("common.saving")
+    : user?.mustChangePassword
+      ? t("auth.changePassword.submitAndEnter")
+      : t("auth.changePassword.submit");
+
   const form = (
-      <Stack component="form" noValidate spacing={2.5} onSubmit={submit}>
-        {requiresCurrentPassword && <TextField label={user?.mustChangePassword ? "当前临时密码" : "当前密码"} type="password" autoComplete="current-password" value={currentPassword} onChange={(event: ChangeEvent<HTMLInputElement>) => setCurrentPassword(event.target.value)} required autoFocus={!embedded} />}
-        <TextField label="新密码" type="password" autoComplete="new-password" value={newPassword} onChange={(event: ChangeEvent<HTMLInputElement>) => setNewPassword(event.target.value)} required autoFocus={!embedded && !requiresCurrentPassword} />
-        <PasswordRequirements policy={policy} value={newPassword} />
-        <TextField label="确认新密码" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event: ChangeEvent<HTMLInputElement>) => setConfirmPassword(event.target.value)} required />
-        {success && <Alert severity="success">登录密码已更新。</Alert>}
-        {error && <Alert severity="error">{error}</Alert>}
-        {embedded ? <FormActions><Button type="submit" variant="contained" disabled={loading || !policy.data || policy.isError} sx={{ width: { xs: "100%", sm: "auto" } }}>{loading ? "正在保存…" : user?.mustChangePassword ? "保存后进书库" : "保存密码"}</Button></FormActions> : <Button type="submit" variant="contained" size="large" disabled={loading || !policy.data || policy.isError} sx={{ width: { xs: "100%", sm: "auto" } }}>{loading ? "正在保存…" : user?.mustChangePassword ? "保存后进书库" : "保存密码"}</Button>}
-      </Stack>
+    <Form
+      form={formInstance}
+      layout="vertical"
+      noValidate
+      initialValues={{ currentPassword: "", newPassword: "", confirmPassword: "" }}
+      onFinish={(values) => void submit(values)}
+    >
+      {requiresCurrentPassword && (
+        <Form.Item
+          name="currentPassword"
+          label={user?.mustChangePassword ? t("auth.changePassword.currentTempPassword") : t("auth.changePassword.currentPassword")}
+          required
+        >
+          <Input.Password autoComplete="current-password" autoFocus={!embedded} />
+        </Form.Item>
+      )}
+      <Form.Item name="newPassword" label={t("auth.changePassword.newPassword")} required>
+        <Input.Password autoComplete="new-password" autoFocus={!embedded && !requiresCurrentPassword} onChange={(e) => setNewPassword(e.target.value)} />
+      </Form.Item>
+      <PasswordRequirements policy={policy} value={newPassword} />
+      <Form.Item name="confirmPassword" label={t("auth.changePassword.confirmNewPassword")} required style={{ marginTop: 16 }}>
+        <Input.Password autoComplete="new-password" />
+      </Form.Item>
+      {success && <Alert severity="success" sx={{ mb: 2 }}>{t("auth.changePassword.updated")}</Alert>}
+      {errorMessage && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage}</Alert>}
+      {embedded ? (
+        <FormActions>
+          <Button type="submit" variant="contained" disabled={loading || !policy.data || policy.isError} sx={{ width: { xs: "100%", sm: "auto" } }}>
+            {submitLabel}
+          </Button>
+        </FormActions>
+      ) : (
+        <Button type="submit" variant="contained" size="large" disabled={loading || !policy.data || policy.isError} sx={{ width: { xs: "100%", sm: "auto" } }}>
+          {submitLabel}
+        </Button>
+      )}
+    </Form>
   );
   if (embedded) return form;
-  return <AuthFrame title="修改密码">{form}</AuthFrame>;
+  return <AuthFrame title={t("auth.changePassword.title")}>{form}</AuthFrame>;
 }

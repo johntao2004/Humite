@@ -12,6 +12,7 @@ import StarterKit from "@tiptap/starter-kit";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import { Button } from "../../ui/buttons";
+import { useI18n } from "../../i18n/I18nContext";
 import { safeHtml } from "./import";
 import type { MarkdownEditorProps } from "./MarkdownEditor";
 import "./markdown-editor.css";
@@ -19,7 +20,11 @@ import "./markdown-editor.css";
 const ARTICLE_IMAGE = /^\/api\/v1\/articles\/assets\/[0-9a-f-]{36}$/iu;
 const MANAGED_IMAGE = "data-bk-markdown-image";
 
-function markdownImageExtension(mode: MarkdownEditorProps["mode"]) {
+function markdownImageExtension(
+  mode: MarkdownEditorProps["mode"],
+  imageFallback: string,
+  imageBracketFallback: string,
+) {
   return Image.extend({
     parseHTML() {
       return [
@@ -31,7 +36,7 @@ function markdownImageExtension(mode: MarkdownEditorProps["mode"]) {
       const src = String(node.attrs.src ?? "");
       const alt = String(node.attrs.alt ?? "");
       if (mode === "article" && ARTICLE_IMAGE.test(src)) return ["img", { src, alt, title: node.attrs.title ?? "" }];
-      return ["span", { [MANAGED_IMAGE]: src, contenteditable: "false", "aria-label": alt || "图片", title: node.attrs.title ?? "" }, alt || "[图片]"];
+      return ["span", { [MANAGED_IMAGE]: src, contenteditable: "false", "aria-label": alt || imageFallback, title: node.attrs.title ?? "" }, alt || imageBracketFallback];
     },
   });
 }
@@ -192,6 +197,9 @@ export function markdownLengthLimitExtension(
 }
 
 export default function MarkdownEditorImpl({ value, onChange, label, mode, disabled = false, maxLength, placeholder, autoFocus = false, onImportFiles }: MarkdownEditorProps) {
+  const { locale, t } = useI18n();
+  const imageFallback = t("content.markdown.imageFallback");
+  const imageBracketFallback = t("content.markdown.imageBracketFallback");
   const uploadInput = useRef<HTMLInputElement>(null);
   const importFilesRef = useRef<((files: File[], position?: number) => Promise<void>) | null>(null);
   const onChangeRef = useRef(onChange);
@@ -217,11 +225,11 @@ export default function MarkdownEditorImpl({ value, onChange, label, mode, disab
     TableCell,
     TaskList,
     TaskItem.configure({ nested: true }),
-    markdownImageExtension(mode),
+    markdownImageExtension(mode, imageFallback, imageBracketFallback),
     markdownTableInputExtension(),
     Markdown.configure({ markedOptions: { gfm: true } }),
     markdownLengthLimitExtension(maxLength, markdownManagerRef, inertSchemaRef),
-  ], [mode, maxLength]);
+  ], [imageBracketFallback, imageFallback, maxLength, mode]);
 
   const editor = useEditor({
     extensions,
@@ -239,7 +247,7 @@ export default function MarkdownEditorImpl({ value, onChange, label, mode, disab
         class: "bk-content-prose bk-markdown-prose bk-content-editor bk-article-markdown-preview bk-markdown-editor__surface",
         ...(placeholder ? { "data-placeholder": placeholder } : {}),
       },
-      transformPastedHTML: safeHtml,
+      transformPastedHTML: (html) => safeHtml(html, locale),
       handlePaste: (_view, event) => {
         const current = editorRef.current;
         const importer = importFilesRef.current;
@@ -320,11 +328,11 @@ export default function MarkdownEditorImpl({ value, onChange, label, mode, disab
   }, [disabled]);
   importFilesRef.current = importImages;
 
-  if (!editor) return <div className="bk-markdown-editor-loading" role="status" aria-label="正在加载编辑器" />;
+  if (!editor) return <div className="bk-markdown-editor-loading" role="status" aria-label={t("content.markdown.loadingEditor")} />;
 
-  return <section className={`bk-markdown-editor bk-markdown-editor--${mode}`} aria-label={`${label}编辑区`}>
-    {mode === "article" && onImportFiles && <Button size="small" disabled={disabled || uploading} aria-label="上传正文图片" onClick={() => uploadInput.current?.click()}>上传图片</Button>}
-    {mode === "article" && onImportFiles && <input ref={uploadInput} type="file" hidden multiple accept="image/jpeg,image/png,image/webp" aria-label="选择正文图片" disabled={disabled}
+  return <section className={`bk-markdown-editor bk-markdown-editor--${mode}`} aria-label={t("content.markdown.editorSectionAriaLabel", { label })}>
+    {mode === "article" && onImportFiles && <Button size="small" disabled={disabled || uploading} aria-label={t("content.markdown.uploadBodyImageAriaLabel")} onClick={() => uploadInput.current?.click()}>{t("content.markdown.uploadBodyImageButton")}</Button>}
+    {mode === "article" && onImportFiles && <input ref={uploadInput} type="file" hidden multiple accept="image/jpeg,image/png,image/webp" aria-label={t("content.markdown.selectBodyImageAriaLabel")} disabled={disabled}
       onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void importImages(files); }} />}
     <EditorContent editor={editor} />
   </section>;

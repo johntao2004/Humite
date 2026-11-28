@@ -121,3 +121,13 @@ it("does not upload after hashing fails and retries file checking explicitly", a
   fireEvent.click(screen.getByRole("button", { name: "开始上传" }));
   await screen.findByRole("button", { name: "编辑信息" }); expect(create).toHaveBeenCalledTimes(1);
 });
+
+it("renders English upload dialog copy when locale is en", async () => {
+  vi.spyOn(api, "listLibraryRoots").mockResolvedValue([{ id: "root", name: "Main", status: "ONLINE", canWrite: true, canStage: true, freeBytes: 2_500_000_000 } as any]);
+  vi.spyOn(api, "listBookUploads").mockResolvedValue([]);
+  render(<TestProviders locale="en"><BookUploadDialog open onClose={vi.fn()} onCompleted={vi.fn()} /></TestProviders>);
+  expect(await screen.findByRole("dialog", { name: "Upload Books" })).toBeInTheDocument();
+  expect(await screen.findByText("Book Library · 2.5 GB available")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Click or drop EPUB or PDF files" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start Upload" })).toBeEnabled();
+});

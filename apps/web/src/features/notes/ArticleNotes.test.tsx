@@ -30,4 +30,26 @@ describe("ArticleNotes grouped presentation", () => {
     expect(screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "第二条想法\n\n第一条想法")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "返回原文" })).toHaveAttribute("href", "/articles/article-1?locator=p-8%26offset%3D2");
   });
+
+  it("localizes article notes labels, export menu, and return link in English", async () => {
+    vi.spyOn(articleNotesApi, "list").mockResolvedValue([{
+      articleId: "article-1",
+      title: "Between Tides",
+      author: "",
+      annotations: [
+        { id: "note-1", type: "NOTE", quote: "Quoted text", note: "Note body", locator: "p-8", createdAt: "2026-10-22T10:00:00Z", style: "HIGHLIGHT" },
+      ],
+    }]);
+
+    render(
+      <TestProviders initialPath="/annotations/articles?articleId=article-1" locale="en">
+        <ArticleNotes userId="user-1" articleId="article-1" onOpen={vi.fn()} />
+      </TestProviders>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Between Tides" })).toBeInTheDocument();
+    expect(screen.getByText("Unknown Author · 1 notes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export Notes" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Return to Text" })).toHaveAttribute("href", "/articles/article-1?locator=p-8");
+  });
 });

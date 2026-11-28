@@ -2,6 +2,7 @@ package com.elexvx.humite.ai;
 
 import com.elexvx.humite.audit.AuditService;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.config.HumiteProperties.AiProvider;
 import com.elexvx.humite.config.HumiteProperties.AiProviderType;
@@ -15,6 +16,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,14 +30,42 @@ public class AiSettingsService {
     private final AiSettingsCrypto crypto;
     private final UserRepository users;
     private final AuditService audit;
+    private final HumiteMessages messages;
 
     public AiSettingsService(HumiteProperties properties, AiSettingsRepository repository, AiSettingsCrypto crypto,
                              UserRepository users, AuditService audit) {
+        this(properties, repository, crypto, users, audit, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public AiSettingsService(HumiteProperties properties, AiSettingsRepository repository, AiSettingsCrypto crypto,
+                             UserRepository users, AuditService audit, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(properties, repository, crypto, users, audit,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    AiSettingsService(HumiteProperties properties, AiSettingsRepository repository, AiSettingsCrypto crypto,
+                      UserRepository users, AuditService audit, HumiteMessages messages) {
         this.properties = properties;
         this.repository = repository;
         this.crypto = crypto;
         this.users = users;
         this.audit = audit;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
+    }
+
+    static String localizeProviderLabel(HumiteMessages messages, String id, String rawLabel) {
+        HumiteMessages resolver = messages != null ? messages : HumiteMessages.defaultInstance();
+        String label = rawLabel == null ? "" : rawLabel.strip();
+        return switch (id == null ? "" : id) {
+            case "zhipu" -> (label.isEmpty() || "智谱".equals(label) || "Zhipu".equalsIgnoreCase(label))
+                    ? resolver.get("ai.provider.zhipu.label") : label;
+            case "qwen" -> (label.isEmpty() || "通义千问".equals(label) || "Qwen".equalsIgnoreCase(label))
+                    ? resolver.get("ai.provider.qwen.label") : label;
+            case "ollama" -> (label.isEmpty() || "Ollama（本地）".equals(label) || "Ollama (Local)".equalsIgnoreCase(label))
+                    ? resolver.get("ai.provider.ollama.label") : label;
+            default -> label.isEmpty() ? (id == null ? "" : id) : label;
+        };
     }
 
     public HumiteProperties.Ai effective() {
@@ -42,13 +73,15 @@ public class AiSettingsService {
         AiSettingsRepository.GlobalSettings global = repository.global().orElse(null);
         Map<String, EffectiveProvider> providers = new LinkedHashMap<>();
         for (AiProvider provider : defaults.providers()) {
-            providers.put(provider.id(), new EffectiveProvider(provider.id(), provider.label(), provider.type(), provider.enabled(),
-                    provider.baseUrl(), provider.apiKey(), provider.model()));
+            providers.put(provider.id(), new EffectiveProvider(provider.id(),
+                    localizeProviderLabel(messages, provider.id(), provider.label()),
+                    provider.type(), provider.enabled(), provider.baseUrl(), provider.apiKey(), provider.model()));
         }
         for (AiSettingsRepository.ProviderSettings stored : repository.providers()) {
             String key = decrypt(stored.apiKeyCiphertext());
-            providers.put(stored.id(), new EffectiveProvider(stored.id(), stored.label(), stored.type(), stored.enabled(),
-                    stored.baseUrl(), key, stored.model()));
+            providers.put(stored.id(), new EffectiveProvider(stored.id(),
+                    localizeProviderLabel(messages, stored.id(), stored.label()),
+                    stored.type(), stored.enabled(), stored.baseUrl(), key, stored.model()));
         }
         int maxCandidates = global == null ? defaults.maxCandidates() : global.maxCandidates();
         int timeoutSeconds = global == null ? Math.toIntExact(defaults.timeout().toSeconds()) : global.timeoutSeconds();
@@ -78,9 +111,9 @@ public class AiSettingsService {
     @Transactional
     public AiSettingsView update(AiSettingsInput input, String username) {
         HumiteUser actor = users.findByUsername(username)
-                .orElseThrow(() -> ApiException.forbidden("OWNER_REQUIRED", "仅站点所有者或管理员可以修改 AI 设置。"));
+                .orElseThrow(() -> ApiException.localizedForbidden("OWNER_REQUIRED", "error.ai.settings.owner_required"));
         List<AiProviderInput> requestedProviders = input.providers() == null ? List.of() : input.providers();
-        if (requestedProviders.size() > 20) throw ApiException.badRequest("AI_PROVIDER_LIMIT", "AI 平台最多配置 20 个。");
+        if (requestedProviders.size() > 20) throw ApiException.localizedBadRequest("AI_PROVIDER_LIMIT", "error.ai.provider_limit");
         Map<String, AiProvider> existing = effective().providers().stream().collect(java.util.stream.Collectors.toMap(AiProvider::id, value -> value, (left, right) -> left, LinkedHashMap::new));
         Map<String, AiSettingsRepository.ProviderSettings> stored = repository.providers().stream()
                 .collect(java.util.stream.Collectors.toMap(AiSettingsRepository.ProviderSettings::id, value -> value, (left, right) -> left));
@@ -89,7 +122,7 @@ public class AiSettingsService {
         for (AiProviderInput requested : requestedProviders) {
             String id = clean(requested.id());
             if (id.isBlank() || id.length() > 80 || seen.put(id, true) != null) {
-                throw ApiException.badRequest("AI_PROVIDER_INVALID", "AI 平台标识必须唯一且有效。");
+                throw ApiException.localizedBadRequest("AI_PROVIDER_INVALID", "error.ai.provider_invalid_unique");
             }
             AiProvider fallback = existing.get(id);
             String label = clean(requested.label());
@@ -98,7 +131,7 @@ public class AiSettingsService {
             try {
                 type = requested.type() == null ? fallback == null ? AiProviderType.OPENAI_COMPATIBLE : fallback.type() : AiProviderType.valueOf(requested.type());
             } catch (IllegalArgumentException exception) {
-                throw ApiException.badRequest("AI_PROVIDER_TYPE_INVALID", "AI 平台类型无效。");
+                throw ApiException.localizedBadRequest("AI_PROVIDER_TYPE_INVALID", "error.ai.provider_type_invalid");
             }
             String cleanBaseUrl = bounded(requested.baseUrl(), 500);
             String requestedOrigin = normalizeBaseUrlOrigin(cleanBaseUrl);
@@ -118,7 +151,7 @@ public class AiSettingsService {
                 apiKey = requested.apiKey().strip();
             }
             if (!apiKey.isBlank() && !crypto.isConfigured()) {
-                throw ApiException.conflict("AI_SETTINGS_KEY_MISSING", "保存 AI 平台密钥前必须配置 HUMITE_AI_SETTINGS_ENCRYPTION_KEY。");
+                throw ApiException.localizedConflict("AI_SETTINGS_KEY_MISSING", "error.ai.settings_key_missing");
             }
             providers.add(new AiSettingsRepository.ProviderSettings(id, label.isBlank() ? id : label,
                     type, requested.enabled(), cleanBaseUrl, crypto.encrypt(apiKey), bounded(requested.model(), 200)));
@@ -154,7 +187,7 @@ public class AiSettingsService {
         try {
             uri = URI.create(baseUrl.strip());
         } catch (IllegalArgumentException exception) {
-            throw ApiException.badRequest("AI_BASE_URL_INVALID", "AI 平台接口地址格式无效。");
+            throw ApiException.localizedBadRequest("AI_BASE_URL_INVALID", "error.ai.base_url_invalid_format");
         }
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
@@ -163,7 +196,7 @@ public class AiSettingsService {
                 || host.isBlank()
                 || uri.getUserInfo() != null
                 || (port != -1 && (port < 1 || port > 65535))) {
-            throw ApiException.badRequest("AI_BASE_URL_INVALID", "AI 平台接口地址无效，仅支持有效的 HTTP/HTTPS 地址。");
+            throw ApiException.localizedBadRequest("AI_BASE_URL_INVALID", "error.ai.base_url_invalid_scheme");
         }
         int effectivePort = port != -1 ? port : ("https".equals(scheme) ? 443 : 80);
         return scheme + "://" + host + ":" + effectivePort;

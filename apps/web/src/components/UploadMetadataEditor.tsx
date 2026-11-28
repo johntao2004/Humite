@@ -9,9 +9,11 @@ import { Stack, Typography } from "../ui/primitives";
 import { Dialog, DialogActions, DialogContent, DialogTitle } from "../ui/overlays";
 import { api } from "../api/client";
 import type { BookUpload } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
 import { UploadReview } from "./BookUploadDialog";
 
 export function UploadMetadataEditor({ returnTo = "/library/all" }: { returnTo?: string }) {
+  const { t } = useI18n();
   const { uploadId = "" } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -70,15 +72,15 @@ export function UploadMetadataEditor({ returnTo = "/library/all" }: { returnTo?:
   return <Stack spacing={3}>
     {cancelError && <Alert severity="error">{cancelError}</Alert>}
     <Dialog open={!query.isError && upload?.status === "READY_FOR_REVIEW" && !freshUploadIds.includes(uploadId) && !noticeDismissed} onClose={() => setNoticeDismissed(true)} fullWidth maxWidth="sm">
-      <DialogTitle>完善书籍信息</DialogTitle>
-      <DialogContent><Typography>此书为草稿，尚未确认入库。请完善资料后点击“确认入库”。</Typography></DialogContent>
-      <DialogActions><Button variant="contained" onClick={() => setNoticeDismissed(true)}>继续完善</Button></DialogActions>
+      <DialogTitle>{t("metadata.edit.uploadEditor.reminderTitle")}</DialogTitle>
+      <DialogContent><Typography>{t("metadata.edit.uploadEditor.reminderBody")}</Typography></DialogContent>
+      <DialogActions><Button variant="contained" onClick={() => setNoticeDismissed(true)}>{t("metadata.edit.uploadEditor.reminderContinue")}</Button></DialogActions>
     </Dialog>
-    {query.isError ? <Alert severity="error">无法加载书籍信息。<Button onClick={() => void query.refetch()}>重试</Button></Alert>
-      : completed ? <Stack role="status" aria-label="正在打开书籍详情或下一本校对" spacing={2}><Skeleton active /></Stack>
-      : !upload || ["RECEIVING", "INSPECTING", "ENRICHING", "COMMITTING"].includes(upload.status) ? <Stack role="status" aria-label="正在准备书籍信息" spacing={2}><Skeleton active /></Stack>
-      : review ? <UploadReview key={upload.id} upload={upload} onCancel={async () => { setCancelling(true); try { await api.cancelBookUpload(uploadId); await client.invalidateQueries({ queryKey: ["book-uploads"] }); advanceQueueOrReturn(); } catch (error) { setCancelError(error instanceof Error ? error.message : "取消失败，请重试"); } finally { setCancelling(false); } }} cancelling={cancelling} onChanged={async () => { await query.refetch(); }} onCommitted={onCommitted} />
-      : <Stack spacing={1}><Alert severity="warning">{upload.errorDetail ?? "该上传已结束，无法继续编辑。"}{remaining.length > 0 && <Button onClick={advanceQueueOrReturn}>继续校对</Button>}</Alert></Stack>}
+    {query.isError ? <Alert severity="error">{t("metadata.edit.loadError")}<Button onClick={() => void query.refetch()}>{t("common.retry")}</Button></Alert>
+      : completed ? <Stack role="status" aria-label={t("metadata.edit.uploadEditor.loadingNextAriaLabel")} spacing={2}><Skeleton active /></Stack>
+      : !upload || ["RECEIVING", "INSPECTING", "ENRICHING", "COMMITTING"].includes(upload.status) ? <Stack role="status" aria-label={t("metadata.edit.uploadEditor.preparingAriaLabel")} spacing={2}><Skeleton active /></Stack>
+      : review ? <UploadReview key={upload.id} upload={upload} onCancel={async () => { setCancelling(true); try { await api.cancelBookUpload(uploadId); await client.invalidateQueries({ queryKey: ["book-uploads"] }); advanceQueueOrReturn(); } catch (error) { setCancelError(error instanceof Error ? error.message : t("metadata.edit.uploadEditor.cancelFailed")); } finally { setCancelling(false); } }} cancelling={cancelling} onChanged={async () => { await query.refetch(); }} onCommitted={onCommitted} />
+      : <Stack spacing={1}><Alert severity="warning">{upload.errorDetail ?? t("metadata.edit.uploadEditor.endedFallback")}{remaining.length > 0 && <Button onClick={advanceQueueOrReturn}>{t("metadata.edit.uploadEditor.continueNext")}</Button>}</Alert></Stack>}
 
   </Stack>;
 }

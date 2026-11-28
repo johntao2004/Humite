@@ -55,7 +55,7 @@ public class BookExcerptService {
             }
         }
         BookFile file = books.findPreferredFile(bookId)
-                .orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         List<String> bookQuotes = extractFromFile(file);
         if (!bookQuotes.isEmpty()) {
             return new ExcerptResponse(bookId, bookQuotes, "book");
@@ -74,10 +74,10 @@ public class BookExcerptService {
     public ExcerptResponse extractForPublic(UUID bookId) {
         var publicBook = display.findPublic(bookId);
         if (!publicBook.available()) {
-            throw ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件暂不可用。");
+            throw ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.reading.book_file_unavailable");
         }
         BookFile file = books.findPreferredFile(bookId)
-                .orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不存在。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.reading.book_file_not_found"));
         List<String> bookQuotes = extractFromFile(file);
         if (!bookQuotes.isEmpty()) {
             return new ExcerptResponse(bookId, bookQuotes, "book");

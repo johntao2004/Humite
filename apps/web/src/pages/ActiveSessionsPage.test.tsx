@@ -4,9 +4,14 @@ import { fireEvent,render,screen,within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TestProviders } from "../test/TestProviders";
 import { api } from "../api/client";
+import { formatDateTime } from "../i18n/format";
 import { ActiveSessionsPage } from "./ActiveSessionsPage";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+});
 
 it("lists each active session without exposing its cookie identifier",async()=>{
  sessionStorage.setItem("humite-demo-session",JSON.stringify({id:"owner",role:"OWNER",username:"owner",displayName:"站点所有者",mustChangePassword:false}));
@@ -42,4 +47,35 @@ it("paginates active sessions with default pageSize of 5", async () => {
  expect(screen.getByText("共 6 条")).toBeInTheDocument();
  fireEvent.click(screen.getByTitle("2"));
  expect(await within(table).findByText("成员 6（user6）")).toBeInTheDocument();
+});
+
+it("localizes active sessions table, timestamps, current badge, and revoke dialog in English", async () => {
+ sessionStorage.setItem("humite-demo-session", JSON.stringify({ id: "owner", role: "OWNER", username: "owner", displayName: "Owner", mustChangePassword: false }));
+ vi.spyOn(api, "activeSessions").mockResolvedValue([
+  { id: "s1", userId: "owner", username: "owner", displayName: "Owner", role: "OWNER", createdAt: "2026-10-20T00:00:00Z", lastAccessAt: "2026-10-20T00:01:00Z", expiresAt: "2026-10-21T00:00:00Z", current: true, ending: false },
+  { id: "s2", userId: "reader", username: "reader", displayName: "Alex", role: "MEMBER", createdAt: "2026-10-20T01:00:00Z", lastAccessAt: "2026-10-20T01:01:00Z", expiresAt: "2026-10-21T01:00:00Z", current: false, ending: false },
+ ]);
+ render(<TestProviders locale="en"><ActiveSessionsPage /></TestProviders>);
+
+ const table = await screen.findByRole("table", { name: "Active sessions" });
+ expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+  "User",
+  "Signed In",
+  "Last Activity",
+  "Expires",
+  "Status",
+  "Action",
+ ]);
+ expect(await within(table).findByText("Owner (owner)")).toBeInTheDocument();
+ expect(within(table).getByText("Alex (reader)")).toBeInTheDocument();
+ expect(within(table).getByText("Current session")).toBeInTheDocument();
+ expect(within(table).getAllByText("Signed in")).toHaveLength(2);
+ const expectedDate = formatDateTime("2026-10-20T00:00:00Z", "en", {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+ });
+ expect(within(table).getByText(expectedDate)).toBeInTheDocument();
+ expect(screen.getByText("2 items")).toBeInTheDocument();
+
+ fireEvent.click(within(table).getByRole("button", { name: "Sign Out User" }));
+ expect(await screen.findByRole("dialog", { name: "Sign Out All Devices" })).toBeInTheDocument();
 });

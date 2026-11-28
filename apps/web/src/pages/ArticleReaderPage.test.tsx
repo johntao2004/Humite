@@ -1,12 +1,19 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api/client";
+import { api, ApiRequestError } from "../api/client";
 import type { IndependentReaderSource } from "../components/readers/independent-reader-source";
 import { articles, type Article } from "../features/content/api";
 import { buildArticleEpub } from "../features/content/article-document";
+import { getActiveLocale, setActiveLocale } from "../i18n/active-locale";
+import { useI18n } from "../i18n/I18nContext";
 import { TestProviders } from "../test/TestProviders";
 import { ArticleReaderPage, createArticleAnnotationLocatorResolver } from "./ArticleReaderPage";
+
+function SwitchToEnglishButton() {
+  const { setLanguage } = useI18n();
+  return <button type="button" onClick={() => void setLanguage("en")}>Switch to English</button>;
+}
 
 const readerMock = vi.hoisted(() => ({ source: null as unknown }));
 vi.mock("./ReaderPage", () => ({
@@ -49,9 +56,9 @@ function ArticleRoute({ path = "/articles/article-one" }: { path?: string }) {
   );
 }
 
-function renderReader(path?: string) {
+function renderReader(path?: string, locale?: "zh-CN" | "en") {
   return render(
-    <TestProviders initialPath={path ?? "/articles/article-one"}>
+    <TestProviders initialPath={path ?? "/articles/article-one"} locale={locale}>
       <ArticleRoute path={path} />
     </TestProviders>,
   );
@@ -141,6 +148,7 @@ describe("ArticleReaderPage shared reader integration", () => {
     cleanup();
     vi.restoreAllMocks();
     sessionStorage.removeItem("humite-demo-session");
+    setActiveLocale("zh-CN");
   });
 
   it("maps stored article locators and preserves annotation style and color", async () => {
@@ -157,7 +165,7 @@ describe("ArticleReaderPage shared reader integration", () => {
       ["epubcfi(/6/4!/4/2)", "BOLD", "TEAL"],
     ]);
     expect(reading).toHaveBeenCalledWith("article-one");
-    expect(buildArticleEpub).toHaveBeenCalledWith(article);
+    expect(buildArticleEpub).toHaveBeenCalledWith(article, "zh-CN");
   });
 
   it("uses a fixed URL locator and maps it to the generated EPUB target", async () => {
@@ -648,5 +656,61 @@ describe("ArticleReaderPage shared reader integration", () => {
     act(() => source.onBack());
     await waitFor(() => expect(currentSource().error).toContain("阅读记录冲突"));
     expect(screen.queryByTestId("article-index")).not.toBeInTheDocument();
+  });
+
+  it("passes active locale en to buildArticleEpub and reader source labels", async () => {
+    renderReader("/articles/article-one", "en");
+    await waitFor(() => expect(readerMock.source).not.toBeNull());
+    expect(buildArticleEpub).toHaveBeenCalledWith(article, "en");
+    expect(currentSource().label).toBe("Article");
+    expect(currentSource().backLabel).toBe("Back to Articles");
+  });
+
+  it("does not re-fetch article or reading state on live locale switch and updates warning/labels", async () => {
+    reading.mockResolvedValueOnce({ state: "{invalid", revision: 3 });
+    render(
+      <TestProviders initialPath="/articles/article-one" locale="zh-CN">
+        <SwitchToEnglishButton />
+        <ArticleRoute path="/articles/article-one" />
+      </TestProviders>,
+    );
+    await waitFor(() => expect(readerMock.source).not.toBeNull());
+    expect(articles.get).toHaveBeenCalledTimes(1);
+    expect(reading).toHaveBeenCalledTimes(1);
+    expect(currentSource().label).toBe("文章");
+    expect(currentSource().error).toContain("暂不能保存");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to English" }));
+
+    await waitFor(() => expect(currentSource().label).toBe("Article"));
+    expect(articles.get).toHaveBeenCalledTimes(1);
+    expect(reading).toHaveBeenCalledTimes(1);
+    expect(currentSource().error).toContain("Unable to parse this article reading record");
+  });
+
+  it("refetches localized article load errors on live locale switch", async () => {
+    vi.mocked(articles.get).mockImplementation(async () => {
+      throw new ApiRequestError(
+        getActiveLocale() === "en" ? "Article not found." : "文章不存在。",
+        404,
+        "ARTICLE_NOT_FOUND",
+      );
+    });
+
+    render(
+      <TestProviders initialPath="/articles/missing-article" locale="zh-CN">
+        <SwitchToEnglishButton />
+        <ArticleRoute path="/articles/missing-article" />
+      </TestProviders>,
+    );
+
+    expect(await screen.findByText(/文章不存在。/)).toBeInTheDocument();
+    expect(articles.get).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to English" }));
+
+    expect(await screen.findByText(/Article not found\./)).toBeInTheDocument();
+    expect(screen.queryByText(/文章不存在/)).not.toBeInTheDocument();
+    expect(articles.get).toHaveBeenCalledTimes(2);
   });
 });

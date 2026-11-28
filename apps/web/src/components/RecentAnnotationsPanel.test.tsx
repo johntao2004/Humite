@@ -1,5 +1,5 @@
-// 覆盖三条私人回顾、真实时间排序、原文定位、空状态与匿名门禁。
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+// 覆盖单条私人回顾、真实时间排序、原文定位、无“返回原文”标签、空状态与匿名门禁。
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useLocation } from "react-router-dom";
 import { afterEach, beforeEach, vi } from "vitest";
 import { api } from "../api/client";
@@ -27,27 +27,41 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
 
-it("reviews the latest three substantive notes/highlights by actual update time", async () => {
+it("reviews only the single latest substantive note/highlight by actual update time without a return-to-text label", async () => {
   render(<TestProviders><RecentAnnotationsPanel embedded /></TestProviders>);
   expect(await screen.findByRole("heading", {name: "批注回顾"})).toBeInTheDocument();
-  const list = await screen.findByRole("list", {name: "批注回顾记录"});
-  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-  expect(within(list).getAllByRole("heading", {level: 3}).map(el => el.textContent)).toEqual(["山川与灯火", "清晨札记", "夜航记"]);
+  expect(await screen.findByRole("article", {name: "《山川与灯火》的批注"})).toBeInTheDocument();
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getAllByRole("heading", {level: 3}).map(el => el.textContent)).toEqual(["山川与灯火"]);
   expect(screen.getByText("河面先暗了一层。")).toBeInTheDocument();
   expect(screen.getByText("笔记：记住这层暮色。")).toBeInTheDocument();
-  expect(screen.getByText("笔记：只有笔记也保留。")).toBeInTheDocument();
-  expect(screen.getByText("灯塔在海雾里亮起。")).toBeInTheDocument();
-  for (const text of ["较早的书", "书签不应出现", "空记录不应出现"]) expect(screen.queryByText(text)).not.toBeInTheDocument();
+  expect(screen.queryByText("返回原文")).not.toBeInTheDocument();
+  for (const text of ["清晨札记", "只有笔记也保留。", "夜航记", "灯塔在海雾里亮起。", "较早的书", "书签不应出现", "空记录不应出现"]) {
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  }
   expect(api.listAnnotations).toHaveBeenCalledWith();
 });
 
+it("renders a note-only annotation cleanly when it is the latest substantive annotation", async () => {
+  vi.mocked(api.listAnnotations).mockResolvedValue([recent[5]]);
+  render(<TestProviders><RecentAnnotationsPanel embedded /></TestProviders>);
+  expect(await screen.findByText("笔记：只有笔记也保留。")).toBeInTheDocument();
+  expect(screen.getByRole("heading", {level: 3, name: "清晨札记"})).toBeInTheDocument();
+  expect(screen.queryByText("返回原文")).not.toBeInTheDocument();
+});
+
 it("returns to exact EPUB and PDF annotation locations including reserved URL characters", async () => {
-  render(<TestProviders><RecentAnnotationsPanel /><RouteProbe /></TestProviders>);
+  const epubView = render(<TestProviders><RecentAnnotationsPanel /><RouteProbe /></TestProviders>);
   const epub = await screen.findByRole("link", {name: "返回《山川与灯火》原文"});
   const epubTarget = new URL(epub.getAttribute("href")!, "http://localhost");
   expect(epubTarget.pathname).toBe("/reader/book-1");
   expect(epubTarget.searchParams.get("locator")).toBe(recent[2].locator);
-  const pdf = screen.getByRole("link", {name: "返回《夜航记》原文"});
+  expect(screen.queryByText("返回原文")).not.toBeInTheDocument();
+  epubView.unmount();
+
+  vi.mocked(api.listAnnotations).mockResolvedValue([recent[4]]);
+  render(<TestProviders><RecentAnnotationsPanel /><RouteProbe /></TestProviders>);
+  const pdf = await screen.findByRole("link", {name: "返回《夜航记》原文"});
   const pdfTarget = new URL(pdf.getAttribute("href")!, "http://localhost");
   expect(pdfTarget.pathname).toBe("/reader/book-2");
   expect(pdfTarget.searchParams.get("locator")).toBe("pdf:page=7&offset=4");
@@ -96,4 +110,17 @@ it("does not request private annotations when the user is signed out", async () 
   render(<TestProviders><RecentAnnotationsPanel /></TestProviders>);
   await waitFor(() => expect(screen.queryByRole("heading", {name: "批注回顾"})).not.toBeInTheDocument());
   expect(api.listAnnotations).not.toHaveBeenCalled();
+});
+
+it("renders English annotation review items, missing locator, and empty state when locale is en", async () => {
+  vi.mocked(api.listAnnotations).mockResolvedValueOnce([{ ...recent[2], locator: undefined }]).mockResolvedValueOnce([]);
+  const view = render(<TestProviders locale="en"><RecentAnnotationsPanel embedded /></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "Annotation Review" })).toBeInTheDocument();
+  expect(await screen.findByText("Note: 记住这层暮色。")).toBeInTheDocument();
+  expect(screen.getByText("Position unavailable")).toBeInTheDocument();
+  expect(screen.queryByText("Return to text")).not.toBeInTheDocument();
+
+  view.unmount();
+  render(<TestProviders locale="en"><RecentAnnotationsPanel embedded /></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "No annotations yet" })).toBeInTheDocument();
 });

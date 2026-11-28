@@ -29,3 +29,26 @@ it("shows the username as text, copies only the read-only password and closes wi
     else Reflect.deleteProperty(navigator, "clipboard");
   }
 });
+
+it("localizes CredentialsDialog labels and clipboard fallback notice in English", async () => {
+  const onClose = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  try {
+    render(
+      <TestProviders locale="en">
+        <CredentialsDialog value={{ username: "reader-en", temporaryPassword: "Temp-Password-1" }} onClose={onClose} />
+      </TestProviders>,
+    );
+    expect(screen.getByRole("dialog", { name: "Shown Once Only" })).toBeInTheDocument();
+    expect(screen.getByText("This temporary password will not be shown again. Share it with the user through a trusted channel.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Temporary Password" })).toHaveAttribute("readonly");
+    fireEvent.click(screen.getByRole("button", { name: "Copy temporary password" }));
+    expect(await screen.findByText("Clipboard copy is unavailable in this browser. Please select and copy the temporary password manually.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});

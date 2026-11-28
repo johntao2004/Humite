@@ -8,11 +8,13 @@ import { AuthProvider, RequireAuth, useAuth } from './AuthContext';
 import { SetupGate } from './SetupGate';
 import { setupStatusQueryKey } from './setup-status';
 import { api } from '../api/client';
-vi.mock('../api/client', () => ({ api: { isDemo: false, getSession: vi.fn(), getSetupStatus: vi.fn(), login: vi.fn(), replayReadingProgress: vi.fn().mockResolvedValue(undefined), sessionStatus: vi.fn().mockImplementation(async()=>({expiresAt:Date.now()+86400000,serverTime:Date.now(),revocationRequested:false})), logout: vi.fn().mockResolvedValue(undefined) } }));
-const user = { id: 'owner', username: 'owner', displayName: 'Owner', role: 'OWNER' as const, mustChangePassword: false };
+vi.mock('../api/client', () => ({ api: { isDemo: false, getSession: vi.fn(), getSetupStatus: vi.fn(), login: vi.fn(), verifyLoginTwoFactor: vi.fn(), replayReadingProgress: vi.fn().mockResolvedValue(undefined), sessionStatus: vi.fn().mockImplementation(async()=>({expiresAt:Date.now()+86400000,serverTime:Date.now(),revocationRequested:false})), logout: vi.fn().mockResolvedValue(undefined) } }));
+const user = { id: 'owner', username: 'owner', displayName: 'Owner', role: 'OWNER' as const, mustChangePassword: false, preferredLanguage: null };
 function Probe() {
   const auth = useAuth();
   return <><button onClick={() => void auth.login('owner', 'test')}>测试登录</button>
+    <button onClick={() => void auth.verifyLoginTwoFactor('123456', false)}>完成二次验证</button>
+    <button onClick={() => auth.completeTwoFactorLogin(user)}>完成绑定登录</button>
     <RequireAuth><p>私有书库</p></RequireAuth></>;
 }
 function mount(client = new QueryClient()) { return render(<QueryClientProvider client={client}><MemoryRouter><AuthProvider><Probe /></AuthProvider></MemoryRouter></QueryClientProvider>); }
@@ -22,7 +24,7 @@ function mountSetupFlow(client = new QueryClient()) {
     <Route path="/setup" element={<p>初始化</p>} />
   </Routes></SetupGate></AuthProvider></MemoryRouter></QueryClientProvider>);
 }
-beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); });
+beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); localStorage.clear(); });
 it('offers retry after session transport failure without mounting private content', async () => {
   vi.mocked(api.getSession).mockRejectedValueOnce(new Error('书库服务暂时不可用')).mockResolvedValueOnce(user);
   mount();
@@ -96,4 +98,69 @@ it('leaves the first-login password route when the session refresh reports a com
   fireEvent(window, new Event('focus'));
   expect(await screen.findByText('已进入书库')).toBeInTheDocument();
   expect(screen.queryByText('首次改密')).not.toBeInTheDocument();
+});
+
+it('updates session failure message reactively when site locale changes live inside I18nProvider', async () => {
+  const { I18nProvider, useI18n } = await import('../i18n/I18nContext');
+  vi.mocked(api.getSession).mockRejectedValue(new TypeError(''));
+  function SwitchLocaleButton() {
+    const { setGuestLocale } = useI18n();
+    return <button type="button" onClick={() => setGuestLocale('en')}>Switch to EN</button>;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <AuthProvider>
+          <I18nProvider browserLanguagesOverride={['zh-CN']}>
+            <SwitchLocaleButton />
+            <RequireAuth><p>Private</p></RequireAuth>
+          </I18nProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(/暂时无法连接书库服务/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to EN' }));
+  expect(await screen.findByText(/Temporarily unable to connect to the library service/)).toBeInTheDocument();
+});
+
+it('keeps user null during pending 2FA challenge and prevents late bootstrap overwrites on verify or completeTwoFactorLogin', async () => {
+  let resolveLateBootstrap!: (value: null) => void;
+  vi.mocked(api.getSession).mockReturnValue(new Promise(r => { resolveLateBootstrap = r; }));
+  vi.mocked(api.login).mockResolvedValue({ requiresTwoFactor: true, bound: true, enrollmentRequired: false });
+  vi.mocked(api.verifyLoginTwoFactor).mockResolvedValue(user);
+
+  const client = new QueryClient();
+  client.setQueryData(['books', 'private'], [{ id: 'stale-book' }]);
+  mount(client);
+
+  fireEvent.click(screen.getByRole('button', { name: '测试登录' }));
+  await waitFor(() => expect(api.login).toHaveBeenCalled());
+  expect(screen.queryByText('私有书库')).not.toBeInTheDocument();
+  expect(sessionStorage.getItem('humite-demo-session')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '完成二次验证' }));
+  await screen.findByText('私有书库');
+  expect(client.getQueryData(['books', 'private'])).toBeUndefined();
+
+  await act(async () => resolveLateBootstrap(null));
+  expect(screen.getByText('私有书库')).toBeInTheDocument();
+});
+
+it('completes enrollment login via completeTwoFactorLogin and blocks late bootstrap overwrites', async () => {
+  let resolveLateBootstrap!: (value: null) => void;
+  vi.mocked(api.getSession).mockReturnValue(new Promise(r => { resolveLateBootstrap = r; }));
+  vi.mocked(api.login).mockResolvedValue({ requiresTwoFactor: true, bound: false, enrollmentRequired: true });
+
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: '测试登录' }));
+  await waitFor(() => expect(api.login).toHaveBeenCalled());
+  expect(screen.queryByText('私有书库')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '完成绑定登录' }));
+  await screen.findByText('私有书库');
+
+  await act(async () => resolveLateBootstrap(null));
+  expect(screen.getByText('私有书库')).toBeInTheDocument();
 });

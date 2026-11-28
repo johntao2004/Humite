@@ -255,7 +255,7 @@ public class AnnotationRepository {
                 if (parts.length != 2) throw new IllegalArgumentException();
                 return new AnnotationBookCursor(OffsetDateTime.parse(parts[0]), UUID.fromString(parts[1]));
             } catch (RuntimeException exception) {
-                throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "分页游标无效。");
+                throw ApiException.localizedBadRequest("INVALID_CURSOR", "error.catalog.invalid_cursor");
             }
         }
     }

@@ -34,7 +34,7 @@ public class PublicBookMetadataService {
 
     public PublicMetadata metadata(UUID bookId) {
         var publicBook = display.findPublic(bookId);
-        var value = metadata.find(bookId).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        var value = metadata.find(bookId).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         var publicSources = new LinkedHashMap<String, String>();
         value.sources().forEach((field, origin) -> {
             if (field != null && origin != null && SOURCE_FIELDS.contains(field) && SOURCE_VALUES.contains(origin)) {
@@ -49,7 +49,7 @@ public class PublicBookMetadataService {
 
     public BookBibliographyReader.Source bibliography(UUID bookId) throws Exception {
         display.findPublic(bookId);
-        var file = books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不可用。"));
+        var file = books.findPreferredFile(bookId).orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.catalog.book_file_unavailable"));
         // The shared gateway enforces managed roots, read leases and before/after fingerprints.
         return source.bibliography(file);
     }

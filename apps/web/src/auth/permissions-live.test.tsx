@@ -4,7 +4,10 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { request } from "../api/client";
+import { ApiRequestError } from "../api/errors";
+import { getActiveLocale } from "../i18n/active-locale";
 import { HumiteThemeProvider } from "../theme/HumiteThemeProvider";
+import { I18nProvider } from "../i18n/I18nContext";
 import { PermissionBoundary, usePermissions } from "./permissions";
 vi.mock("./AuthContext", () => ({ useAuth: () => ({ user: { id: "admin", username: "admin", role: "ADMIN" }, ready: true }) }));
 vi.mock("../api/client", () => ({ api: { isDemo: false }, request: vi.fn() }));
@@ -73,4 +76,99 @@ it("deduplicates effective permission requests across controls and the route gua
   function Control() { const access = usePermissions(); return <span>{String(access.can("articles.view"))}</span>; }
   setup(<><Control /><Control /></>);
   expect(await screen.findAllByText("true")).toHaveLength(2); expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("renders PermissionBoundary failure and retry actions in English when locale is en", async () => {
+  vi.mocked(request).mockRejectedValue(new Error("Service unavailable"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/articles"]}>
+        <I18nProvider forcedLocale="en">
+          <HumiteThemeProvider>
+            <PermissionBoundary><p>Private</p></PermissionBoundary>
+          </HumiteThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Unable to verify permissions")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+});
+
+it("refetches PermissionBoundary error detail on live locale switch without unmounting ready children", async () => {
+  vi.mocked(request).mockImplementation(async () => {
+    throw new ApiRequestError(
+      getActiveLocale() === "en" ? "Permission service unavailable." : "权限服务不可用。",
+      503,
+      "PERMISSION_UNAVAILABLE",
+    );
+  });
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const errorView = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/articles"]}>
+        <I18nProvider forcedLocale="zh-CN">
+          <HumiteThemeProvider>
+            <PermissionBoundary><p>Private</p></PermissionBoundary>
+          </HumiteThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(/权限服务不可用。/)).toBeInTheDocument();
+
+  errorView.rerender(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/articles"]}>
+        <I18nProvider forcedLocale="en">
+          <HumiteThemeProvider>
+            <PermissionBoundary><p>Private</p></PermissionBoundary>
+          </HumiteThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(/Permission service unavailable\./)).toBeInTheDocument();
+  expect(screen.getByText("Unable to verify permissions")).toBeInTheDocument();
+  expect(screen.queryByText(/权限服务不可用/)).not.toBeInTheDocument();
+  errorView.unmount();
+
+  // Ready children must stay mounted across live locale switch
+  const unmounted = vi.fn();
+  function StableChild() {
+    useEffect(() => () => unmounted(), []);
+    return <p>Mounted Content</p>;
+  }
+  const okClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(request).mockResolvedValue({ role: "ADMIN", revision: 0, grants: ["articles.view"] });
+  const okView = render(
+    <QueryClientProvider client={okClient}>
+      <MemoryRouter initialEntries={["/articles"]}>
+        <I18nProvider forcedLocale="zh-CN">
+          <HumiteThemeProvider>
+            <PermissionBoundary><StableChild /></PermissionBoundary>
+          </HumiteThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Mounted Content")).toBeInTheDocument();
+
+  okView.rerender(
+    <QueryClientProvider client={okClient}>
+      <MemoryRouter initialEntries={["/articles"]}>
+        <I18nProvider forcedLocale="en">
+          <HumiteThemeProvider>
+            <PermissionBoundary><StableChild /></PermissionBoundary>
+          </HumiteThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("Mounted Content")).toBeInTheDocument();
+  expect(unmounted).not.toHaveBeenCalled();
 });

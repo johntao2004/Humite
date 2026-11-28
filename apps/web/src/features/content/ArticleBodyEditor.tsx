@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/I18nContext";
 import { MarkdownEditor } from "./MarkdownEditor";
 
 export function ArticleBodyEditor({ markdown, onChange, disabled, onImportImages }: {
@@ -6,9 +7,10 @@ export function ArticleBodyEditor({ markdown, onChange, disabled, onImportImages
   disabled: boolean;
   onImportImages: (files: File[]) => Promise<string | undefined>;
 }) {
-  return <section aria-label="正文编辑器" className="bk-article-body-editor bk-content-stack">
-    <span className="bk-field-label">正文</span>
-    <MarkdownEditor value={markdown} onChange={onChange} label="文章正文" mode="article" disabled={disabled} onImportFiles={onImportImages} />
-    <span className="bk-field-helper">可直接编辑正文，支持上传、粘贴或拖入图片。JPEG、PNG、WebP，每张不超过 5 MB。</span>
+  const { t } = useI18n();
+  return <section aria-label={t("content.body.sectionAriaLabel")} className="bk-article-body-editor bk-content-stack">
+    <span className="bk-field-label">{t("content.body.label")}</span>
+    <MarkdownEditor value={markdown} onChange={onChange} label={t("content.body.editorLabel")} mode="article" disabled={disabled} onImportFiles={onImportImages} />
+    <span className="bk-field-helper">{t("content.body.helper")}</span>
   </section>;
 }

@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SiteLanguageMenu } from "../../components/SiteLanguageMenu";
+import { getActiveLocale } from "../../i18n/active-locale";
 import { TestProviders } from "../../test/TestProviders";
 import { BookReviewsPanel } from "./BookReviewsPanel";
 import { readingPosts, type ReadingPost } from "../notes/posts-api";
@@ -136,5 +138,30 @@ describe("BookReviewsPanel", () => {
       markdown: "冲突内容",
       visibility: "PRIVATE",
     })).rejects.toThrow("随笔已在其他页面更新");
+  });
+
+  it("localizes book reviews panel and fallback source title in English", async () => {
+    vi.mocked(readingPosts.listBySource).mockResolvedValue({ items: [saved], nextCursor: null });
+    render(<TestProviders locale="en"><BookReviewsPanel bookId="book-1" /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "Posts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Write Post" })).toBeInTheDocument();
+    expect(await screen.findByText("Only Me")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Write Post" }));
+    expect(await screen.findByText("Source: Book · Book")).toBeInTheDocument();
+  });
+
+  it("isolates review queries by locale on live language switch", async () => {
+    vi.mocked(readingPosts.listBySource).mockImplementation(async () => ({
+      items: [{ ...saved, title: getActiveLocale() === "en" ? "Localized EN Review" : "本地化中文随笔" }],
+      nextCursor: null,
+    }));
+    render(<TestProviders><SiteLanguageMenu /><BookReviewsPanel bookId="book-1" /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "本地化中文随笔" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    expect(await screen.findByRole("heading", { name: "Localized EN Review" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "本地化中文随笔" })).not.toBeInTheDocument();
   });
 });

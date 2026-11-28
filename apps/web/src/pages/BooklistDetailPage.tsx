@@ -29,9 +29,11 @@ import { bookGridSx } from "../components/bookGrid";
 import { PageBackAction, PageContainer, PageTitle } from "../components/PageHeader";
 import type { BooklistDetail, BrowseBook } from "../domain/types";
 import { useInfiniteScrollTrigger } from "../hooks/useInfiniteScrollTrigger";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 
 export function BooklistDetailPage() {
+  const { t, locale } = useI18n();
   const { booklistId = "" } = useParams();
   const { user, ready } = useAuth();
   const { can } = usePermissions();
@@ -48,9 +50,9 @@ export function BooklistDetailPage() {
   const deferredQuery = useDeferredValue(query);
   const format = params.get("format") ?? "ALL";
   const audienceKey = user?.id ?? "anonymous";
-  const detailQuery = useQuery({ queryKey: ["booklist", booklistId, audienceKey], queryFn: () => api.getBooklist(booklistId), enabled: ready && Boolean(booklistId) });
+  const detailQuery = useQuery({ queryKey: ["booklist", booklistId, audienceKey, locale], queryFn: () => api.getBooklist(booklistId), enabled: ready && Boolean(booklistId) });
   const booksQuery = useInfiniteQuery({
-    queryKey: ["booklist-books", booklistId, audienceKey, deferredQuery, format],
+    queryKey: ["booklist-books", booklistId, audienceKey, deferredQuery, format, locale],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => api.listBooklistBooks({
       id: booklistId,
@@ -70,7 +72,11 @@ export function BooklistDetailPage() {
   const { triggerRef, supported } = useInfiniteScrollTrigger({ enabled: Boolean(booksQuery.hasNextPage && !booksQuery.isFetchingNextPage), onLoadMore: loadNextPage });
 
   const updateDetail = (detail: BooklistDetail, message: string) => {
-    queryClient.setQueryData(["booklist", booklistId, audienceKey], detail);
+    queryClient.setQueryData(["booklist", booklistId, audienceKey, locale], detail);
+    queryClient.removeQueries({
+      queryKey: ["booklist", booklistId, audienceKey],
+      predicate: (item) => item.queryKey[3] !== locale,
+    });
     setNotice(message);
     void queryClient.invalidateQueries({ queryKey: ["booklists"] });
     void queryClient.invalidateQueries({ queryKey: ["booklist-books", booklistId] });
@@ -83,64 +89,66 @@ export function BooklistDetailPage() {
     setParams(next, { replace: true });
   };
 
-  if (detailQuery.isPending) return <PageContainer><PageBackAction to={returnTo}>返回书单</PageBackAction><Stack sx={{ alignItems: "center", py: `${tokens.spacing[20]}px` }}><CircularProgress /></Stack></PageContainer>;
-  if (detailQuery.isError || !detailQuery.data) return <RequestErrorPage error={detailQuery.error} retrying={detailQuery.isFetching} onRetry={() => void detailQuery.refetch()} back={<PageBackAction to={returnTo}>返回书单</PageBackAction>} />;
+  if (detailQuery.isPending) return <PageContainer><PageBackAction to={returnTo}>{t("catalog.booklists.backToBooklists")}</PageBackAction><Stack sx={{ alignItems: "center", py: `${tokens.spacing[20]}px` }}><CircularProgress /></Stack></PageContainer>;
+  if (detailQuery.isError || !detailQuery.data) return <RequestErrorPage error={detailQuery.error} retrying={detailQuery.isFetching} onRetry={() => void detailQuery.refetch()} back={<PageBackAction to={returnTo}>{t("catalog.booklists.backToBooklists")}</PageBackAction>} />;
   const booklist = detailQuery.data;
   const coverColumnMaxWidth = tokens.spacing[24] * 3;
+  const ownerLabel = booklist.ownerDisplayName
+    ? t("catalog.booklists.ownerCreatedBy", { name: booklist.ownerDisplayName })
+    : t("catalog.booklists.ownerShared");
 
   return (
     <PageContainer>
       <Stack direction="row" sx={{ alignItems: "center", gap: "12px", mb: `${tokens.spacing[5]}px`, minWidth: 0 }}>
-        <PageBackAction inline to={returnTo}>返回书单</PageBackAction>
+        <PageBackAction inline to={returnTo}>{t("catalog.booklists.backToBooklists")}</PageBackAction>
         <Breadcrumbs sx={{ mb: 0, minWidth: 0 }}>
-          <UiLink component={Link} to={returnTo} underline="hover" color="inherit">书单</UiLink>
+          <UiLink component={Link} to={returnTo} underline="hover" color="inherit">{t("catalog.booklists.breadcrumbRoot")}</UiLink>
           <Typography color="text.primary">{booklist.title}</Typography>
         </Breadcrumbs>
       </Stack>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: `minmax(${tokens.layout.bookCardMinWidth}px, ${coverColumnMaxWidth}px) minmax(0, 1fr)` }, gap: { xs: `${tokens.spacing[6]}px`, md: `${tokens.spacing[10]}px` }, alignItems: "stretch", mb: `${tokens.spacing[10]}px` }}>
-        <CoverMosaic books={booklist.previewBooks} label={`${booklist.title}书单封面`} />
+        <CoverMosaic books={booklist.previewBooks} label={t("catalog.booklists.coverAriaLabel", { title: booklist.title })} />
         <Stack sx={{ justifyContent: "center", alignItems: "flex-start", gap: `${tokens.spacing[4]}px`, py: { sm: `${tokens.spacing[6]}px` } }}>
           <Stack direction="row" sx={{ flexWrap: "wrap", gap: `${tokens.spacing[2]}px`, alignItems: "center" }}>
-            <Typography variant="overline" color="primary.main">BOOKLIST</Typography>
             <VisibilityChip visibility={booklist.visibility} />
           </Stack>
           <PageTitle>{booklist.title}</PageTitle>
-          <Typography color="text.secondary" sx={{ maxWidth: 720 }}>{booklist.description || "创建者还没有写下这份书单的说明。"}</Typography>
-          <Typography variant="body2" color="text.secondary">{booklist.ownerDisplayName ? `由 ${booklist.ownerDisplayName} 创建` : "共享书单"} · {booklist.bookCount} 本</Typography>
+          <Typography color="text.secondary" sx={{ maxWidth: 720 }}>{booklist.description || t("catalog.booklists.emptyDescription")}</Typography>
+          <Typography variant="body2" color="text.secondary">{t("catalog.booklists.metaSummary", { owner: ownerLabel, count: booklist.bookCount })}</Typography>
           {(booklist.editable && can("booklists.edit")) ? (
             <Stack direction={{ xs: "column", sm: "row" }} sx={{ width: { xs: "100%", sm: "auto" }, gap: `${tokens.spacing[3]}px`, mt: `${tokens.spacing[2]}px` }}>
-              <Button variant="contained" onClick={() => setOrganizerOpen(true)}>整理书单</Button>
-              <Button variant="outlined" onClick={() => setEditOpen(true)}>编辑书单</Button>
+              <Button variant="contained" onClick={() => setOrganizerOpen(true)}>{t("catalog.booklists.organizeButton")}</Button>
+              <Button variant="outlined" onClick={() => setEditOpen(true)}>{t("catalog.booklists.editButton")}</Button>
             </Stack>
           ) : null}
         </Stack>
       </Box>
-      {booklist.hiddenPublicBookCount > 0 ? <Alert severity="warning" sx={{ mb: `${tokens.spacing[6]}px` }}>有 {booklist.hiddenPublicBookCount} 本书已不在公共书目池，匿名访客不会看到它们。请整理书单或调整可见范围。</Alert> : null}
+      {booklist.hiddenPublicBookCount > 0 ? <Alert severity="warning" sx={{ mb: `${tokens.spacing[6]}px` }}>{t("catalog.booklists.hiddenPublicWarning", { count: booklist.hiddenPublicBookCount })}</Alert> : null}
       <Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", alignItems: { xs: "stretch", sm: "center" }, gap: `${tokens.spacing[3]}px`, mb: `${tokens.spacing[4]}px` }}>
-        <Typography variant="h4" component="h2">书单内容</Typography>
+        <Typography variant="h4" component="h2">{t("catalog.booklists.contentHeading")}</Typography>
         <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: `${tokens.spacing[3]}px` }}>
           <FormControl sx={{ minWidth: tokens.spacing[24] + tokens.spacing[8] }}>
-            <Select label="格式" value={format} onChange={(event: { target: { value: string } }) => updateParam("format", event.target.value, "ALL")}>
-              <MenuItem value="ALL">全部格式</MenuItem><MenuItem value="EPUB">EPUB</MenuItem><MenuItem value="PDF">PDF</MenuItem>
+            <Select label={t("catalog.filters.formatLabel")} value={format} onChange={(event: { target: { value: string } }) => updateParam("format", event.target.value, "ALL")}>
+              <MenuItem value="ALL">{t("catalog.filters.formatAll")}</MenuItem><MenuItem value="EPUB">EPUB</MenuItem><MenuItem value="PDF">PDF</MenuItem>
             </Select>
           </FormControl>
         </Stack>
       </Stack>
       {booksQuery.isPending ? (
-        <BookGridSkeleton label="正在加载书单内容" />
+        <BookGridSkeleton label={t("catalog.booklists.loadingContentLabel")} />
       ) : booksQuery.isError && !booksQuery.data ? (
-        <Alert severity="error" action={<Button color="inherit" onClick={() => void booksQuery.refetch()}>重试</Button>}>书单内容暂时无法读取。</Alert>
+        <Alert severity="error" action={<Button color="inherit" onClick={() => void booksQuery.refetch()}>{t("common.retry")}</Button>}>{t("catalog.booklists.contentLoadError")}</Alert>
       ) : books.length ? (
         <Box sx={bookGridSx}>
           {books.map((book) => <BrowseBookCard key={book.id} book={book} onAdd={user ? setAddBook : undefined} />)}
         </Box>
       ) : (
-        <BookCatalogEmptyState title={query || format !== "ALL" ? "未找到匹配的书籍" : "书单中暂无书籍"}
-          action={(booklist.editable && can("booklists.edit")) && !query && format === "ALL" ? <Button variant="contained" onClick={() => setOrganizerOpen(true)}>整理书单</Button> : undefined}
+        <BookCatalogEmptyState title={query || format !== "ALL" ? t("catalog.booklists.emptyFiltered") : t("catalog.booklists.emptyBooks")}
+          action={(booklist.editable && can("booklists.edit")) && !query && format === "ALL" ? <Button variant="contained" onClick={() => setOrganizerOpen(true)}>{t("catalog.booklists.organizeButton")}</Button> : undefined}
         />
       )}
-      {booksQuery.hasNextPage && !booksQuery.isFetchNextPageError ? <Stack ref={triggerRef} sx={{ alignItems: "center", py: `${tokens.spacing[8]}px` }}>{booksQuery.isFetchingNextPage ? <CircularProgress size={24} /> : supported ? <Typography variant="caption" color="text.disabled">继续向下浏览将加载更多</Typography> : <Button onClick={loadNextPage}>继续加载</Button>}</Stack> : null}
-      {booksQuery.isFetchNextPageError ? <Alert severity="warning" sx={{ mt: `${tokens.spacing[6]}px` }} action={<Button color="inherit" onClick={() => void booksQuery.fetchNextPage()}>重新加载</Button>}>更多书单内容加载失败，已显示的书籍不受影响。</Alert> : null}
+      {booksQuery.hasNextPage && !booksQuery.isFetchNextPageError ? <Stack ref={triggerRef} sx={{ alignItems: "center", py: `${tokens.spacing[8]}px` }}>{booksQuery.isFetchingNextPage ? <CircularProgress size={24} /> : supported ? <Typography variant="caption" color="text.disabled">{t("catalog.booklists.scrollHint")}</Typography> : <Button onClick={loadNextPage}>{t("catalog.library.loadMore")}</Button>}</Stack> : null}
+      {booksQuery.isFetchNextPageError ? <Alert severity="warning" sx={{ mt: `${tokens.spacing[6]}px` }} action={<Button color="inherit" onClick={() => void booksQuery.fetchNextPage()}>{t("catalog.library.reload")}</Button>}>{t("catalog.booklists.nextPageError")}</Alert> : null}
       {(booklist.editable && can("booklists.edit")) ? <BooklistOrganizerDrawer open={organizerOpen} booklist={booklist} onClose={() => setOrganizerOpen(false)} onChanged={updateDetail} /> : null}
       {(booklist.editable && can("booklists.edit")) ? (
         <BooklistFormDialog

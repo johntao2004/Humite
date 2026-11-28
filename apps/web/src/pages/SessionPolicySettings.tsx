@@ -6,27 +6,32 @@ import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { SectionHeader } from "../components/PageHeader";
 import { AutoSaveError, useAutoSaveForm } from "../hooks/useAutoSaveForm";
+import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
 import { TextField } from "../ui/forms";
 import { Alert } from "../ui/feedback";
 import { Skeleton } from "../ui/antd";
 import { Stack } from "../ui/primitives";
 import "./settings-page.css";
 
-function validateSessionMinutes(raw: string): { valid: boolean; value: number; error: string } {
+function validateSessionMinutes(
+  raw: string,
+  t: I18nContextValue["t"],
+): { valid: boolean; value: number; error: string } {
   const trimmed = raw.trim();
   const parsed = Number(trimmed);
   if (!trimmed || !Number.isInteger(parsed) || parsed < 5 || parsed > 43200) {
-    return { valid: false, value: 0, error: "请输入 5–43200 分钟的整数。" };
+    return { valid: false, value: 0, error: t("settings.security.session.invalidMinutes") };
   }
   return { valid: true, value: parsed, error: "" };
 }
 
 export function SessionPolicySettings() {
+  const { t } = useI18n();
   const { user } = useAuth();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["session-policy"], queryFn: api.sessionPolicy });
   if (query.isPending) return <Skeleton active />;
-  if (query.isError || !query.data) return <Alert severity="error">无法读取会话设置，请刷新重试。</Alert>;
+  if (query.isError || !query.data) return <Alert severity="error">{t("settings.security.session.loadError")}</Alert>;
   return <SessionPolicyForm initialMinutes={query.data.maxMinutes} canEdit={user?.role === "OWNER"} onSaved={(result) => client.setQueryData(["session-policy"], result)} />;
 }
 
@@ -35,28 +40,29 @@ function SessionPolicyForm({ initialMinutes, canEdit, onSaved }: {
   canEdit: boolean;
   onSaved: (result: { maxMinutes: number }) => void;
 }) {
+  const { t } = useI18n();
   const { form: rawMinutes, error, statusNode, update, handleBlur } = useAutoSaveForm<string, { maxMinutes: number }>({
     initial: String(initialMinutes),
     canEdit,
-    validate: (raw) => validateSessionMinutes(raw).error,
-    save: (raw) => api.saveSessionPolicy(validateSessionMinutes(raw).value),
+    validate: (raw) => validateSessionMinutes(raw, t).error,
+    save: (raw) => api.saveSessionPolicy(validateSessionMinutes(raw, t).value),
     mapSaved: (result) => String(result.maxMinutes),
     onSaved,
-    errorFallback: "保存失败",
+    errorFallback: t("settings.security.session.saveError"),
   });
 
   return (
     <Stack className="bk-settings-card" spacing={2}>
-      <SectionHeader title="会话时长" action={statusNode} />
+      <SectionHeader title={t("settings.security.session.title")} action={statusNode} />
       <TextField
-        label="最长登录时长（分钟）"
+        label={t("settings.security.session.maxMinutesLabel")}
         type="number"
         value={rawMinutes}
         disabled={!canEdit}
         error={Boolean(error)}
         onChange={(event: ChangeEvent<HTMLInputElement>) => update(event.target.value)}
         onBlur={handleBlur}
-        helperText="从登录时开始计时，到期前保存阅读进度并退出。适用于所有现有和新会话。"
+        helperText={t("settings.security.session.maxMinutesHelper")}
       />
       <AutoSaveError error={error} />
     </Stack>

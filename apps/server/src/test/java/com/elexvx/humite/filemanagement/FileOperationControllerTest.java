@@ -122,6 +122,22 @@ class FileOperationControllerTest {
     }
 
     @Test
+    void failedSynchronousRenameReturnsConflictWithOperationErrorDetail() throws Exception {
+        UUID id = UUID.randomUUID();
+        var failed = new Operation(id, FileOperationType.RENAME, FileOperationStatus.FAILED,
+                "root/a.epub", "root/b.epub", OffsetDateTime.now(), "FAILED", "TARGET_EXISTS", "目标路径已存在");
+        when(service.execute(any(), eq("idem-fail"), any())).thenReturn(failed);
+
+        mvc.perform(post("/api/v1/file-operations").with(user("admin").roles("ADMIN")).with(csrf())
+                        .header("Idempotency-Key", "idem-fail")
+                        .contentType("application/json")
+                        .content("{\"previewToken\":\"" + UUID.randomUUID() + "\",\"expectedFingerprint\":\"fp\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TARGET_EXISTS"))
+                .andExpect(jsonPath("$.detail").value("目标路径已存在"));
+    }
+
+    @Test
     void missingSingleOperationReturnsNotFound() throws Exception {
         UUID id = UUID.randomUUID();
         when(operations.find(id)).thenReturn(Optional.empty());

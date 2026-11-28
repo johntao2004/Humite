@@ -18,9 +18,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api/client";
 import type { BooklistDetail } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 import { VisibilityChip } from "./CatalogDiscoveryCards";
 import { BooklistFormDialog } from "./BooklistFormDialog";
+
+type ErrorState = { kind: "raw"; message: string } | { kind: "fallback" } | null;
 
 export function AddToBooklistDialog({ open, bookId, bookTitle, onClose, onCompleted }: {
   open: boolean;
@@ -29,27 +32,34 @@ export function AddToBooklistDialog({ open, bookId, bookTitle, onClose, onComple
   onClose: () => void;
   onCompleted: (message: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<ErrorState>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const listsQuery = useQuery({
-    queryKey: ["booklists", "mine", bookId],
+    queryKey: ["booklists", "mine", bookId, locale],
     queryFn: () => api.listBooklists(),
     enabled: open,
   });
   const personalLists = listsQuery.data?.items.filter((list) => list.kind === "PERSONAL" && list.ownedByViewer) ?? [];
 
+  const error = errorState?.kind === "raw"
+    ? errorState.message
+    : errorState?.kind === "fallback"
+      ? t("catalog.booklists.addDialog.addFailed")
+      : "";
+
   const add = async (booklist: BooklistDetail) => {
     setBusyId(booklist.id);
-    setError("");
+    setErrorState(null);
     try {
       await api.addBooklistBooks(booklist.id, [bookId], booklist.revision);
       await queryClient.invalidateQueries({ queryKey: ["booklists"] });
-      onCompleted(`已将《${bookTitle}》加入“${booklist.title}”`);
+      onCompleted(t("catalog.booklists.addDialog.addedNotice", { bookTitle, booklistTitle: booklist.title }));
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "加入书单失败");
+      setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "fallback" });
     } finally {
       setBusyId(null);
     }
@@ -63,35 +73,35 @@ export function AddToBooklistDialog({ open, bookId, bookTitle, onClose, onComple
   return (
     <>
       <Dialog open={open && !createOpen} onClose={busyId ? undefined : onClose} fullWidth maxWidth="sm">
-        <DialogTitle>将《{bookTitle}》加入书单</DialogTitle>
+        <DialogTitle>{t("catalog.booklists.addDialog.title", { title: bookTitle })}</DialogTitle>
         <DialogContent>
           <Stack sx={{ gap: `${tokens.spacing[4]}px` }}>
             {error ? <Alert severity="error">{error}</Alert> : null}
             {listsQuery.isPending ? (
               <Stack sx={{ alignItems: "center", py: `${tokens.spacing[8]}px` }}><CircularProgress /></Stack>
             ) : listsQuery.isError ? (
-              <Alert severity="error">个人书单暂时无法读取，请重试。</Alert>
+              <Alert severity="error">{t("catalog.booklists.addDialog.loadError")}</Alert>
             ) : personalLists.length ? (
               <List sx={{ p: 0, border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px`, overflow: "hidden" }}>
                 {personalLists.map((booklist, index) => (
                   <ListItem key={booklist.id} divider={index < personalLists.length - 1} secondaryAction={
                     <Button size="small" disabled={Boolean(busyId)} onClick={() => void add(booklist)}>
-                      加入
+                      {t("catalog.booklists.addDialog.addButton")}
                     </Button>
                   }>
-                    <ListItemText primary={booklist.title} secondary={<Stack component="span" direction="row" sx={{ alignItems: "center", gap: `${tokens.spacing[2]}px`, mt: `${tokens.spacing[1]}px` }}><VisibilityChip visibility={booklist.visibility} /><Typography component="span" variant="caption" color="text.secondary">{booklist.bookCount} 本</Typography></Stack>} />
+                    <ListItemText primary={booklist.title} secondary={<Stack component="span" direction="row" sx={{ alignItems: "center", gap: `${tokens.spacing[2]}px`, mt: `${tokens.spacing[1]}px` }}><VisibilityChip visibility={booklist.visibility} /><Typography component="span" variant="caption" color="text.secondary">{t("catalog.booklists.bookCount", { count: booklist.bookCount })}</Typography></Stack>} />
                   </ListItem>
                 ))}
               </List>
             ) : (
               <Box sx={{ textAlign: "center", py: `${tokens.spacing[8]}px` }}>
-                <EmptyState compact title="暂无可加入的个人书单" />
+                <EmptyState compact title={t("catalog.booklists.addDialog.emptyPersonal")} />
               </Box>
             )}
-            <Button variant={personalLists.length ? "outlined" : "contained"} onClick={() => setCreateOpen(true)}>新建书单</Button>
+            <Button variant={personalLists.length ? "outlined" : "contained"} onClick={() => setCreateOpen(true)}>{t("catalog.booklists.addDialog.createButton")}</Button>
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={onClose} disabled={Boolean(busyId)}>取消</Button></DialogActions>
+        <DialogActions><Button onClick={onClose} disabled={Boolean(busyId)}>{t("common.cancel")}</Button></DialogActions>
       </Dialog>
       <BooklistFormDialog
         open={open && createOpen}

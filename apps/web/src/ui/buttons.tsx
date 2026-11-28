@@ -1,6 +1,7 @@
 import { ActionButton as AntButton, type ActionIntent } from "./action-button";
 import type { ElementType, ForwardedRef, ReactNode } from "react";
 import { createElement, forwardRef } from "react";
+import { useI18n } from "../i18n/I18nContext";
 import { tokens } from "../theme/tokens";
 import { flattenSx, mergeClassNames, sxClassName, useTheme, type SxProps } from "./primitives";
 
@@ -60,8 +61,9 @@ export function Fab({ sx, className, children, ...props }: ButtonProps) {
 
 // 页面共用的重新加载次要操作。
 /** Shared secondary action for reloading data across pages. */
-export function RefreshButton({ children = "刷新", ...props }: ButtonProps) {
-  return <Button {...props} variant="outlined" size="medium">{children}</Button>;
+export function RefreshButton({ children, ...props }: ButtonProps) {
+  const { t } = useI18n();
+  return <Button {...props} variant="outlined" size="medium">{children ?? t("common.refresh")}</Button>;
 }
 
 // 设置表单共用的保存主操作。

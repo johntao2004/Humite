@@ -4,14 +4,18 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
-import { demoBooks } from "../data/demo";
+import { demoBooks, getDemoBooks } from "../data/demo";
 import type { BookMetadata, BookUpload } from "../domain/types";
+import { useI18n } from "../i18n/I18nContext";
 import { TestProviders } from "../test/TestProviders";
 import { MetadataEditPage } from "./MetadataEditPage";
 
 // These page-flow tests exercise the OWNER path; permission-denied behavior is covered by UploadReview tests.
 vi.mock("../auth/permissions", () => ({ usePermissions: () => ({ canVisit: () => true, can: () => true }) }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
 
 describe("unified metadata page", () => {
   it("opens the committed book details after confirming a single upload", async () => {
@@ -240,4 +244,82 @@ it("keeps the edited draft and save failure visible when a save fails", async ()
   await act(async () => rejectSave?.(new Error("保存冲突")));
   expect(await screen.findByText("元数据保存失败，已恢复原内容：保存冲突")).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "书名" })).toHaveValue("测试修改");
+});
+
+it("renders English metadata edit page, form fields, and actions when locale is en", async () => {
+  const book = getDemoBooks("en")[0];
+  vi.spyOn(api, "getBook").mockResolvedValue(book);
+  render(<TestProviders locale="en" initialPath={`/library/books/${book.id}/edit`}><Routes>
+    <Route path="/library/books/:bookId/edit" element={<MetadataEditPage />} />
+  </Routes></TestProviders>);
+  expect(await screen.findByDisplayValue(book.title)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "Edit Book Info" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back to Library" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Bibliographic Details" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Replace Cover" })).toBeInTheDocument();
+});
+
+it("preserves unsaved title edits without unmounting to a skeleton during live locale switch", async () => {
+  const book = demoBooks[0];
+  const initialMetadata: BookMetadata = {
+    id: book.id,
+    title: book.title,
+    authors: ["Gu Yuan", "Lin Qichi"],
+    translators: [],
+    description: book.description,
+    language: "en",
+    publisher: "Humite",
+    publishedDate: "2025-03",
+    isbn: "",
+    series: "",
+    tags: ["Essays", "Travel"],
+    subjectCodes: ["AKH"],
+    publiclyVisible: true,
+    sources: {},
+  };
+
+  let resolveBookRefetch!: (value: typeof book) => void;
+  let resolveMetadataRefetch!: (value: BookMetadata) => void;
+  vi.spyOn(api, "getBook")
+    .mockResolvedValueOnce(book)
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveBookRefetch = resolve; }));
+  vi.spyOn(api, "getBookMetadata")
+    .mockResolvedValueOnce(initialMetadata)
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveMetadataRefetch = resolve; }));
+
+  function LocaleToggle() {
+    const { setLanguage } = useI18n();
+    return <button type="button" onClick={() => void setLanguage("en")}>switch-to-en</button>;
+  }
+
+  const { container } = render(
+    <TestProviders locale="zh-CN" initialPath={`/library/books/${book.id}/edit`}>
+      <LocaleToggle />
+      <Routes>
+        <Route path="/library/books/:bookId/edit" element={<MetadataEditPage />} />
+      </Routes>
+    </TestProviders>,
+  );
+
+  const zhTitleInput = await screen.findByRole("textbox", { name: "书名" });
+  expect(screen.getByRole("textbox", { name: "作者" })).toHaveValue("Gu Yuan，Lin Qichi");
+
+  fireEvent.change(zhTitleInput, { target: { value: "Edited Unsaved Title" } });
+  fireEvent.click(screen.getByRole("button", { name: "switch-to-en" }));
+
+  // Even while the locale-keyed queries refetch, placeholderData keeps the editor mounted without skeleton unmount.
+  expect(await screen.findByRole("heading", { level: 1, name: "Edit Book Info" })).toBeInTheDocument();
+  expect(container.querySelector(".ant-skeleton")).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Edited Unsaved Title");
+  expect(screen.getByRole("textbox", { name: "Authors" })).toHaveValue("Gu Yuan, Lin Qichi");
+
+  await act(async () => {
+    resolveBookRefetch(book);
+    resolveMetadataRefetch(initialMetadata);
+    await Promise.resolve();
+  });
+
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Edited Unsaved Title");
+  expect(screen.getByRole("textbox", { name: "Authors" })).toHaveValue("Gu Yuan, Lin Qichi");
 });

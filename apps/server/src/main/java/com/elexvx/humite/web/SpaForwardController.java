@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 public class SpaForwardController {
     @GetMapping({"/", "/recover", "/forgot-password", "/discover", "/articles", "/article-collections", "/vault", "/profile", "/login", "/register", "/setup", "/change-password", "/library", "/recycle-bin", "/annotations",
             "/annotations/books", "/annotations/articles", "/annotations/all", "/library/all", "/library/overview", "/search", "/categories", "/booklists", "/virtual-library", "/knowledge-graph", "/settings", "/settings/display-books", "/display-books",
-            "/admin/users", "/admin/file-operations", "/admin/recycle-bin", "/admin/library-roots", "/admin/reader-fonts"})
+            "/admin/users", "/admin/file-operations", "/admin/recycle-bin", "/admin/library-roots", "/admin/reader-fonts", "/admin/updates"})
     String fixedRoutes() {
         return "forward:/index.html";
     }

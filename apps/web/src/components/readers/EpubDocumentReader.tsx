@@ -15,6 +15,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { api } from "../../api/client";
 import { persistenceUserId, registerSessionSaver } from "../../auth/session-save";
 import type { Annotation } from "../../domain/types";
+import { useI18n } from "../../i18n/I18nContext";
 import { tokens } from "../../theme/tokens";
 import { readerWidthSx } from "../PageHeader";
 import { applyEpubInlineAnnotation, clearEpubInlineAnnotations, createEpubTextIndex, EPUB_INLINE_ANNOTATION_CLASS, type EpubTextIndex, findEpubArticleParagraphRange, findEpubTextRange, isEpubArticleParagraphLocator } from "./epub-annotations";
@@ -109,7 +110,11 @@ function sanitizeCssFontUrl(rawUrl?: string): string | null {
   return trimmed;
 }
 
-export default function EpubDocumentReader({ bookId, annotations, onAnnotationActivate, onAnnotationDismiss, onToggleChrome, theme, fontSize, fontFamily, pageTurnEnabled = true, fontSourceUrl, contentUrl, contentLabel = "EPUB", flow = "paginated", readOnly = false, target, targetRevision, onNavigation, onSelect, onPosition }: Props) {
+type EpubErrorState = { kind: "readFile" } | { kind: "openFormat" } | { kind: "raw"; message: string } | null;
+
+export default function EpubDocumentReader({ bookId, annotations, onAnnotationActivate, onAnnotationDismiss, onToggleChrome, theme, fontSize, fontFamily, pageTurnEnabled = true, fontSourceUrl, contentUrl, contentLabel, flow = "paginated", readOnly = false, target, targetRevision, onNavigation, onSelect, onPosition }: Props) {
+  const { t } = useI18n();
+  const resolvedContentLabel = contentLabel ?? t("reader.epub.defaultLabel");
   const scrolled = flow === "scrolled-doc";
   const { mode: siteTheme } = useHumiteTheme();
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -146,7 +151,7 @@ export default function EpubDocumentReader({ bookId, annotations, onAnnotationAc
   const [renditionReady, setRenditionReady] = useState(false);
   const [renderedViewRevision, setRenderedViewRevision] = useState(0);
   const [readingProgress, setReadingProgress] = useState(0);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<EpubErrorState>(null);
   const initialTargetRef = useRef(target);
   const currentLocatorRef = useRef<string | undefined>(target);
   const gestureCleanupsRef = useRef(new Map<Document, () => void>());
@@ -371,7 +376,10 @@ export default function EpubDocumentReader({ bookId, annotations, onAnnotationAc
 
     void (async () => {
       const response = await fetch(contentUrl ?? `/api/v1/books/${bookId}/content`, { credentials: "include", signal: controller.signal });
-      if (!response.ok) throw new Error(`无法读取${contentLabel}文件`);
+      if (!response.ok) {
+        setErrorState({ kind: "readFile" });
+        return;
+      }
       const data = await response.arrayBuffer();
       if (disposed || !hostRef.current) return;
 
@@ -525,7 +533,9 @@ export default function EpubDocumentReader({ bookId, annotations, onAnnotationAc
         setLoading(false);
       }
     })().catch((reason) => {
-      if (!disposed) setError(reason instanceof Error ? reason.message : `无法打开${contentLabel}`);
+      if (!disposed) {
+        setErrorState(reason instanceof Error && reason.message ? { kind: "raw", message: reason.message } : { kind: "openFormat" });
+      }
     });
 
     return () => {
@@ -540,7 +550,7 @@ export default function EpubDocumentReader({ bookId, annotations, onAnnotationAc
       rendition?.destroy();
       book?.destroy();
     };
-  }, [bookId, contentUrl, onNavigation, onPosition, onSelect, readOnly, contentLabel, flow, flushPosition]);
+  }, [bookId, contentUrl, onNavigation, onPosition, onSelect, readOnly, flow, flushPosition]);
 
   useEffect(() => {
     if (scrolled) return;
@@ -659,19 +669,27 @@ export default function EpubDocumentReader({ bookId, annotations, onAnnotationAc
     if (target && renditionReady) void renditionRef.current?.display(target).catch(() => undefined);
   }, [target, targetRevision, renditionReady]);
 
+  const error = !errorState
+    ? ""
+    : errorState.kind === "raw"
+      ? errorState.message
+      : errorState.kind === "readFile"
+        ? t("reader.loading.readFileError", { label: resolvedContentLabel })
+        : t("reader.loading.openFormatError", { label: resolvedContentLabel });
+
   if (error) return <Stack sx={{ height: "100%", alignItems: "center", justifyContent: "center", p: 3 }}><Alert severity="error">{error}</Alert></Stack>;
 
   return (
     <Box className="reader-viewport" data-reader-flow={flow} sx={{ position: "relative", height: "100%", minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: theme.background }}>
-      {loading && <Stack spacing={1.5} sx={{ position: "absolute", inset: 0, zIndex: 2, alignItems: "center", justifyContent: "center", bgcolor: theme.background }}><CircularProgress size={30} /><Typography sx={{ color: theme.muted }}>正在排版{contentLabel}…</Typography></Stack>}
+      {loading && <Stack spacing={1.5} sx={{ position: "absolute", inset: 0, zIndex: 2, alignItems: "center", justifyContent: "center", bgcolor: theme.background }}><CircularProgress size={30} /><Typography sx={{ color: theme.muted }}>{t("reader.loading.typesetting", { label: resolvedContentLabel })}</Typography></Stack>}
       <Box ref={pageSurfaceRef} className="reader-page-turn-surface" data-reader-spread={wideSpread} sx={{ position: "relative", ...readerWidthSx, flex: "1 1 auto", minHeight: 0, overflow: "hidden", bgcolor: theme.background, backfaceVisibility: "hidden", transformStyle: "preserve-3d", willChange: turning ? "transform, opacity, filter, clip-path" : "auto" }}>
         <Box ref={hostRef} onScrollCapture={() => annotationBindingsRef.current.onAnnotationDismiss?.()} sx={{ width: "100%", height: "100%", overflow: "hidden", "& iframe": { border: 0, ...(scrolled ? { maxWidth: "100%" } : {}) }, ...(scrolled ? { "& .epub-container": { overflowX: "hidden", scrollbarGutter: "stable" }, "& .epub-view": { maxWidth: "100%" } } : {}) }} />
         {!scrolled && <PageTurnShade />}
       </Box>
-      {!scrolled && <Stack component="nav" aria-label={`${contentLabel} 翻页`} direction="row" spacing={1} sx={{ ...readerWidthSx, flex: `0 0 ${tokens.layout.readerControlHeight}px`, minHeight: tokens.layout.readerControlHeight, alignItems: "center", justifyContent: "center", overflowX: "auto", borderTop: 1, borderColor: "divider", bgcolor: theme.background, color: theme.foreground }}>
-        <IconButton color="inherit" aria-label={`${contentLabel} 上一页`} disabled={loading || turning} onClick={goPrevious} sx={{ width: tokens.layout.touchTarget, height: tokens.layout.touchTarget }}><NavigateBeforeRounded /></IconButton>
-        <Typography variant="caption" sx={{ minWidth: 0, flex: "1 1 auto", textAlign: "center", whiteSpace: "nowrap", color: theme.muted }}>已读 {Math.round(readingProgress * 100)}% · 左右滑动翻页</Typography>
-        <IconButton color="inherit" aria-label={`${contentLabel} 下一页`} disabled={loading || turning} onClick={goNext} sx={{ width: tokens.layout.touchTarget, height: tokens.layout.touchTarget }}><NavigateNextRounded /></IconButton>
+      {!scrolled && <Stack component="nav" aria-label={t("reader.epub.navAriaLabel", { label: resolvedContentLabel })} direction="row" spacing={1} sx={{ ...readerWidthSx, flex: `0 0 ${tokens.layout.readerControlHeight}px`, minHeight: tokens.layout.readerControlHeight, alignItems: "center", justifyContent: "center", overflowX: "auto", borderTop: 1, borderColor: "divider", bgcolor: theme.background, color: theme.foreground }}>
+        <IconButton color="inherit" aria-label={t("reader.epub.prevPageAriaLabel", { label: resolvedContentLabel })} disabled={loading || turning} onClick={goPrevious} sx={{ width: tokens.layout.touchTarget, height: tokens.layout.touchTarget }}><NavigateBeforeRounded /></IconButton>
+        <Typography variant="caption" sx={{ minWidth: 0, flex: "1 1 auto", textAlign: "center", whiteSpace: "nowrap", color: theme.muted }}>{t("reader.status.epubProgressHint", { percent: Math.round(readingProgress * 100) })}</Typography>
+        <IconButton color="inherit" aria-label={t("reader.epub.nextPageAriaLabel", { label: resolvedContentLabel })} disabled={loading || turning} onClick={goNext} sx={{ width: tokens.layout.touchTarget, height: tokens.layout.touchTarget }}><NavigateNextRounded /></IconButton>
       </Stack>}
     </Box>
   );

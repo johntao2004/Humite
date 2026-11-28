@@ -78,15 +78,15 @@ public class VaultService {
     @Transactional
     public void updateConfig(String envelope, long revision, Principal principal) {
         if (envelope == null || envelope.length() > MAX_ENVELOPE_LENGTH) {
-            throw ApiException.badRequest("ENVELOPE_SIZE", "密钥信封格式无效。");
+            throw ApiException.localizedBadRequest("ENVELOPE_SIZE", "error.vault.envelope_invalid");
         }
         if (envelope.isBlank()) {
-            throw ApiException.badRequest("ENVELOPE_INVALID", "密钥信封格式无效。");
+            throw ApiException.localizedBadRequest("ENVELOPE_INVALID", "error.vault.envelope_invalid");
         }
         try {
             JSON.readTree(envelope);
         } catch (JacksonException exception) {
-            throw ApiException.badRequest("ENVELOPE_INVALID", "密钥信封格式无效。");
+            throw ApiException.localizedBadRequest("ENVELOPE_INVALID", "error.vault.envelope_invalid");
         }
         UUID owner = requireUserId(principal);
         int updated = revision == 0
@@ -101,7 +101,7 @@ public class VaultService {
                         owner,
                         revision);
         if (updated != 1) {
-            throw ApiException.conflict("REVISION_CONFLICT", "专区设置已更新，请刷新。");
+            throw ApiException.localizedConflict("REVISION_CONFLICT", "error.vault.revision_conflict");
         }
     }
 
@@ -127,7 +127,7 @@ public class VaultService {
                 || manifest.length() > MAX_MANIFEST_LENGTH
                 || state == null
                 || state.length() > MAX_STATE_LENGTH) {
-            throw ApiException.badRequest("VAULT_INPUT", "密文格式或大小无效。");
+            throw ApiException.localizedBadRequest("VAULT_INPUT", "error.vault.input_invalid");
         }
         UUID owner = requireUserId(principal);
         db.execute("select pg_advisory_xact_lock(hashtext('vault:' || ?))", owner.toString());
@@ -138,7 +138,7 @@ public class VaultService {
         if (quota != null
                 && (quota.get("total", Long.class) + chunkCount > MAX_TOTAL_CHUNKS
                         || quota.get("objects", Long.class) >= MAX_VAULT_OBJECTS)) {
-            throw ApiException.badRequest("VAULT_QUOTA", "个人专区最多保存 2 GiB 密文或 1000 个文件。");
+            throw ApiException.localizedBadRequest("VAULT_QUOTA", "error.vault.quota_exceeded");
         }
         db.execute(
                 "insert into vault_objects(id, user_id, manifest, state, chunk_count) values (?, ?, ?, ?, ?)",
@@ -154,11 +154,11 @@ public class VaultService {
         UUID owner = requireUserId(principal);
         VaultObjectView object = findOwnedObject(id, owner);
         if (index < 0 || index >= object.chunkCount()) {
-            throw ApiException.badRequest("CHUNK_INDEX", "分块序号无效。");
+            throw ApiException.localizedBadRequest("CHUNK_INDEX", "error.vault.chunk_index_invalid");
         }
         byte[] bytes = readChunkBytes(input);
         if (bytes.length < MIN_CHUNK_BYTES || bytes.length > MAX_CHUNK_BYTES) {
-            throw ApiException.badRequest("CHUNK_SIZE", "密文分块过大或无效。");
+            throw ApiException.localizedBadRequest("CHUNK_SIZE", "error.vault.chunk_size_invalid");
         }
         String digest = sha256Hex(bytes);
         var previous = db.fetchOne(
@@ -168,7 +168,7 @@ public class VaultService {
                 index);
         if (previous != null) {
             if (!digest.equals(previous.get("digest"))) {
-                throw ApiException.conflict("CHUNK_EXISTS", "禁止覆盖已有密文分块。");
+                throw ApiException.localizedConflict("CHUNK_EXISTS", "error.vault.chunk_exists");
             }
             return;
         }
@@ -176,7 +176,7 @@ public class VaultService {
         try {
             files.create("vault", owner, storageId, new ByteArrayInputStream(bytes), MAX_CHUNK_BYTES);
         } catch (IOException exception) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "VAULT_STORAGE_ERROR", "密文分块保存失败。");
+            throw ApiException.localized(HttpStatus.INTERNAL_SERVER_ERROR, "VAULT_STORAGE_ERROR", "error.vault.chunk_save_failed");
         }
         db.execute("insert into vault_chunks values (?, ?, ?, ?, ?)", owner, id, index, storageId, digest);
     }
@@ -190,13 +190,13 @@ public class VaultService {
                 id,
                 index);
         if (row == null) {
-            throw ApiException.notFound("CHUNK_MISSING", "分块尚未上传，请重新导入。");
+            throw ApiException.localizedNotFound("CHUNK_MISSING", "error.vault.chunk_missing");
         }
         UUID storageId = row.get("storage_id", UUID.class);
         try {
             return files.resource("vault", owner, storageId);
         } catch (IOException exception) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "VAULT_STORAGE_ERROR", "密文分块读取失败。");
+            throw ApiException.localized(HttpStatus.INTERNAL_SERVER_ERROR, "VAULT_STORAGE_ERROR", "error.vault.chunk_read_failed");
         }
     }
 
@@ -205,7 +205,7 @@ public class VaultService {
     @Transactional
     public void updateState(UUID id, String state, Principal principal) {
         if (state == null || state.length() > MAX_STATE_LENGTH) {
-            throw ApiException.badRequest("STATE_SIZE", "加密记录过大。");
+            throw ApiException.localizedBadRequest("STATE_SIZE", "error.vault.state_too_large");
         }
         UUID owner = requireUserId(principal);
         int updated = db.execute(
@@ -214,7 +214,7 @@ public class VaultService {
                 owner,
                 id);
         if (updated != 1) {
-            throw ApiException.notFound("VAULT_NOT_FOUND", "未找到密文。");
+            throw ApiException.localizedNotFound("VAULT_NOT_FOUND", "error.vault.object_not_found");
         }
     }
 
@@ -242,7 +242,7 @@ public class VaultService {
 
     private UUID requireUserId(Principal principal) {
         if (principal == null) {
-            throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+            throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required");
         }
         return users.findByUsername(principal.getName()).orElseThrow().id();
     }
@@ -254,7 +254,7 @@ public class VaultService {
                 owner,
                 id);
         if (row == null) {
-            throw ApiException.notFound("VAULT_NOT_FOUND", "未找到密文。");
+            throw ApiException.localizedNotFound("VAULT_NOT_FOUND", "error.vault.object_not_found");
         }
         return toObjectView(row);
     }
@@ -272,7 +272,7 @@ public class VaultService {
         try {
             return input.readNBytes(CHUNK_READ_LIMIT);
         } catch (IOException exception) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "VAULT_STORAGE_ERROR", "密文分块读取失败。");
+            throw ApiException.localized(HttpStatus.INTERNAL_SERVER_ERROR, "VAULT_STORAGE_ERROR", "error.vault.chunk_read_failed");
         }
     }
 

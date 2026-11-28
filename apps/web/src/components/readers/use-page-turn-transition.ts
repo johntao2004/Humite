@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 import { useMediaQuery } from "../../ui/primitives";
 import { tokens } from "../../theme/tokens";
 import type { PageCurlRenderer } from "./page-turn-curl";
@@ -324,7 +326,7 @@ export function usePageTurnTransition(
     const overlay = target.querySelector<HTMLCanvasElement>("[data-page-turn-overlay]");
     let pageChanged = false;
     try {
-      if (!overlay) throw new Error("翻页覆盖层不可用");
+      if (!overlay) throw new Error(translate(getActiveLocale(), "reader.pageTurn.overlayUnavailable"));
       const targetBounds = target.getBoundingClientRect();
       const currentPixelRatio = pageTurnPixelRatio(window.devicePixelRatio || 1);
       const cachedSnapshot = snapshotCacheRef.current;

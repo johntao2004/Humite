@@ -3,6 +3,8 @@
 import { request, streamNdjson } from "../../api/client";
 import { createApiRequestError } from "../../api/errors";
 import type { AnnotationColor, AnnotationStyle } from "../../domain/types";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 export interface ArticleSummary {
   id: string;
   title: string;
@@ -100,6 +102,7 @@ export const articles = {
   list: () => request<ArticleSummary[]>("/articles"),
   get: (id: string) => request<Article>(`/articles/${id}`),
   fetch: async (url: string, onProgress?: (progress: CaptureProgress) => void) => {
+    const locale = getActiveLocale();
     let captured: Draft | undefined;
     await streamNdjson<ArticleStreamEvent>(
       "/articles/fetch-stream",
@@ -110,7 +113,7 @@ export const articles = {
           const code = event.code ?? "FETCH_FAILED";
           throw createApiRequestError(status, {
             code,
-            detail: event.message ?? "抓取失败，请稍后重试或手动导入。",
+            detail: event.message ?? translate(locale, "content.articles.errors.fetchFailed"),
             type: `urn:humite:error:${code.toLowerCase()}`,
           });
         }
@@ -118,7 +121,7 @@ export const articles = {
           captured = event.draft;
           onProgress?.({
             stage: event.stage ?? "DONE",
-            message: event.message ?? "读取完成，正在打开预览…",
+            message: event.message ?? translate(locale, "content.articles.errors.fetchDone"),
             url: event.url ?? url,
             title: event.title ?? event.draft.title,
             author: event.author ?? event.draft.author,
@@ -131,7 +134,7 @@ export const articles = {
         if (event.type === "progress") {
           onProgress?.({
             stage: event.stage ?? "FETCHING_PAGE",
-            message: event.message ?? "正在读取网页…",
+            message: event.message ?? translate(locale, "content.articles.errors.fetchingPage"),
             url: event.url ?? url,
             title: event.title,
             author: event.author,
@@ -144,7 +147,7 @@ export const articles = {
         }
       },
     );
-    if (!captured) throw new Error("抓取未返回文章内容，请重试或手动导入。");
+    if (!captured) throw new Error(translate(locale, "content.articles.errors.fetchEmpty"));
     return captured;
   },
   batchImport: async (
@@ -153,11 +156,12 @@ export const articles = {
     tags: string,
     onProgress?: (progress: CaptureProgress) => void,
   ) => {
+    const locale = getActiveLocale();
     let result: BatchImportResult | undefined;
     const completedItems: BatchImportItem[] = [];
     let lastProgress: CaptureProgress = {
       stage: "FETCHING_PAGE",
-      message: "正在准备批量导入…",
+      message: translate(locale, "content.articles.errors.batchPreparing"),
       itemIndex: 1,
       itemTotal: urls.length,
       percent: 0,
@@ -172,7 +176,7 @@ export const articles = {
           const code = event.code ?? "BATCH_IMPORT_FAILED";
           throw createApiRequestError(status, {
             code,
-            detail: event.message ?? "批量导入失败，请稍后重试。",
+            detail: event.message ?? translate(locale, "content.articles.errors.batchFailed"),
             type: `urn:humite:error:${code.toLowerCase()}`,
           });
         }
@@ -199,7 +203,7 @@ export const articles = {
           lastProgress = {
             ...lastProgress,
             stage: "DONE",
-            message: event.message ?? "批量导入已完成。",
+            message: event.message ?? translate(locale, "content.articles.errors.batchDone"),
             percent: 100,
             items: [...completedItems],
           };
@@ -209,7 +213,7 @@ export const articles = {
         if (event.type === "progress") {
           lastProgress = {
             stage: event.stage ?? "FETCHING_PAGE",
-            message: event.message ?? "正在读取网页…",
+            message: event.message ?? translate(locale, "content.articles.errors.fetchingPage"),
             url: event.url,
             title: event.title,
             author: event.author,
@@ -224,7 +228,7 @@ export const articles = {
         }
       },
     );
-    if (!result) throw new Error("批量导入未返回结果，请刷新列表确认后重试。");
+    if (!result) throw new Error(translate(locale, "content.articles.errors.batchEmpty"));
     return result;
   },
   prepare: (html: string, sourceUrl: string) =>

@@ -20,11 +20,14 @@ public class SiteSettingsService {
     public SiteSettingsService(DSLContext db, ObjectMapper json, UserRepository users, AuditService audit) {
         this.db=db; this.json=json; this.users=users; this.audit=audit;
     }
+    public static final String DEFAULT_LANGUAGE = "zh-CN";
+
     public record Settings(@NotBlank @Size(max=80) String name, @NotNull @Size(max=120) String tagline,
         @NotNull @Size(max=500) String description, @NotNull @Size(max=250) String keywords,
         @NotNull @Size(max=255) String publicUrl, @NotNull Boolean allowIndexing, @NotNull Boolean virtualLibraryEnabled,
         @NotNull @Size(max=80) String icpNumber, @NotNull @Size(max=80) String policeNumber,
-        @NotNull @Size(max=200) String copyright, @NotNull @Email @Size(max=254) String contactEmail) {}
+        @NotNull @Size(max=200) String copyright, @NotNull @Email @Size(max=254) String contactEmail,
+        @Size(max=16) String defaultLanguage) {}
     public Settings current() {
         return normalize(json.readValue(db.fetchOne("select settings::text from site_settings where id=1").get(0,String.class),Settings.class));
     }
@@ -37,16 +40,26 @@ public class SiteSettingsService {
                     ||uri.getHost()==null||uri.getUserInfo()!=null||uri.getQuery()!=null||uri.getFragment()!=null
                     ||!(uri.getPath().isEmpty()||"/".equals(uri.getPath()))) throw new IllegalArgumentException();
                 url=uri.toString().replaceAll("/$","");
-            } catch(IllegalArgumentException e) {throw ApiException.badRequest("INVALID_SITE_URL","站点地址需为完整的 HTTP/HTTPS 域名地址，不含路径、账号、查询参数或片段。");}
+            } catch(IllegalArgumentException e) {throw ApiException.localizedBadRequest("INVALID_SITE_URL","error.site.invalid_url");}
+        }
+        String rawLanguage = s.defaultLanguage() == null ? "" : s.defaultLanguage().trim();
+        String normalizedLanguage;
+        if (rawLanguage.isEmpty()) {
+            normalizedLanguage = DEFAULT_LANGUAGE;
+        } else if ("zh-CN".equals(rawLanguage) || "en".equals(rawLanguage)) {
+            normalizedLanguage = rawLanguage;
+        } else {
+            throw ApiException.localizedBadRequest("INVALID_SITE_LANGUAGE", "error.site.invalid_language");
         }
         return new Settings(s.name().trim(),s.tagline().trim(),s.description().trim(),s.keywords().trim(),url,
             s.allowIndexing(),s.virtualLibraryEnabled()==null||s.virtualLibraryEnabled(),
-            s.icpNumber().trim(),s.policeNumber().trim(),s.copyright().trim(),s.contactEmail().trim());
+            s.icpNumber().trim(),s.policeNumber().trim(),s.copyright().trim(),s.contactEmail().trim(),
+            normalizedLanguage);
     }
     @Transactional
     public Settings save(String username, Settings settings) {
         var actor=users.findByUsername(username).orElseThrow();
-        if(actor.role()!=UserRole.OWNER) throw ApiException.forbidden("OWNER_REQUIRED","仅站点所有者可修改个性化设置。");
+        if(actor.role()!=UserRole.OWNER) throw ApiException.localizedForbidden("OWNER_REQUIRED","error.site.owner_required");
         var clean=normalize(settings);
         db.execute("update site_settings set settings=?::jsonb,updated_at=now() where id=1",json.writeValueAsString(clean));
         audit.record(actor.id(),"SITE_SETTINGS_CHANGED","SITE","site-settings",null,null,null,null,"SUCCEEDED","{}");

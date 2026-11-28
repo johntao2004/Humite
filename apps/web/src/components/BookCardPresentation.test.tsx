@@ -78,4 +78,16 @@ describe("BookCardPresentation isolated collections", () => {
     /></TestProviders>);
     expect(container.querySelector(".bk-catalog-card.bk-catalog-card--article")).toBeInTheDocument();
   });
+
+  it("renders English article cover placeholder and menu action when locale is en", async () => {
+    render(<TestProviders locale="en"><BookCardPresentation
+      variant="article"
+      book={{ id: "broken-cover-en", title: "Missing Cover Article", author: "Author", coverUrl: "/missing.jpg" }}
+      onRead={vi.fn()}
+    /></TestProviders>);
+    fireEvent.error(screen.getByRole("img", { name: "Missing Cover Article cover" }));
+    expect(screen.getByText("No cover")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Missing Cover Article" }));
+    expect(await screen.findByRole("menuitem", { name: "Open Article" })).toBeInTheDocument();
+  });
 });

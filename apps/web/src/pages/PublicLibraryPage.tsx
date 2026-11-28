@@ -9,8 +9,10 @@ import { BookCardPresentation } from "../components/BookCardPresentation";
 import { LibraryCatalogView, useCatalogInfiniteQuery } from "../components/LibraryCatalogView";
 import type { DisplayBook } from "../domain/types";
 import { useCatalogFilterParams } from "../hooks/useCatalogFilterParams";
+import { useI18n } from "../i18n/I18nContext";
 
 export function PublicLibraryPage() {
+  const { t, locale } = useI18n();
   const { user } = useAuth();
   const { can } = usePermissions();
   const canQuery = !user || can("library.query");
@@ -25,7 +27,7 @@ export function PublicLibraryPage() {
     triggerRef,
     automaticLoadingSupported,
   } = useCatalogInfiniteQuery({
-    queryKey: ["display-books", deferredQuery, categoryId, subjectCode, format, sort, user?.id ?? "anonymous"],
+    queryKey: ["display-books", deferredQuery, categoryId, subjectCode, format, sort, user?.id ?? "anonymous", locale],
     enabled: canQuery,
     queryFn: ({ pageParam, signal }) => api.listDisplayBooks({
       q: deferredQuery.trim() || undefined,
@@ -41,7 +43,7 @@ export function PublicLibraryPage() {
 
   return (
     <LibraryCatalogView
-      sectionTitle="公开藏书"
+      sectionTitle={t("catalog.publicLibrary.sectionTitle")}
       canQuery={canQuery}
       filterParams={filterParams}
       entries={bookEntries}
@@ -55,21 +57,22 @@ export function PublicLibraryPage() {
       triggerRef={triggerRef}
       onLoadMore={loadNextPage}
       onRetryNextPage={() => void displayQuery.fetchNextPage()}
-      summaryText={activeCount > 0 ? `已加载 ${books.length} 本匹配藏书` : undefined}
-      noQueryPermissionMessage="当前角色没有查询书籍目录的权限。"
-      loadingLabel="正在加载公开藏书"
-      loadErrorMessage="公开藏书暂时无法读取，请稍后刷新。"
-      nextPageErrorMessage="更多展示书目加载失败，请重试。"
-      scrollHintText="继续向下浏览，将自动加载更多书目"
-      emptyTitle={activeCount ? "未找到匹配的书籍" : "暂无公开书籍"}
+      summaryText={activeCount > 0 ? t("catalog.publicLibrary.summaryCount", { count: books.length }) : undefined}
+      noQueryPermissionMessage={t("catalog.publicLibrary.noQueryPermission")}
+      loadingLabel={t("catalog.publicLibrary.loadingLabel")}
+      loadErrorMessage={t("catalog.publicLibrary.loadError")}
+      nextPageErrorMessage={t("catalog.publicLibrary.nextPageError")}
+      scrollHintText={t("catalog.publicLibrary.scrollHint")}
+      emptyTitle={activeCount ? t("catalog.publicLibrary.emptyFiltered") : t("catalog.publicLibrary.emptyInitial")}
       renderBookCard={book => <PublicBookCard book={book} />}
     />
   );
 }
 
 function PublicBookCard({ book }: { book: DisplayBook }) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const openDetails = () => navigate(`/library/books/${book.id}`, { state: { bookReturnTo: location.pathname + location.search } });
-  return <BookCardPresentation book={book} onOpen={openDetails} onRead={openDetails} primaryActionLabel="前往详情页" />;
+  return <BookCardPresentation book={book} onOpen={openDetails} onRead={openDetails} primaryActionLabel={t("catalog.publicLibrary.viewDetails")} />;
 }

@@ -15,6 +15,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { getActiveLocale } from "../i18n/active-locale";
+import { translate } from "../i18n/messages";
 import { tokens } from "../theme/tokens";
 
 export type Theme = UiTheme;
@@ -556,7 +558,7 @@ export function Snackbar({ open, message, onClose, autoHideDuration = 4000, chil
 
 export function Breadcrumbs({ children, separator = "/", sx, className, ...props }: BoxProps & { separator?: ReactNode }) {
   const items = Children.toArray(children);
-  return <nav aria-label="面包屑" {...props} className={mergeClassNames("bk-breadcrumbs", sxClassName(sx, useTheme()), className)}>{items.map((item, index) => <Fragment key={index}>{index > 0 && <span className="bk-breadcrumb-separator">{separator}</span>}{item}</Fragment>)}</nav>;
+  return <nav aria-label={translate(getActiveLocale(), "common.breadcrumbs")} {...props} className={mergeClassNames("bk-breadcrumbs", sxClassName(sx, useTheme()), className)}>{items.map((item, index) => <Fragment key={index}>{index > 0 && <span className="bk-breadcrumb-separator">{separator}</span>}{item}</Fragment>)}</nav>;
 }
 
 export function Link({ component: Component = "a", sx, className, children, ...props }: BoxProps & { underline?: string; color?: string }) {

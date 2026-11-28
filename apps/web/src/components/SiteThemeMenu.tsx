@@ -3,8 +3,9 @@ import { Dropdown } from "@/ui/antd";
 import { IconButton } from "@/ui/buttons";
 import { DarkModeOutlined, SettingsBrightnessOutlined, SystemThemeOutlined } from "@/ui/icons";
 import { Box, type SxProps } from "@/ui/primitives";
+import { useI18n } from "../i18n/I18nContext";
 import { useHumiteTheme } from "../theme/HumiteThemeProvider";
-import { humiteThemeOptions } from "../theme/theme";
+import { getHumiteThemeOptions, getThemeLabel } from "../theme/theme";
 import { tokens } from "../theme/tokens";
 import type { ReaderTheme } from "./readers/reader-fonts";
 
@@ -25,20 +26,22 @@ const triggerSx = {
 
 export function SiteThemeMenu({ sx = triggerSx }: { sx?: SxProps }) {
   const { mode, isAuto, setMode, followSystem } = useHumiteTheme();
+  const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
   const CurrentIcon = mode === "NIGHT" ? DarkModeOutlined : SettingsBrightnessOutlined;
-  const currentLabel = humiteThemeOptions[mode].label;
+  const themeOptions = getHumiteThemeOptions(locale);
+  const currentLabel = getThemeLabel(mode, locale);
 
   return <Dropdown open={open} onOpenChange={setOpen} trigger={["hover", "click"]} placement="bottomRight" menu={{
     selectable: true,
     selectedKeys: [isAuto ? "AUTO" : mode],
     items: [
-      { key: "AUTO", label: "跟随系统", icon: <SystemThemeOutlined /> },
+      { key: "AUTO", label: t("nav.theme.followSystem"), icon: <SystemThemeOutlined /> },
       { type: "divider" },
-      ...(Object.keys(humiteThemeOptions) as ReaderTheme[]).map(theme => ({
+      ...(Object.keys(themeOptions) as ReaderTheme[]).map(theme => ({
         key: theme,
-        label: humiteThemeOptions[theme].label,
-        icon: <Box sx={{ ...swatchSx, bgcolor: humiteThemeOptions[theme].reader.background }} />,
+        label: themeOptions[theme].label,
+        icon: <Box sx={{ ...swatchSx, bgcolor: themeOptions[theme].reader.background }} />,
       })),
     ],
     onClick: ({ key }) => {
@@ -47,8 +50,8 @@ export function SiteThemeMenu({ sx = triggerSx }: { sx?: SxProps }) {
       setOpen(false);
     },
   }}>
-    <IconButton type="button" aria-label="切换全站主题" aria-haspopup="menu" aria-expanded={open}
-      title={isAuto ? `跟随系统 · ${currentLabel}` : currentLabel} sx={sx}>
+    <IconButton type="button" aria-label={t("nav.theme.ariaLabel")} aria-haspopup="menu" aria-expanded={open}
+      title={isAuto ? t("nav.theme.followSystemTitle", { label: currentLabel }) : currentLabel} sx={sx}>
       <CurrentIcon sx={{ fontSize: 20 }} />
     </IconButton>
   </Dropdown>;

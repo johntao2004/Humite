@@ -1,6 +1,9 @@
 // Stable legacy wire/storage identifiers: changing these would strand existing encrypted books and device keys.
 // 浏览器端信封与分块加密，AAD 绑定用途及对象；依赖安全上下文中的 Web Crypto。
 // Browser envelope/chunk encryption binds purpose and objects through AAD and requires secure-context Web Crypto.
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
+
 export const CHUNK_SIZE = 1024 * 1024;
 const encoder = new TextEncoder();
 const random = (size: number) => crypto.getRandomValues(new Uint8Array(size));
@@ -34,7 +37,7 @@ export async function seal(raw: Uint8Array, bytes: Uint8Array, aad: string) {
   return out;
 }
 export async function open(raw: Uint8Array, bytes: Uint8Array, aad: string) {
-  if (bytes.length < 28) throw new Error("密文格式无效。");
+  if (bytes.length < 28) throw new Error(translate(getActiveLocale(), "vault.crypto.invalidCiphertext"));
   return new Uint8Array(
     await crypto.subtle.decrypt(
       {
@@ -65,20 +68,21 @@ export function derive(
     });
     const timeout = setTimeout(() => {
       worker.terminate();
-      reject(new Error("密钥派生超时，请重试。"));
+      reject(new Error(translate(getActiveLocale(), "vault.crypto.kdfTimeout")));
     }, 60000);
     worker.onmessage = (
-      event: MessageEvent<{ bytes?: Uint8Array; error?: string }>,
+      event: MessageEvent<{ bytes?: Uint8Array; error?: string; errorCode?: string }>,
     ) => {
       clearTimeout(timeout);
       worker.terminate();
       if (event.data.bytes) resolve(event.data.bytes);
-      else reject(new Error(event.data.error));
+      else if (event.data.errorCode) reject(new Error(translate(getActiveLocale(), "vault.crypto.kdfFailed")));
+      else reject(new Error(event.data.error || translate(getActiveLocale(), "vault.crypto.kdfFailed")));
     };
     worker.onerror = () => {
       clearTimeout(timeout);
       worker.terminate();
-      reject(new Error("无法加载本地加密模块。"));
+      reject(new Error(translate(getActiveLocale(), "vault.crypto.workerLoadFailed")));
     };
     worker.postMessage({ password, salt });
   });
@@ -105,7 +109,7 @@ export async function createDeviceEnvelope() {
 }
 export function checkPassword(password: string) {
   if (password.length < 12 || password.length > 256)
-    throw new Error("二次密码需为 12–256 个字符，请使用独立长口令。");
+    throw new Error(translate(getActiveLocale(), "vault.crypto.passwordLengthError"));
 }
 export async function createEnvelope(
   password: string,
@@ -139,10 +143,10 @@ export async function unlock(
   recovery = false,
 ) {
   if (envelope.version === 2) {
-    if (!recovery || envelope.kind !== "device") throw new Error("请使用解密恢复密钥授权此浏览器。");
+    if (!recovery || envelope.kind !== "device") throw new Error(translate(getActiveLocale(), "vault.crypto.deviceRecoveryRequired"));
     const bytes = unb64(password.trim());
     try { return await open(bytes, unb64(envelope.recoveryBox), "silvae:vault:master:recovery:v2"); }
-    catch { throw new Error("解密恢复密钥不正确。"); }
+    catch { throw new Error(translate(getActiveLocale(), "vault.crypto.invalidRecoveryKey")); }
     finally { bytes.fill(0); }
   }
   if (
@@ -150,7 +154,7 @@ export async function unlock(
     envelope.kdf !== "argon2id-64m-3-1" ||
     unb64(envelope.salt).length !== 16
   )
-    throw new Error("不支持的密钥信封。");
+    throw new Error(translate(getActiveLocale(), "vault.crypto.unsupportedEnvelope"));
   const derived = recovery
     ? unb64(password.trim())
     : await derive(password, unb64(envelope.salt));
@@ -161,7 +165,7 @@ export async function unlock(
       `silvae:vault:master:${recovery ? "recovery" : "password"}:v1`,
     );
   } catch {
-    throw new Error("二次密码或恢复密钥不正确。");
+    throw new Error(translate(getActiveLocale(), "vault.crypto.invalidCredentials"));
   } finally {
     derived.fill(0);
   }

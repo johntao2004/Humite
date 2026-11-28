@@ -30,7 +30,7 @@ public class BookTitleFileService {
             String target = BookTitleFilename.inDirectory(file.relativePath(), title, file.format(), paths);
             if (target.equals(file.relativePath())) continue;
             if (file.status() != BookFileStatus.AVAILABLE) {
-                throw ApiException.conflict("BOOK_FILE_UNAVAILABLE", "书籍文件当前不可用，无法同步书名，请稍后重试。");
+                throw ApiException.localizedConflict("BOOK_FILE_UNAVAILABLE", "error.title_sync.file_unavailable");
             }
             // Reuse the permission, fingerprint, root, collision and idempotency checks of explicit file operations.
             String filename = target.substring(target.lastIndexOf('/') + 1);
@@ -39,17 +39,22 @@ public class BookTitleFileService {
             var preview = files.previewTitleRename(file, stem, principal);
             if (!preview.conflicts().isEmpty()) {
                 var conflict = preview.conflicts().getFirst();
-                throw ApiException.conflict(conflict.code(), "文件名同步失败：" + conflict.message());
+                throw ApiException.localizedConflict(
+                        conflict.code(), "error.title_sync.conflict", conflict.message());
             }
             var operation = files.execute(new ExecuteRequest(preview.previewToken(), preview.expectedFingerprint()),
                     "title-sync-" + UUID.randomUUID(), principal);
-            var execution = operations.claim(operation.id()).orElseThrow(() ->
-                    ApiException.conflict("BOOK_FILE_BUSY", "书籍文件已有操作正在进行，请稍后重试。"));
-            executor.execute(execution);
-            var result = operations.find(operation.id()).orElseThrow();
-            if (result.status() != FileOperationStatus.SUCCEEDED) {
-                throw ApiException.conflict(result.errorCode() == null ? "TITLE_SYNC_FAILED" : result.errorCode(),
-                        "文件名同步失败，书目信息未保存：" + result.errorDetail());
+            if (operation.status() == FileOperationStatus.PLANNED) {
+                var execution = operations.claim(operation.id()).orElseThrow(() ->
+                        ApiException.localizedConflict("BOOK_FILE_BUSY", "error.title_sync.file_busy"));
+                executor.execute(execution);
+                operation = operations.find(operation.id()).orElseThrow();
+            }
+            if (operation.status() != FileOperationStatus.SUCCEEDED) {
+                throw ApiException.localizedConflict(
+                        operation.errorCode() == null ? "TITLE_SYNC_FAILED" : operation.errorCode(),
+                        "error.title_sync.failed",
+                        operation.errorDetail());
             }
         }
     }

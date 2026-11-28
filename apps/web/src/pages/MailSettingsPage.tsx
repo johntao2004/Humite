@@ -1,15 +1,16 @@
 // 站点所有者配置 SMTP 并自动保存；已保存密码不会从设置读取响应回填，自动保存完成后再允许发送测试邮件。
 // Owner SMTP configuration auto-saves without refilling saved passwords; test mail unlocks once auto-save settles.
-import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { useMemo, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type MailSettings } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { AutoSaveError, useAutoSaveForm } from "../hooks/useAutoSaveForm";
+import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
 import { FormControl, InputLabel, MenuItem, Stack, Typography } from "../ui/primitives";
 import { TextField, Switch, Select } from "../ui/forms";
 import { Button } from "../ui/buttons";
 import { Alert } from "../ui/feedback";
-import { Skeleton } from "../ui/antd";
+import { Form, Input, Skeleton } from "../ui/antd";
 import { SectionHeader } from "../components/PageHeader";
 import "./settings-page.css";
 
@@ -18,50 +19,60 @@ interface MailFormDraft {
   portText: string;
 }
 
-function validateMailSettings(form: MailSettings, portText: string): { valid: boolean; port: number; error: string } {
+type MailTestErrorState =
+  | { kind: "fallback" }
+  | { kind: "raw"; message: string }
+  | null;
+
+function validateMailSettings(
+  form: MailSettings,
+  portText: string,
+  t: I18nContextValue["t"],
+): { valid: boolean; port: number; error: string } {
   const host = form.host.trim();
   if (!host || /[\s/@:]+/.test(host)) {
-    return { valid: false, port: form.port, error: "请检查 SMTP 主机，不要包含空格、斜杠或端口。" };
+    return { valid: false, port: form.port, error: t("settings.mail.validation.invalidHost") };
   }
   const trimmedPort = portText.trim();
   const port = Number(trimmedPort);
   if (!trimmedPort || !Number.isInteger(port) || port < 1 || port > 65535) {
-    return { valid: false, port: form.port, error: "SMTP 端口需为 1–65535 的整数。" };
+    return { valid: false, port: form.port, error: t("settings.mail.validation.invalidPort") };
   }
   if (form.security === "LOCAL" && !["localhost", "127.0.0.1"].includes(host)) {
-    return { valid: false, port, error: "不加密模式仅允许连接本机测试邮件服务。" };
+    return { valid: false, port, error: t("settings.mail.validation.localOnlyHost") };
   }
   const sender = form.sender.trim();
   if (!sender || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) {
-    return { valid: false, port, error: "请填写有效的发件邮箱。" };
+    return { valid: false, port, error: t("settings.mail.validation.invalidSender") };
   }
   const url = form.publicUrl.trim();
   if (!url) {
-    return { valid: false, port, error: "请填写 Humite 站点地址。" };
+    return { valid: false, port, error: t("settings.mail.validation.publicUrlRequired") };
   }
   try {
     const parsed = new URL(url);
     const local = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(parsed.hostname);
     const validScheme = parsed.protocol === "https:" || (local && parsed.protocol === "http:");
     if (!validScheme || parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname !== "" && parsed.pathname !== "/")) {
-      return { valid: false, port, error: "站点地址需要 HTTPS；本机测试可使用 http://127.0.0.1:4173。" };
+      return { valid: false, port, error: t("settings.mail.validation.invalidPublicUrl") };
     }
   } catch {
-    return { valid: false, port, error: "站点地址需要 HTTPS；本机测试可使用 http://127.0.0.1:4173。" };
+    return { valid: false, port, error: t("settings.mail.validation.invalidPublicUrl") };
   }
   return { valid: true, port, error: "" };
 }
 
 export function MailSettingsPage() {
+  const { t } = useI18n();
   const query = useQuery({ queryKey: ["mail-settings"], queryFn: api.mailSettings });
   if (query.isPending) return <Skeleton active />;
   if (query.isError || !query.data) {
     return (
       <Stack className="bk-settings-stack">
         <Stack className="bk-settings-card" spacing={2}>
-          <Alert severity="error">邮件配置加载失败。</Alert>
+          <Alert severity="error">{t("settings.mail.loadError")}</Alert>
           <Stack direction="row">
-            <Button onClick={() => void query.refetch()}>重试</Button>
+            <Button onClick={() => void query.refetch()}>{t("common.retry")}</Button>
           </Stack>
         </Stack>
       </Stack>
@@ -71,13 +82,14 @@ export function MailSettingsPage() {
 }
 
 function MailForm({ initial }: { initial: MailSettings }) {
+  const { t } = useI18n();
   const { user } = useAuth();
   const client = useQueryClient();
   const canEdit = user?.role === "OWNER";
   const [recipient, setRecipient] = useState("");
   const [testing, setTesting] = useState(false);
-  const [testMessage, setTestMessage] = useState("");
-  const [testError, setTestError] = useState("");
+  const [testSent, setTestSent] = useState(false);
+  const [testError, setTestError] = useState<MailTestErrorState>(null);
 
   const initialDraft = useMemo<MailFormDraft>(
     () => ({ settings: initial, portText: String(initial.port) }),
@@ -95,18 +107,18 @@ function MailForm({ initial }: { initial: MailSettings }) {
   } = useAutoSaveForm<MailFormDraft, MailSettings>({
     initial: initialDraft,
     canEdit,
-    validate: (current) => validateMailSettings(current.settings, current.portText).error,
+    validate: (current) => validateMailSettings(current.settings, current.portText, t).error,
     save: (current) => {
-      const check = validateMailSettings(current.settings, current.portText);
+      const check = validateMailSettings(current.settings, current.portText, t);
       return api.saveMailSettings({ ...current.settings, port: check.port });
     },
     mapSaved: (saved) => ({ settings: saved, portText: String(saved.port) }),
     onSaved: (saved) => client.setQueryData(["mail-settings"], saved),
     onEdit: () => {
-      setTestMessage("");
-      setTestError("");
+      setTestSent(false);
+      setTestError(null);
     },
-    errorFallback: "操作失败",
+    errorFallback: t("settings.mail.saveError"),
   });
 
   const { settings: form, portText } = draft;
@@ -115,7 +127,7 @@ function MailForm({ initial }: { initial: MailSettings }) {
     update((prev) => {
       const merged = { ...prev.settings, ...patch };
       const resolvedPortText = nextPortText ?? prev.portText;
-      const check = validateMailSettings(merged, resolvedPortText);
+      const check = validateMailSettings(merged, resolvedPortText, t);
       return {
         settings: check.valid ? { ...merged, port: check.port } : merged,
         portText: resolvedPortText,
@@ -123,44 +135,53 @@ function MailForm({ initial }: { initial: MailSettings }) {
     }, { immediate });
   };
 
-  const sendTest = async (event: FormEvent) => {
-    event.preventDefault();
+  const sendTest = async () => {
     setTesting(true);
-    setTestError("");
-    setTestMessage("");
+    setTestError(null);
+    setTestSent(false);
     try {
       await api.testMail(recipient);
-      setTestMessage("测试邮件已提交，请检查收件箱和垃圾邮件。");
+      setTestSent(true);
     } catch (reason) {
-      setTestError(reason instanceof Error ? reason.message : "发送失败");
+      setTestError(
+        reason instanceof Error && reason.message
+          ? { kind: "raw", message: reason.message }
+          : { kind: "fallback" },
+      );
     } finally {
       setTesting(false);
     }
   };
 
-  const displayError = saveError || testError;
+  const testErrorText =
+    testError === null
+      ? ""
+      : testError.kind === "raw"
+        ? testError.message
+        : t("settings.mail.testFailed");
+  const displayError = saveError || testErrorText;
 
   return (
     <Stack className="bk-settings-stack">
       <Stack className="bk-settings-card" spacing={2}>
-        <SectionHeader title="SMTP 配置" action={statusNode} />
-        <Typography color="text.secondary">设置邮件服务器，用于发送邮箱验证邮件和密码重置链接。只有站点所有者可以修改。</Typography>
+        <SectionHeader title={t("settings.mail.title")} action={statusNode} />
+        <Typography color="text.secondary">{t("settings.mail.description")}</Typography>
         <div className="bk-settings-toggle-list">
           <div className="bk-settings-toggle-row">
-            <Typography sx={{ minWidth: 0 }}>启用邮件服务</Typography>
+            <Typography sx={{ minWidth: 0 }}>{t("settings.mail.enableLabel")}</Typography>
             <Switch
               disabled={!canEdit}
               checked={form.enabled}
               sx={{ flexShrink: 0 }}
               onChange={(_, v) => applyChange({ enabled: v }, undefined, true)}
-              slotProps={{ input: { "aria-label": "启用邮件服务" } }}
+              slotProps={{ input: { "aria-label": t("settings.mail.enableLabel") } }}
             />
           </div>
         </div>
         <div className="bk-settings-field-grid">
           <TextField
             disabled={!canEdit}
-            label="SMTP 主机"
+            label={t("settings.mail.hostLabel")}
             required
             value={form.host}
             onChange={(e: ChangeEvent<HTMLInputElement>) => applyChange({ host: e.target.value })}
@@ -168,7 +189,7 @@ function MailForm({ initial }: { initial: MailSettings }) {
           />
           <TextField
             disabled={!canEdit}
-            label="SMTP 端口"
+            label={t("settings.mail.portLabel")}
             required
             type="number"
             value={portText}
@@ -177,22 +198,22 @@ function MailForm({ initial }: { initial: MailSettings }) {
             onBlur={handleBlur}
           />
           <FormControl fullWidth>
-            <InputLabel id="mail-security-label">连接加密</InputLabel>
+            <InputLabel id="mail-security-label">{t("settings.mail.securityLabel")}</InputLabel>
             <Select
               labelId="mail-security-label"
               disabled={!canEdit}
-              label="连接加密"
+              label={t("settings.mail.securityLabel")}
               value={form.security}
               onChange={(e: { target: { value: string } }) => applyChange({ security: e.target.value }, undefined, true)}
             >
-              <MenuItem value="STARTTLS">STARTTLS（通常为 587）</MenuItem>
-              <MenuItem value="TLS">TLS（通常为 465）</MenuItem>
-              <MenuItem value="LOCAL">本机测试，不加密</MenuItem>
+              <MenuItem value="STARTTLS">{t("settings.mail.securityOptions.starttls")}</MenuItem>
+              <MenuItem value="TLS">{t("settings.mail.securityOptions.tls")}</MenuItem>
+              <MenuItem value="LOCAL">{t("settings.mail.securityOptions.local")}</MenuItem>
             </Select>
           </FormControl>
           <TextField
             disabled={!canEdit}
-            label="SMTP 用户名"
+            label={t("settings.mail.usernameLabel")}
             autoComplete="off"
             value={form.username}
             onChange={(e: ChangeEvent<HTMLInputElement>) => applyChange({ username: e.target.value })}
@@ -201,17 +222,17 @@ function MailForm({ initial }: { initial: MailSettings }) {
           <TextField
             className="bk-settings-field-full"
             disabled={!canEdit}
-            label="SMTP 密码或授权码"
+            label={t("settings.mail.passwordLabel")}
             type="password"
             autoComplete="new-password"
-            helperText={form.passwordConfigured ? "已保存，留空保留原授权码。" : "填写邮件服务商提供的密码或授权码。"}
+            helperText={form.passwordConfigured ? t("settings.mail.passwordHelperConfigured") : t("settings.mail.passwordHelperEmpty")}
             value={form.password}
             onChange={(e: ChangeEvent<HTMLInputElement>) => applyChange({ password: e.target.value })}
             onBlur={handleBlur}
           />
           <TextField
             disabled={!canEdit}
-            label="发件邮箱"
+            label={t("settings.mail.senderLabel")}
             type="email"
             required
             value={form.sender}
@@ -220,10 +241,10 @@ function MailForm({ initial }: { initial: MailSettings }) {
           />
           <TextField
             disabled={!canEdit}
-            label="Humite 站点地址"
+            label={t("settings.mail.publicUrlLabel")}
             type="url"
             required
-            helperText="邮件链接将使用此地址。正式使用请填写可访问的 HTTPS 地址。"
+            helperText={t("settings.mail.publicUrlHelper")}
             value={form.publicUrl}
             onChange={(e: ChangeEvent<HTMLInputElement>) => applyChange({ publicUrl: e.target.value })}
             onBlur={handleBlur}
@@ -231,24 +252,31 @@ function MailForm({ initial }: { initial: MailSettings }) {
         </div>
       </Stack>
 
-      <Stack className="bk-settings-card" component="form" spacing={2} onSubmit={(e: FormEvent) => void sendTest(e)}>
+      <Form
+        layout="vertical"
+        className="bk-settings-card"
+        onFinish={() => void sendTest()}
+        style={{ display: "flex", flexDirection: "column", gap: 16 }}
+      >
         <SectionHeader
-          title="发送测试邮件"
-          action={<Button type="submit" disabled={testing || dirty || saveState === "saving" || !form.enabled || Boolean(saveError) || !canEdit}>{testing ? "发送中…" : "发送测试"}</Button>}
+          title={t("settings.mail.testSectionTitle")}
+          action={<Button type="submit" disabled={testing || dirty || saveState === "saving" || !form.enabled || Boolean(saveError) || !canEdit}>{testing ? t("settings.mail.testSendingButton") : t("settings.mail.testSendButton")}</Button>}
         />
-        <TextField
-          disabled={testing || !canEdit}
-          label="测试收件邮箱"
-          type="email"
-          required
-          value={recipient}
-          onChange={(e: ChangeEvent<HTMLInputElement>) => setRecipient(e.target.value)}
-        />
-        {dirty && <Typography color="text.secondary">请先完成有效配置保存，再发送测试邮件。</Typography>}
-      </Stack>
+        <Form.Item label={t("settings.mail.testRecipientLabel")} htmlFor="mail-test-recipient" required style={{ marginBottom: 0 }}>
+          <Input
+            id="mail-test-recipient"
+            disabled={testing || !canEdit}
+            type="email"
+            required
+            value={recipient}
+            onChange={(e) => setRecipient(e.target.value)}
+          />
+        </Form.Item>
+        {dirty && <Typography color="text.secondary">{t("settings.mail.testDirtyHint")}</Typography>}
+      </Form>
 
       <AutoSaveError error={displayError} />
-      {testMessage && <Alert severity="success">{testMessage}</Alert>}
+      {testSent && <Alert severity="success">{t("settings.mail.testSent")}</Alert>}
     </Stack>
   );
 }

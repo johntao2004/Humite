@@ -112,7 +112,7 @@ public class DisplayCatalogRepository {
                   ) bf on true
                  where e.catalog_id = 1 and e.book_id = ? and bf.id is not null
                 """, bookId).map(this::map)
-                .orElseThrow(() -> ApiException.notFound("DISPLAY_BOOK_NOT_FOUND", "这本书不在公共展示书目中。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("DISPLAY_BOOK_NOT_FOUND", "error.display_catalog.book_not_found"));
     }
 
     public boolean contains(UUID bookId) {
@@ -171,7 +171,7 @@ public class DisplayCatalogRepository {
         List<UUID> current = dsl.fetch("select book_id from display_catalog_entries where catalog_id = 1 order by sort_order, book_id")
                 .getValues("book_id", UUID.class);
         if (current.size() != orderedBookIds.size() || !new HashSet<>(current).equals(new HashSet<>(orderedBookIds))) {
-            throw ApiException.conflict("DISPLAY_CATALOG_CHANGED", "公共书单已发生变化，请刷新后重试。");
+            throw ApiException.localizedConflict("DISPLAY_CATALOG_CHANGED", "error.display_catalog.changed");
         }
         for (int index = 0; index < orderedBookIds.size(); index++) {
             dsl.execute("update display_catalog_entries set sort_order = ?, updated_at = now() where catalog_id = 1 and book_id = ?",
@@ -184,7 +184,7 @@ public class DisplayCatalogRepository {
     private void lockAndCheckRevision(long expectedRevision) {
         Long actual = lockCatalog();
         if (actual == null || actual != expectedRevision) {
-            throw ApiException.conflict("DISPLAY_CATALOG_CHANGED", "公共书单已发生变化，请刷新后重试。");
+            throw ApiException.localizedConflict("DISPLAY_CATALOG_CHANGED", "error.display_catalog.changed");
         }
     }
 
@@ -247,7 +247,7 @@ public class DisplayCatalogRepository {
                 if (expectedSort == BookSort.RECENT) OffsetDateTime.parse(key);
                 return new DisplayCursor(key, UUID.fromString(parts[2]));
             } catch (RuntimeException exception) {
-                throw ApiException.conflict("INVALID_DISPLAY_CURSOR", "公共书单游标无效，请重新加载。");
+                throw ApiException.localizedConflict("INVALID_DISPLAY_CURSOR", "error.display_catalog.invalid_cursor");
             }
         }
     }

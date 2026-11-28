@@ -6,6 +6,8 @@ export { default as ConfigProvider } from "antd/es/config-provider";
 export { default as Form } from "antd/es/form";
 export { default as Input } from "antd/es/input";
 export { default as QRCode } from "antd/es/qr-code";
+export { default as Select } from "antd/es/select";
+export { default as Switch } from "antd/es/switch";
 
 import { ActionButton as AntButton } from "./action-button";
 import AntInput from "antd/es/input";
@@ -13,7 +15,7 @@ import AntAlert from "antd/es/alert";
 import { statusTitle } from "./status-title";
 import AntList from "antd/es/list";
 import AntTable, { type TableProps } from "antd/es/table";
-import { tablePaginationDefaults } from "./table-pagination";
+import { useTablePaginationDefaults } from "./table-pagination";
 import AntRadio from "antd/es/radio";
 import AntSwitch from "antd/es/switch";
 import AntSlider from "antd/es/slider";
@@ -37,7 +39,8 @@ export {
 };
 
 export function DataTable<RecordType extends object = Record<string, unknown>>({ pagination, ...props }: TableProps<RecordType>) {
-  return <AntTable<RecordType> {...props} pagination={pagination === false ? false : { ...tablePaginationDefaults, ...pagination }} />;
+  const defaults = useTablePaginationDefaults();
+  return <AntTable<RecordType> {...props} pagination={pagination === false ? false : { ...defaults, ...pagination }} />;
 }
 export function TableAction(props: ComponentProps<typeof AntButton>) {
   return <AntButton {...props} type="default" size="small" />;

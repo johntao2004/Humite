@@ -46,7 +46,7 @@ public class ArticleCollectionService {
         var viewer = actor(principal);
         String query = q == null || q.isBlank() ? null : q.trim();
         if (query != null && query.length() > 200)
-            throw ApiException.badRequest("COLLECTION_QUERY_TOO_LONG", "合集搜索词不能超过 200 个字符。");
+            throw ApiException.localizedBadRequest("COLLECTION_QUERY_TOO_LONG", "error.collection.query_too_long");
         var rows = collections.findReadableCollections(viewer, query);
         var collectionIds = rows.stream().map(ArticleCollectionRepository.CollectionRow::id).toList();
         var counts = collections.countVisibleArticlesByCollection(collectionIds, viewer);
@@ -93,9 +93,11 @@ public class ArticleCollectionService {
             var related = collections.findRelatedIds(row.id());
             if (related.size() > MAX_ARTICLES) throw tooManyArticles();
             var sources = collections.findSources(related, viewer, false, true);
-            if (sources.size() != related.size()) throw ApiException.notFound("ARTICLE_NOT_FOUND", "部分文章不存在或无法访问。");
+            if (sources.size() != related.size()) {
+                throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND", "error.collection.articles_not_found");
+            }
             if (sources.stream().anyMatch(source -> !"PUBLIC".equals(source.visibility())))
-                throw ApiException.conflict("COLLECTION_PRIVATE_ARTICLES", "请先从合集移出私密文章，再向书库成员共享。");
+                throw ApiException.localizedConflict("COLLECTION_PRIVATE_ARTICLES", "error.collection.private_articles");
         }
         if (!collections.updateCollection(row.id(), viewer.id(), revision, cleanTitle, cleanDescription, cleanVisibility))
             throw revisionConflict();
@@ -116,29 +118,29 @@ public class ArticleCollectionService {
         var viewer = actor(principal);
         var row = editable(id, viewer);
         checkRevision(row, revision);
-        if (articleIds == null) throw ApiException.badRequest("ARTICLE_IDS_REQUIRED", "请提供文章 ID 列表。");
+        if (articleIds == null) throw ApiException.localizedBadRequest("ARTICLE_IDS_REQUIRED", "error.collection.article_ids_required");
         if (articleIds.size() > MAX_ARTICLES) throw tooManyArticles();
 
         var requested = new LinkedHashSet<>(articleIds);
-        if (requested.contains(null)) throw ApiException.badRequest("ARTICLE_ID_INVALID", "文章 ID 无效。");
+        if (requested.contains(null)) throw ApiException.localizedBadRequest("ARTICLE_ID_INVALID", "error.collection.article_id_invalid");
         var related = collections.findRelatedIds(row.id());
         if (related.size() > MAX_ARTICLES) throw tooManyArticles();
         if (requested.size() != articleIds.size())
-            throw ApiException.conflict("DUPLICATE_ARTICLE_ID", "请求中包含重复文章，请刷新合集后重试。");
+            throw ApiException.localizedConflict("DUPLICATE_ARTICLE_ID", "error.collection.duplicate_article");
         var relatedIds = new HashSet<>(related);
         for (UUID articleId : requested) {
             if (relatedIds.contains(articleId))
-                throw ApiException.conflict("ARTICLE_ALREADY_IN_COLLECTION", "文章已在合集中，请刷新后重试。");
+                throw ApiException.localizedConflict("ARTICLE_ALREADY_IN_COLLECTION", "error.collection.article_already_in");
         }
         var additions = List.copyOf(requested);
         if (related.size() + additions.size() > MAX_ARTICLES) throw tooManyArticles();
         boolean shared = "MEMBERS".equals(row.visibility());
         var sources = collections.findSources(additions, viewer, false, true);
         if (sources.size() != additions.size()) {
-            throw ApiException.notFound("ARTICLE_NOT_FOUND", "部分文章不存在或无法访问。");
+            throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND", "error.collection.articles_not_found");
         }
         if (shared && sources.stream().anyMatch(source -> !"PUBLIC".equals(source.visibility()))) {
-            throw ApiException.conflict("COLLECTION_ARTICLE_NOT_PUBLIC", "共享合集只能包含书库成员可以阅读的文章。");
+            throw ApiException.localizedConflict("COLLECTION_ARTICLE_NOT_PUBLIC", "error.collection.article_not_public");
         }
 
         if (!collections.bumpRevision(row.id(), viewer.id(), revision)) throw revisionConflict();
@@ -152,9 +154,9 @@ public class ArticleCollectionService {
         var viewer = actor(principal);
         var row = editable(id, viewer);
         checkRevision(row, revision);
-        UUID articleUuid = parseUuid(articleId, "ARTICLE_ID_INVALID", "文章 ID 格式无效。");
+        UUID articleUuid = parseUuid(articleId, "ARTICLE_ID_INVALID", "error.collection.article_id_format_invalid");
         if (!collections.findRelatedIds(row.id()).contains(articleUuid))
-            throw ApiException.notFound("COLLECTION_ARTICLE_NOT_FOUND", "合集内不存在这篇文章。");
+            throw ApiException.localizedNotFound("COLLECTION_ARTICLE_NOT_FOUND", "error.collection.article_not_found");
         if (!collections.bumpRevision(row.id(), viewer.id(), revision)) throw revisionConflict();
         if (!collections.deleteRelation(row.id(), articleUuid)) throw revisionConflict();
         return detailById(row.id(), viewer);
@@ -165,18 +167,20 @@ public class ArticleCollectionService {
         var viewer = actor(principal);
         var row = editable(id, viewer);
         checkRevision(row, revision);
-        if (articleIds == null) throw ApiException.badRequest("ARTICLE_IDS_REQUIRED", "请提供完整排序的文章 ID 列表。");
+        if (articleIds == null) {
+            throw ApiException.localizedBadRequest("ARTICLE_IDS_REQUIRED", "error.collection.reorder_ids_required");
+        }
         if (articleIds.size() > MAX_ARTICLES) throw tooManyArticles();
         if (articleIds.stream().anyMatch(java.util.Objects::isNull))
-            throw ApiException.badRequest("ARTICLE_ID_INVALID", "文章 ID 无效。");
+            throw ApiException.localizedBadRequest("ARTICLE_ID_INVALID", "error.collection.article_id_invalid");
         var unique = new LinkedHashSet<>(articleIds);
         if (unique.size() != articleIds.size())
-            throw ApiException.conflict("DUPLICATE_ARTICLE_ID", "排序列表不能包含重复文章。");
+            throw ApiException.localizedConflict("DUPLICATE_ARTICLE_ID", "error.collection.reorder_duplicate_article");
 
         var current = visibleArticles(row, viewer).stream().map(ArticleCollectionRepository.ArticleRow::id).toList();
         if (current.size() > MAX_ARTICLES) throw tooManyArticles();
         if (!new HashSet<>(current).equals(unique) || current.size() != articleIds.size())
-            throw ApiException.conflict("COLLECTION_ORDER_CHANGED", "合集文章已变化，请刷新后重新排序。");
+            throw ApiException.localizedConflict("COLLECTION_ORDER_CHANGED", "error.collection.order_changed");
         var hidden = collections.findHiddenRelatedIds(row, viewer);
         var completeStoredOrder = new ArrayList<UUID>(articleIds.size() + hidden.size());
         completeStoredOrder.addAll(articleIds);
@@ -189,13 +193,13 @@ public class ArticleCollectionService {
     }
 
     private HumiteUser actor(Principal principal) {
-        if (principal == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (principal == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.article.auth_required");
         return users.findByUsername(principal.getName())
-                .orElseThrow(() -> ApiException.forbidden("AUTH_REQUIRED", "请先登录。"));
+                .orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED", "error.article.auth_required"));
     }
 
     private ArticleCollectionRepository.CollectionRow readable(String rawId, HumiteUser viewer) {
-        UUID id = parseUuid(rawId, "COLLECTION_ID_INVALID", "合集 ID 格式无效。");
+        UUID id = parseUuid(rawId, "COLLECTION_ID_INVALID", "error.collection.id_invalid");
         var row = collections.findReadableCollection(id, viewer);
         if (row == null) throw collectionNotFound();
         return row;
@@ -204,7 +208,7 @@ public class ArticleCollectionService {
     private ArticleCollectionRepository.CollectionRow editable(String rawId, HumiteUser viewer) {
         var row = readable(rawId, viewer);
         if (!row.ownerId().equals(viewer.id()))
-            throw ApiException.forbidden("COLLECTION_EDIT_FORBIDDEN", "只有合集创建者可以编辑。");
+            throw ApiException.localizedForbidden("COLLECTION_EDIT_FORBIDDEN", "error.collection.edit_forbidden");
         return row;
     }
 
@@ -265,38 +269,38 @@ public class ArticleCollectionService {
 
     private static String validTitle(String title) {
         if (title == null || title.isBlank() || title.trim().length() > 240)
-            throw ApiException.badRequest("COLLECTION_TITLE_INVALID", "合集标题不能为空且不能超过 240 个字符。");
+            throw ApiException.localizedBadRequest("COLLECTION_TITLE_INVALID", "error.collection.title_invalid");
         return title.trim();
     }
 
     private static String validDescription(String description) {
         String value = description == null ? "" : description;
-        if (value.length() > 4000) throw ApiException.badRequest("COLLECTION_DESCRIPTION_TOO_LONG", "合集说明不能超过 4000 个字符。");
+        if (value.length() > 4000) throw ApiException.localizedBadRequest("COLLECTION_DESCRIPTION_TOO_LONG", "error.collection.description_too_long");
         return value;
     }
 
     private static String validVisibility(String visibility) {
-        if (!VISIBILITIES.contains(visibility)) throw ApiException.badRequest("COLLECTION_VISIBILITY_INVALID", "合集可见范围无效。");
+        if (!VISIBILITIES.contains(visibility)) throw ApiException.localizedBadRequest("COLLECTION_VISIBILITY_INVALID", "error.collection.visibility_invalid");
         return visibility;
     }
 
-    private static UUID parseUuid(String value, String code, String message) {
+    private static UUID parseUuid(String value, String code, String messageKey) {
         try {
             return UUID.fromString(value);
         } catch (RuntimeException invalid) {
-            throw ApiException.badRequest(code, message);
+            throw ApiException.localizedBadRequest(code, messageKey);
         }
     }
 
     private static ApiException collectionNotFound() {
-        return ApiException.notFound("COLLECTION_NOT_FOUND", "合集不存在或无权访问。");
+        return ApiException.localizedNotFound("COLLECTION_NOT_FOUND", "error.collection.not_found");
     }
 
     private static ApiException revisionConflict() {
-        return ApiException.conflict("REVISION_CONFLICT", "合集已被其他操作更新，请刷新后重试。");
+        return ApiException.localizedConflict("REVISION_CONFLICT", "error.collection.revision_conflict");
     }
 
     private static ApiException tooManyArticles() {
-        return ApiException.badRequest("COLLECTION_ARTICLE_LIMIT", "每个合集最多包含 1000 篇文章。");
+        return ApiException.localizedBadRequest("COLLECTION_ARTICLE_LIMIT", "error.collection.article_limit");
     }
 }

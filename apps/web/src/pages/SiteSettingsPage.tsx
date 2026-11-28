@@ -4,43 +4,60 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type SiteSettings } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { SectionHeader } from "../components/PageHeader";
-import { AutoSaveError, useAutoSaveForm } from "../hooks/useAutoSaveForm";
+import type { AppLocale } from "../domain/types";
+import { useAutoSaveForm } from "../hooks/useAutoSaveForm";
+import { AutoSaveError } from "../hooks/useAutoSaveForm";
+import { useI18n } from "../i18n/I18nContext";
+import { normalizeAppLocale } from "../i18n/locale-resolution";
+import type { MessageKey } from "../i18n/messages";
+import { DEFAULT_LOCALE, type TranslationParams } from "../i18n/types";
 import { Alert } from "../ui/feedback";
-import { TextField, Switch } from "../ui/forms";
-import { Stack, Typography } from "../ui/primitives";
+import { TextField, Switch, Select } from "../ui/forms";
+import { FormControl, InputLabel, MenuItem, Stack, Typography } from "../ui/primitives";
 import { Skeleton } from "../ui/antd";
 import "./settings-page.css";
 
-function validateSiteSettings(form: SiteSettings): string {
-  if (!form.name.trim()) return "请填写网站名称。";
+function validateSiteSettings(
+  form: SiteSettings,
+  t: (key: MessageKey, params?: TranslationParams) => string,
+): string {
+  if (!form.name.trim()) return t("settings.site.validation.nameRequired");
+  if (form.defaultLanguage !== "zh-CN" && form.defaultLanguage !== "en") {
+    return t("settings.site.validation.invalidDefaultLanguage");
+  }
   const url = form.publicUrl.trim();
   if (url) {
     try {
       const parsed = new URL(url);
       const validScheme = parsed.protocol === "https:" || parsed.protocol === "http:";
       if (!validScheme || parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname !== "" && parsed.pathname !== "/")) {
-        return "站点地址需为完整的 HTTP/HTTPS 域名地址，不含路径、账号、查询参数或片段。";
+        return t("settings.site.validation.invalidPublicUrl");
       }
     } catch {
-      return "站点地址需为完整的 HTTP/HTTPS 域名地址，不含路径、账号、查询参数或片段。";
+      return t("settings.site.validation.invalidPublicUrl");
     }
   }
   const email = form.contactEmail.trim();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return "请输入有效的公开联系邮箱。";
+    return t("settings.site.validation.invalidContactEmail");
   }
   return "";
 }
 
 export function SiteSettingsPage() {
   const { user } = useAuth();
+  const { t } = useI18n();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["site-settings"], queryFn: ({ signal }) => api.siteSettings(signal) });
   if (query.isPending) return <Skeleton active />;
-  if (query.isError || !query.data) return <Alert severity="error">无法读取个性化设置，请稍后重试。</Alert>;
+  if (query.isError || !query.data) return <Alert severity="error">{t("settings.site.loadError")}</Alert>;
+  const initial: SiteSettings = {
+    ...query.data,
+    defaultLanguage: normalizeAppLocale(query.data.defaultLanguage) ?? DEFAULT_LOCALE,
+  };
   return (
     <SiteSettingsForm
-      initial={query.data}
+      initial={initial}
       canEdit={user?.role === "OWNER"}
       onSaved={(result) => client.setQueryData(["site-settings"], result)}
     />
@@ -52,12 +69,14 @@ function SiteSettingsForm({ initial, canEdit, onSaved }: {
   canEdit: boolean;
   onSaved: (result: SiteSettings) => void;
 }) {
+  const { t } = useI18n();
   const { form, error, statusNode, update, handleBlur } = useAutoSaveForm({
     initial,
     canEdit,
-    validate: validateSiteSettings,
+    validate: (current) => validateSiteSettings(current, t),
     save: api.saveSiteSettings,
     onSaved,
+    errorFallback: t("settings.site.saveError"),
   });
 
   const scheduleUpdate = (key: keyof SiteSettings, value: string | boolean, immediate: boolean) => {
@@ -80,10 +99,10 @@ function SiteSettingsForm({ initial, canEdit, onSaved }: {
     <Stack className="bk-settings-stack">
       <AutoSaveError error={error} />
       <Stack className="bk-settings-card" spacing={2}>
-        <SectionHeader title="基本信息" action={statusNode} />
+        <SectionHeader title={t("settings.site.basicInfo")} action={statusNode} />
         <div className="bk-settings-field-grid">
           <TextField
-            label="网站名称"
+            label={t("settings.site.siteName")}
             required
             value={form.name}
             disabled={!canEdit}
@@ -92,10 +111,28 @@ function SiteSettingsForm({ initial, canEdit, onSaved }: {
             onBlur={handleBlur}
             slotProps={{ htmlInput: { maxLength: 80 } }}
           />
-          {field("tagline", "网站副标题", 120)}
+          {field("tagline", t("settings.site.tagline"), 120)}
+          <FormControl fullWidth className="bk-settings-field-full">
+            <InputLabel id="site-default-language-label">{t("settings.site.defaultLanguage")}</InputLabel>
+            <Select
+              labelId="site-default-language-label"
+              label={t("settings.site.defaultLanguage")}
+              value={form.defaultLanguage}
+              disabled={!canEdit}
+              onChange={(e: { target: { value: string } }) =>
+                scheduleUpdate("defaultLanguage", (normalizeAppLocale(e.target.value) ?? DEFAULT_LOCALE) as AppLocale, true)
+              }
+            >
+              <MenuItem value="zh-CN">{t("common.locales.zhCN")}</MenuItem>
+              <MenuItem value="en">{t("common.locales.en")}</MenuItem>
+            </Select>
+            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
+              {t("settings.site.defaultLanguageHelper")}
+            </Typography>
+          </FormControl>
           <TextField
             className="bk-settings-field-full"
-            label="网站简介"
+            label={t("settings.site.description")}
             multiline
             minRows={3}
             value={form.description}
@@ -107,48 +144,48 @@ function SiteSettingsForm({ initial, canEdit, onSaved }: {
         </div>
       </Stack>
       <Stack className="bk-settings-card" spacing={2}>
-        <SectionHeader title="可选功能" />
+        <SectionHeader title={t("settings.site.optionalFeatures")} />
         <div className="bk-settings-toggle-list">
           <div className="bk-settings-toggle-row">
-            <Typography sx={{ minWidth: 0 }}>启用3D 书库</Typography>
+            <Typography sx={{ minWidth: 0 }}>{t("settings.site.virtualLibraryEnabled")}</Typography>
             <Switch
               checked={form.virtualLibraryEnabled}
               disabled={!canEdit}
               sx={{ flexShrink: 0 }}
-              slotProps={{ input: { "aria-label": "启用3D 书库" } }}
+              slotProps={{ input: { "aria-label": t("settings.site.virtualLibraryEnabled") } }}
               onChange={(_, checked) => scheduleUpdate("virtualLibraryEnabled", checked, true)}
             />
           </div>
         </div>
       </Stack>
       <Stack className="bk-settings-card" spacing={2}>
-        <SectionHeader title="域名与搜索引擎" />
+        <SectionHeader title={t("settings.site.domainAndSearch")} />
         <div className="bk-settings-field-grid">
-          {field("publicUrl", "站点地址（域名）", 255, "完整网址，留空使用当前地址。")}
-          {field("keywords", "网站关键词", 250, "用逗号分隔")}
+          {field("publicUrl", t("settings.site.publicUrl"), 255, t("settings.site.publicUrlHelper"))}
+          {field("keywords", t("settings.site.keywords"), 250, t("settings.site.keywordsHelper"))}
         </div>
         <div className="bk-settings-toggle-list">
           <div className="bk-settings-toggle-row">
-            <Typography sx={{ minWidth: 0 }}>允许搜索引擎收录</Typography>
+            <Typography sx={{ minWidth: 0 }}>{t("settings.site.allowIndexing")}</Typography>
             <Switch
               checked={form.allowIndexing}
               disabled={!canEdit}
               sx={{ flexShrink: 0 }}
-              slotProps={{ input: { "aria-label": "允许搜索引擎收录" } }}
+              slotProps={{ input: { "aria-label": t("settings.site.allowIndexing") } }}
               onChange={(_, checked) => scheduleUpdate("allowIndexing", checked, true)}
             />
           </div>
         </div>
       </Stack>
       <Stack className="bk-settings-card" spacing={2}>
-        <SectionHeader title="备案与页脚" />
+        <SectionHeader title={t("settings.site.filingAndFooter")} />
         <div className="bk-settings-field-grid">
-          {field("icpNumber", "ICP备案号", 80)}
-          {field("policeNumber", "公安备案号", 80)}
-          {field("copyright", "版权说明", 200)}
+          {field("icpNumber", t("settings.site.icpNumber"), 80)}
+          {field("policeNumber", t("settings.site.policeNumber"), 80)}
+          {field("copyright", t("settings.site.copyright"), 200)}
           <TextField
             type="email"
-            label="公开联系邮箱"
+            label={t("settings.site.contactEmail")}
             value={form.contactEmail}
             disabled={!canEdit}
             onChange={(e) => scheduleUpdate("contactEmail", e.target.value, false)}

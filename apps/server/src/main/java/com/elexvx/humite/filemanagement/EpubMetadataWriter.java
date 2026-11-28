@@ -1,6 +1,7 @@
 package com.elexvx.humite.filemanagement;
 
 import com.elexvx.humite.catalog.BookMetadataRepository.BookMetadata;
+import com.elexvx.humite.common.HumiteMessages;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -24,6 +25,8 @@ import javax.xml.transform.OutputKeys;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -38,6 +41,20 @@ public class EpubMetadataWriter {
     private static final int MAX_MIMETYPE_BYTES = 4096;
     private static final int MAX_EPUB_ENTRIES = 20_000;
     private static final long MAX_EPUB_UNCOMPRESSED_BYTES = 4L * 1024 * 1024 * 1024;
+    private final HumiteMessages messages;
+
+    public EpubMetadataWriter() {
+        this((HumiteMessages) null);
+    }
+
+    @Autowired
+    public EpubMetadataWriter(ObjectProvider<HumiteMessages> messagesProvider) {
+        this(messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private EpubMetadataWriter(HumiteMessages messages) {
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+    }
 
     public void write(Path source, Path target, BookMetadata metadata, Path libraryRoot) throws IOException {
         long compressedSize = Math.max(1L, Files.size(source));
@@ -57,7 +74,7 @@ public class EpubMetadataWriter {
                 if (original.getName().equals("mimetype")) continue;
                 entryCount++;
                 if (entryCount > MAX_EPUB_ENTRIES) {
-                    throw new IOException("EPUB 条目数量超过安全限制");
+                    throw new IOException(messages.get("error.epub.too_many_entries"));
                 }
                 ZipEntry next = new ZipEntry(original.getName());
                 next.setTime(original.getTime());
@@ -69,7 +86,8 @@ public class EpubMetadataWriter {
                 output.putNextEntry(next);
                 if (original.getName().equals(opfPath)) {
                     try (InputStream input = zip.getInputStream(original)) {
-                        byte[] opfBytes = FileInspector.readBounded(input, MAX_XML_BYTES, "EPUB OPF 超过安全限制");
+                        byte[] opfBytes = FileInspector.readBounded(
+                                input, MAX_XML_BYTES, messages.get("error.epub.opf_too_large"));
                         totalBytes = addAndCheckTotal(totalBytes, opfBytes.length, maxTotalBytes);
                         output.write(updatePackage(new ByteArrayInputStream(opfBytes), metadata));
                     }
@@ -79,7 +97,8 @@ public class EpubMetadataWriter {
                 } else {
                     try (InputStream input = zip.getInputStream(original)) {
                         totalBytes += FileInspector.copyBounded(
-                                input, output, maxTotalBytes - totalBytes, "EPUB 解压大小超过安全限制");
+                                input, output, maxTotalBytes - totalBytes,
+                                messages.get("error.epub.uncompressed_too_large"));
                     }
                 }
                 output.closeEntry();
@@ -87,10 +106,10 @@ public class EpubMetadataWriter {
         }
     }
 
-    private static long addAndCheckTotal(long current, long delta, long limit) throws IOException {
+    private long addAndCheckTotal(long current, long delta, long limit) throws IOException {
         long next = Math.addExact(current, delta);
         if (next > limit) {
-            throw new IOException("EPUB 解压大小超过安全限制");
+            throw new IOException(messages.get("error.epub.uncompressed_too_large"));
         }
         return next;
     }
@@ -104,23 +123,23 @@ public class EpubMetadataWriter {
         Path candidate = canonicalRoot.resolve(metadata.coverCacheKey()).normalize();
         if (!candidate.startsWith(canonicalRoot) || Files.isSymbolicLink(candidate)
                 || !Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("EPUB 封面缓存路径不安全或不存在");
+            throw new IOException(messages.get("error.epub.cover_cache_unsafe"));
         }
         Path real = candidate.toRealPath();
         if (!real.startsWith(canonicalRoot) || Files.size(real) > MAX_COVER_BYTES) {
-            throw new IOException("EPUB 封面缓存越界或过大");
+            throw new IOException(messages.get("error.epub.cover_cache_too_large"));
         }
         try (InputStream coverStream = Files.newInputStream(real)) {
             return new CoverReplacement(entryName,
-                    FileInspector.readBounded(coverStream, MAX_COVER_BYTES, "EPUB 封面缓存超过安全限制"));
+                    FileInspector.readBounded(coverStream, MAX_COVER_BYTES, messages.get("error.epub.cover_cache_limit")));
         }
     }
 
     private String findCoverEntry(ZipFile zip, String opfPath) throws IOException {
         var opf = zip.getEntry(opfPath);
-        if (opf == null) throw new IOException("EPUB 缺少 OPF 文件");
+        if (opf == null) throw new IOException(messages.get("error.epub.opf_missing"));
         try (InputStream input = zip.getInputStream(opf)) {
-            byte[] bytes = FileInspector.readBounded(input, MAX_XML_BYTES, "EPUB OPF 超过安全限制");
+            byte[] bytes = FileInspector.readBounded(input, MAX_XML_BYTES, messages.get("error.epub.opf_too_large"));
             Document document = FileInspector.secureXmlFactory().newDocumentBuilder()
                     .parse(new ByteArrayInputStream(bytes));
             String coverId = null;
@@ -142,33 +161,34 @@ public class EpubMetadataWriter {
         } catch (IOException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new IOException("无法定位 EPUB 封面", exception);
+            throw new IOException(messages.get("error.epub.cover_locate_failed"), exception);
         }
     }
 
     private String findPackagePath(ZipFile zip) throws IOException {
         var container = zip.getEntry("META-INF/container.xml");
-        if (container == null) throw new IOException("EPUB 缺少 container.xml");
+        if (container == null) throw new IOException(messages.get("error.epub.container_missing"));
         try (InputStream input = zip.getInputStream(container)) {
-            byte[] bytes = FileInspector.readBounded(input, MAX_XML_BYTES, "EPUB container.xml 超过安全限制");
+            byte[] bytes = FileInspector.readBounded(
+                    input, MAX_XML_BYTES, messages.get("error.epub.container_too_large"));
             Document document = FileInspector.secureXmlFactory().newDocumentBuilder()
                     .parse(new ByteArrayInputStream(bytes));
             var rootfiles = document.getElementsByTagNameNS("*", "rootfile");
-            if (rootfiles.getLength() == 0) throw new IOException("EPUB 未声明 OPF 文件");
+            if (rootfiles.getLength() == 0) throw new IOException(messages.get("error.epub.opf_undeclared"));
             return ((Element) rootfiles.item(0)).getAttribute("full-path");
         } catch (IOException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new IOException("无法读取 EPUB 包结构", exception);
+            throw new IOException(messages.get("error.epub.package_parse_failed"), exception);
         }
     }
 
     private long writeMimetypeFirst(ZipFile zip, ZipOutputStream output) throws IOException {
         var entry = zip.getEntry("mimetype");
-        if (entry == null) throw new IOException("EPUB 缺少 mimetype");
+        if (entry == null) throw new IOException(messages.get("error.epub.mimetype_missing"));
         byte[] bytes;
         try (InputStream input = zip.getInputStream(entry)) {
-            bytes = FileInspector.readBounded(input, MAX_MIMETYPE_BYTES, "EPUB mimetype 超过安全限制");
+            bytes = FileInspector.readBounded(input, MAX_MIMETYPE_BYTES, messages.get("error.epub.mimetype_too_large"));
         }
         CRC32 crc = new CRC32();
         crc.update(bytes);
@@ -187,7 +207,7 @@ public class EpubMetadataWriter {
         try {
             Document document = FileInspector.secureXmlFactory().newDocumentBuilder().parse(input);
             Element metadataElement = (Element) document.getElementsByTagNameNS("*", "metadata").item(0);
-            if (metadataElement == null) throw new IOException("EPUB OPF 缺少 metadata");
+            if (metadataElement == null) throw new IOException(messages.get("error.epub.metadata_missing"));
             setDc(document, metadataElement, "title", metadata.title());
             setDc(document, metadataElement, "creator", metadata.author());
             replaceLanguages(document, metadataElement, metadata.language());
@@ -218,7 +238,7 @@ public class EpubMetadataWriter {
         } catch (IOException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new IOException("无法更新 EPUB 元数据", exception);
+            throw new IOException(messages.get("error.epub.update_failed"), exception);
         }
     }
 

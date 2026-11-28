@@ -52,24 +52,24 @@ public class BookController {
     @GetMapping("/{id}")
     BookRepository.BookSummary get(@PathVariable UUID id, Principal principal) {
         return books.findSummary(userId(principal), id)
-                .orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
     }
 
     @GetMapping("/{id}/cover")
     ResponseEntity<FileSystemResource> cover(@PathVariable UUID id) {
-        var location = books.findCover(id).orElseThrow(() -> ApiException.notFound("COVER_NOT_FOUND", "尚未生成封面。"));
+        var location = books.findCover(id).orElseThrow(() -> ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.not_generated"));
         Path root;
         Path cover;
         try {
             root = Path.of(location.canonicalRoot() == null ? location.configuredRoot() : location.canonicalRoot()).toRealPath();
             Path candidate = resolveCoverCandidate(root, location.relativePath());
             if (candidate == null) {
-                throw ApiException.notFound("COVER_NOT_FOUND", "封面缓存不存在。");
+                throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.cache_missing");
             }
             cover = candidate.toRealPath();
-            if (!cover.startsWith(root)) throw ApiException.notFound("COVER_NOT_FOUND", "封面缓存不存在。");
+            if (!cover.startsWith(root)) throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.cache_missing");
         } catch (java.io.IOException exception) {
-            throw ApiException.notFound("COVER_NOT_FOUND", "封面缓存不存在。");
+            throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.cache_missing");
         }
         String lower = cover.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
         MediaType type = lower.endsWith(".png") ? MediaType.IMAGE_PNG

@@ -2,18 +2,34 @@ package com.elexvx.humite.filemanagement;
 
 import static com.elexvx.humite.filemanagement.FileTaskHistoryModels.*;
 
+import com.elexvx.humite.common.HumiteMessages;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 /** Explicit module gateway exposing only the fields needed by the combined history endpoint. */
 @Repository
 public class FileOperationTaskHistoryGateway {
     private final DSLContext dsl;
+    private final HumiteMessages messages;
 
-    public FileOperationTaskHistoryGateway(DSLContext dsl) { this.dsl = dsl; }
+    public FileOperationTaskHistoryGateway(DSLContext dsl) {
+        this(dsl, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public FileOperationTaskHistoryGateway(DSLContext dsl, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(dsl, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private FileOperationTaskHistoryGateway(DSLContext dsl, HumiteMessages messages) {
+        this.dsl = dsl;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+    }
 
     public List<Entry> page(int limit, long offset) {
         return dsl.fetch("""
@@ -27,8 +43,8 @@ public class FileOperationTaskHistoryGateway {
 
     public long count() { return dsl.fetchCount(dsl.selectFrom("file_operations")); }
 
-    private static String title(String sourcePath) {
-        if (sourcePath == null || sourcePath.isBlank()) return "文件任务";
+    private String title(String sourcePath) {
+        if (sourcePath == null || sourcePath.isBlank()) return messages.get("file_task.default_title");
         String name = sourcePath.substring(Math.max(sourcePath.lastIndexOf('/'), sourcePath.lastIndexOf('\\')) + 1);
         return name.replaceFirst("(?i)\\.(epub|pdf)$", "");
     }

@@ -1,4 +1,7 @@
 import { EpubCFI } from "epubjs";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
+import type { AppLocale } from "../../i18n/types";
 import type { TocItem } from "./types";
 
 const cfi = new EpubCFI();
@@ -41,7 +44,10 @@ export function bookmarkTocIndex(locator: string, items: TocItem[]) {
   return best;
 }
 
-export function bookmarkLabel(locator: string, index: number) {
+export function bookmarkLabel(locator: string, index: number, locale: AppLocale = getActiveLocale()) {
   const position = pdfBookmarkPosition(locator);
-  return position ? `第 ${position.page} 页${position.offset ? ` · 分页 ${position.offset + 1}` : ""}` : `书签 ${index + 1}`;
+  if (!position) return translate(locale, "reader.bookmarks.unnamedLabel", { index: index + 1 });
+  return position.offset
+    ? translate(locale, "reader.bookmarks.pdfPageOffsetLabel", { page: position.page, offset: position.offset + 1 })
+    : translate(locale, "reader.bookmarks.pdfPageLabel", { page: position.page });
 }

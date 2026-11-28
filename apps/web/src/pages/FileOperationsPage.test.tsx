@@ -3,6 +3,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { api } from "../api/client";
+import { formatDateTime } from "../i18n/format";
 import { TestProviders } from "../test/TestProviders";
 import { FileOperationsPage } from "./FileOperationsPage";
 
@@ -76,5 +77,35 @@ describe("FileOperationsPage", () => {
     fireEvent.click(screen.getByTitle("下一页"));
     await screen.findByText("第二页首项");
     expect(api.listFileTaskHistoryPage).toHaveBeenLastCalledWith(1, 5);
+  });
+
+  it("localizes table headers, operations, statuses, timestamps, and pagination in English", async () => {
+    render(<TestProviders locale="en"><FileOperationsPage /></TestProviders>);
+
+    const table = await screen.findByRole("table", { name: "File operations" });
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "Task",
+      "Book",
+      "Status",
+      "Time",
+    ]);
+    expect(await within(table).findByText("Move to Recycle Bin")).toBeInTheDocument();
+    expect(within(table).getByText("Upload Book")).toBeInTheDocument();
+    expect(within(table).getByText("Inspecting")).toBeInTheDocument();
+    expect(within(table).getByText("Processing")).toBeInTheDocument();
+    expect(within(table).getAllByText("Completed")).toHaveLength(2);
+    const expectedTime = formatDateTime("2026-08-20T07:02:00Z", "en", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    expect(within(table).getByText(expectedTime)).toBeInTheDocument();
+    expect(screen.getByText("4 items")).toBeInTheDocument();
+
+    vi.mocked(api.listFileTaskHistoryPage).mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Unable to load file operation history. Please refresh and try again.")).toBeInTheDocument();
   });
 });

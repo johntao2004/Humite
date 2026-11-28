@@ -114,3 +114,24 @@ it("renders global search results across articles, collections, notes, posts, bo
   expect(screen.getByRole("heading", { name: "认知偏差" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "在知识图谱中查看" })).toHaveAttribute("href", `/knowledge-graph?q=${encodeURIComponent("认知偏差")}`);
 });
+
+it("renders English search headings, counts, and post kinds when locale is en", async () => {
+  vi.mocked(articles.list).mockResolvedValue([{ id: "art-1", title: "Cognitive Notes", author: "", source_url: "https://example.test", published_at: "", visibility: "PUBLIC", tags: "", excerpt: "Excerpt", created_at: "", updated_at: "" }]);
+  vi.mocked(articleCollections.list).mockResolvedValue({ items: [{ id: "col-1", title: "Study Collection", description: "", visibility: "MEMBERS", ownerDisplayName: "Lin", ownedByViewer: true, editable: true, articleCount: 2, previewArticles: [], revision: 1, createdAt: "", updatedAt: "" }] });
+  vi.mocked(readingPosts.list).mockResolvedValue({ items: [{ id: "post-1", kind: "BOOK", sourceId: "book-1", sourceTitle: "Thinking Fast", userId: "user-owner", authorName: "Lin", title: "Cognitive Essay", markdown: null, excerpt: "Essay excerpt", visibility: "PRIVATE", revision: 1, createdAt: "", updatedAt: "" }], nextCursor: null });
+  vi.mocked(api.listBookKnowledge).mockResolvedValue([{ bookId: "book-1", status: "READY", providerId: "local", sampledSections: 1, totalSections: 4, generatedAt: "", points: [{ name: "Cognitive Bias", quote: "Systematic deviation", locator: "page:3" }] }]);
+
+  render(<TestProviders locale="en" initialPath="/search?q=cognitive"><SearchPage /></TestProviders>);
+
+  expect(await screen.findByRole("heading", { name: "Search", level: 1 })).toBeInTheDocument();
+  expect(screen.getByText('Search results for "cognitive"')).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Articles" })).toBeInTheDocument();
+  expect(screen.getByText("Unknown Author")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Collections" })).toBeInTheDocument();
+  expect(screen.getByText("2 articles · Lin")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Reading Posts" })).toBeInTheDocument();
+  expect(screen.getByText("Book Post · Thinking Fast · Lin")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Knowledge Points" })).toBeInTheDocument();
+  expect(screen.getByText("1 related books")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "View in Knowledge Graph" })).toBeInTheDocument();
+});

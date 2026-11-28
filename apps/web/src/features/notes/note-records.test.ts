@@ -50,4 +50,18 @@ describe("private note presentation and exports", () => {
     expect(csv).toContain('"\'=HYPERLINK()"');
     expect(csv).toContain(text.replaceAll('"', '""'));
   });
+
+  it("localizes collected fallback title and Markdown/CSV exports in English", () => {
+    const notes = collectNotes(
+      [{ id: "b1", bookId: "book-1", type: "NOTE", quote: "Quoted line", note: "Note body", style: "HIGHLIGHT", locator: "l1", createdAt: "2026-10-22" }],
+      [],
+      "en",
+    );
+    expect(notes[0].sourceTitle).toBe("Book");
+    const md = notesExport(notes, "md", "en");
+    expect(md).toContain("# Reading Notes");
+    expect(md).toContain("[Return to Text]");
+    const csv = notesExport(notes, "csv", "en");
+    expect(csv).toContain('"Source Type","Source","Author","Excerpt","Note","Recorded At","Source Link"');
+  });
 });

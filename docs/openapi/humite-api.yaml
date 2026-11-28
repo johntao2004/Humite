@@ -26,6 +26,7 @@ tags:
   - name: Book uploads
   - name: AI
   - name: Reader fonts
+  - name: System updates
 
 paths:
   /vault/key/open:
@@ -153,17 +154,37 @@ paths:
         '200': { description: 已保存, content: { application/json: { schema: { $ref: '#/components/schemas/VaultPolicy' } } } }
         '403': { description: 仅站点所有者可修改 }
         '409': { description: 修订冲突或服务器未配置加密密钥 }
+  /users/login-two-factor-policy:
+    get:
+      tags: [Users]
+      operationId: getLoginTwoFactorPolicy
+      summary: 查看登录二次验证开关及服务器 2FA 密钥配置状态
+      responses:
+        '200': { description: 管理员与站点所有者可查看, content: { application/json: { schema: { $ref: '#/components/schemas/LoginTwoFactorPolicy' } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [Users]
+      operationId: saveLoginTwoFactorPolicy
+      summary: 站点所有者开启或关闭登录二次验证开关
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginTwoFactorPolicyInput' }
+      responses:
+        '200': { description: 已保存, content: { application/json: { schema: { $ref: '#/components/schemas/LoginTwoFactorPolicy' } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /auth/two-factor/status:
     get:
       tags: [Auth]
-      summary: 当前用户身份验证器绑定与本会话的加密书库授权状态
+      summary: 当前用户身份验证器绑定状态、登录二次验证开关与本会话的加密书库授权状态
       responses:
         '200': { description: 不返回种子或备用验证码, content: { application/json: { schema: { $ref: '#/components/schemas/TwoFactorStatus' } } } }
-        '403': { description: 当前角色没有加密书库权限 }
   /auth/two-factor/enrollment:
     post:
       tags: [Auth]
-      summary: 验证当前登录密码，获取 10 分钟有效的 TOTP 二维码资料
+      summary: 验证当前登录密码，获取 10 分钟有效的 TOTP 二维码资料（所有已激活账户均可绑定）
       requestBody:
         required: true
         content:
@@ -178,16 +199,8 @@ paths:
           description: 仅本次返回绑定种子，禁止缓存
           content:
             application/json:
-              schema:
-                type: object
-                required: [id, secret, uri, expiresAt]
-                properties:
-                  id: { type: string, format: uuid }
-                  secret: { type: string }
-                  uri: { type: string }
-                  expiresAt: { type: integer, format: int64 }
+              schema: { $ref: '#/components/schemas/TwoFactorEnrollment' }
         '400': { description: 登录密码不正确 }
-        '403': { description: 功能未启用或无权限 }
         '409': { description: 已绑定或未配置服务器密钥 }
         '429': { description: 验证尝试过于频繁 }
   /auth/two-factor/confirm:
@@ -198,15 +211,10 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [id, code]
-              properties:
-                id: { type: string, format: uuid }
-                code: { type: string, pattern: '^[0-9]{6}$' }
+            schema: { $ref: '#/components/schemas/TwoFactorConfirmation' }
       responses:
         '200':
-          description: 备用验证码仅返回一次，并授予本会话 5 分钟加密书库访问权限
+          description: 备用验证码仅返回一次；若加密书库已启用且当前账户具备加密书库权限，同时授予本会话 5 分钟加密书库访问权限
           content:
             application/json:
               schema:
@@ -215,7 +223,7 @@ paths:
                 properties:
                   recoveryCodes: { type: array, items: { type: string } }
         '400': { description: 动态验证码无效 }
-        '409': { description: 绑定过期或已完成 }
+        '409': { description: 绑定过期、已完成或未配置服务器密钥 }
         '429': { description: 验证尝试过于频繁 }
   /auth/two-factor/verify:
     post:
@@ -376,6 +384,27 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
+  /auth/recovery/options:
+    get:
+      tags: [Auth]
+      operationId: getRecoveryOptions
+      summary: 查询当前实例可用的找回密码方式（邮件服务或双因素认证）
+      security: []
+      responses:
+        '200': { description: 可用找回方式, content: { application/json: { schema: { $ref: '#/components/schemas/RecoveryOptions' } } } }
+  /auth/recovery/two-factor/reset:
+    post:
+      tags: [Auth]
+      operationId: resetPasswordByTwoFactor
+      summary: 在未启用邮件服务或账户未绑定恢复邮箱时通过双因素认证重置密码并撤销全部旧会话
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TwoFactorRecoveryResetInput' } } } }
+      responses:
+        '204': { description: 密码已重置且旧会话已全部撤销 }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
   /auth/recovery/request:
     post:
       tags: [Auth]
@@ -461,9 +490,60 @@ paths:
       operationId: login
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/LoginRequest' } } } }
       responses:
-        '200': { description: Authenticated session, content: { application/json: { schema: { $ref: '#/components/schemas/SessionUser' } } } }
+        '200': { description: Authenticated session or two-factor challenge, content: { application/json: { schema: { $ref: '#/components/schemas/LoginResponse' } } } }
         '401': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/Problem' }
+  /auth/login/two-factor/verify:
+    post:
+      tags: [Auth]
+      security: []
+      operationId: verifyLoginTwoFactor
+      summary: 使用动态验证码或一次性备用验证码完成待验证登录会话并建立已认证会话
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TwoFactorVerification' } } } }
+      responses:
+        '200': { description: 登录成功并建立认证会话, content: { application/json: { schema: { $ref: '#/components/schemas/SessionUser' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /auth/login/two-factor/enrollment:
+    post:
+      tags: [Auth]
+      security: []
+      operationId: beginLoginTwoFactorEnrollment
+      summary: 为尚未绑定身份验证器的待验证登录会话生成 TOTP 绑定二维码资料
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: 仅本次返回绑定种子，禁止缓存, content: { application/json: { schema: { $ref: '#/components/schemas/TwoFactorEnrollment' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /auth/login/two-factor/confirm:
+    post:
+      tags: [Auth]
+      security: []
+      operationId: confirmLoginTwoFactorEnrollment
+      summary: 验证 6 位动态验证码完成首次绑定并完成登录
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TwoFactorConfirmation' } } } }
+      responses:
+        '200': { description: 绑定成功且建立认证会话，备用验证码仅返回一次, content: { application/json: { schema: { $ref: '#/components/schemas/LoginTwoFactorConfirmResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /auth/login/two-factor/cancel:
+    post:
+      tags: [Auth]
+      security: []
+      operationId: cancelLoginTwoFactor
+      summary: 取消当前待验证登录会话并清除会话状态
+      responses:
+        '204': { description: 已取消待验证登录状态 }
+        '403': { $ref: '#/components/responses/Problem' }
   /auth/session:
     get:
       tags: [Auth]
@@ -476,6 +556,22 @@ paths:
       operationId: getSessionStatus
       responses:
         '200': { description: Current session lifetime and revocation status, content: { application/json: { schema: { $ref: '#/components/schemas/SessionStatus' } } } }
+  /auth/preferences:
+    put:
+      tags: [Auth]
+      operationId: updatePreferences
+      summary: 更新当前登录用户的个人语言偏好
+      description: 无需当前密码，且不会使当前登录会话失效或轮换。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdatePreferencesRequest' }
+      responses:
+        '200': { description: Updated session, content: { application/json: { schema: { $ref: '#/components/schemas/SessionUser' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /users/security-settings:
     get:
       tags: [Users]
@@ -570,6 +666,19 @@ paths:
         '400': { description: Invalid or incomplete policy or dependency }
         '403': { description: Owner required or grant outside role ceiling }
         '409': { description: Policy revision conflict }
+  /role-permissions/definitions:
+    get:
+      tags: [Auth]
+      operationId: listRolePermissionDefinitions
+      responses:
+        '200':
+          description: Localized role permission catalog definitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PermissionDefinition' }
+        '403': { description: Owner required }
   /users/{id}/role:
     patch:
       tags: [Users]
@@ -599,7 +708,7 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChangePasswordRequest' } } } }
       responses:
         '200': { description: Updated session, content: { application/json: { schema: { $ref: '#/components/schemas/SessionUser' } } } }
-        '400': { description: Current password is required or invalid, or the new password fails policy validation }
+        '400': { description: 'Current password is required or invalid, or the new password fails policy validation' }
         '409': { description: The credential or account state changed during the request }
   /auth/logout:
     post:
@@ -1320,7 +1429,7 @@ paths:
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/FileOperationExecuteRequest' } } } }
       responses:
-        '200': { description: Queued or existing idempotent operation, content: { application/json: { schema: { $ref: '#/components/schemas/FileOperation' } } } }
+        '200': { description: 'Synchronous rename result, or queued or existing idempotent operation', content: { application/json: { schema: { $ref: '#/components/schemas/FileOperation' } } } }
   /file-operations/{id}:
     get:
       tags: [File operations]
@@ -1607,7 +1716,7 @@ paths:
       operationId: fetchArticleStream
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ArticleFetchRequest' } } } }
       responses:
-        '200': { description: NDJSON stream of progress, error, or result events, content: { application/x-ndjson: { schema: { type: string } } } }
+        '200': { description: 'NDJSON stream of progress, error, or result events', content: { application/x-ndjson: { schema: { type: string } } } }
   /articles/batch-import:
     post:
       tags: [Articles]
@@ -1692,7 +1801,7 @@ paths:
         - { name: sourceId, in: query, required: false, description: Optional source book ID filter when kind=BOOK (returns visible book reviews with full markdown), schema: { type: string, format: uuid } }
         - { name: cursor, in: query, schema: { type: string } }
       responses:
-        '200': { description: Current user reading posts across books and articles, or visible book reviews when kind=BOOK and sourceId is specified, content: { application/json: { schema: { $ref: '#/components/schemas/ReadingPostPage' } } } }
+        '200': { description: 'Current user reading posts across books and articles, or visible book reviews when kind=BOOK and sourceId is specified', content: { application/json: { schema: { $ref: '#/components/schemas/ReadingPostPage' } } } }
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
     post:
@@ -1718,6 +1827,70 @@ paths:
       responses:
         '200': { description: Updated reading post, content: { application/json: { schema: { $ref: '#/components/schemas/ReadingPost' } } } }
         '409': { $ref: '#/components/responses/Problem' }
+  /system-updates/status:
+    get:
+      tags: [System updates]
+      operationId: getSystemUpdateStatus
+      description: Requires OWNER or ADMIN role and settings.updates.view.
+      responses:
+        '200': { description: 'Current system update status, settings, latest release, and upgrade capability', content: { application/json: { schema: { $ref: '#/components/schemas/SystemUpdateStatusView' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /system-updates/settings:
+    put:
+      tags: [System updates]
+      operationId: updateSystemUpdateSettings
+      description: Requires OWNER or ADMIN role and settings.updates.manage.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SystemUpdateSettingsRequest' } } } }
+      responses:
+        '200': { description: Updated system update settings and projected status, content: { application/json: { schema: { $ref: '#/components/schemas/SystemUpdateStatusView' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /system-updates/check:
+    post:
+      tags: [System updates]
+      operationId: checkSystemUpdates
+      description: Requires OWNER or ADMIN role and settings.updates.manage. Returns diagnostic checkState even when upstream GitHub API fails or rate-limits.
+      requestBody: { required: false, content: { application/json: { schema: { type: object, additionalProperties: false } } } }
+      responses:
+        '200': { description: Latest check result and system update status, content: { application/json: { schema: { $ref: '#/components/schemas/SystemUpdateStatusView' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /system-updates/dismiss:
+    post:
+      tags: [System updates]
+      operationId: dismissSystemUpdate
+      description: Requires OWNER or ADMIN role and settings.updates.manage.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DismissSystemUpdateRequest' } } } }
+      responses:
+        '200': { description: Dismissed tag persisted and updated status returned, content: { application/json: { schema: { $ref: '#/components/schemas/SystemUpdateStatusView' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /system-updates/upgrade:
+    post:
+      tags: [System updates]
+      operationId: triggerSystemUpgrade
+      description: Requires OWNER or ADMIN role and settings.updates.manage. Starts an asynchronous self-upgrade when supported or returns 409 Conflict with restriction diagnostics and manual steps.
+      requestBody: { required: false, content: { application/json: { schema: { $ref: '#/components/schemas/TriggerSystemUpgradeRequest' } } } }
+      responses:
+        '202': { description: Self-upgrade job accepted and started, content: { application/json: { schema: { $ref: '#/components/schemas/UpgradeJobView' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: Environment restricted, no update available, or upgrade already in progress
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/SystemUpgradeConflictProblem' } } }
+  /system-updates/upgrade/current:
+    get:
+      tags: [System updates]
+      operationId: getCurrentSystemUpgrade
+      description: Requires OWNER or ADMIN role and settings.updates.view.
+      responses:
+        '200': { description: Active or latest upgrade job, content: { application/json: { schema: { $ref: '#/components/schemas/CurrentUpgradeJobResponse' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
 
 components:
   securitySchemes:
@@ -1748,21 +1921,63 @@ components:
         enabled: { type: boolean }
         configured: { type: boolean }
         revision: { type: integer, format: int64 }
+    LoginTwoFactorPolicy:
+      type: object
+      required: [enabled, configured, revision]
+      properties:
+        enabled: { type: boolean }
+        configured: { type: boolean }
+        revision: { type: integer, format: int64 }
+    LoginTwoFactorPolicyInput:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        revision: { type: integer, format: int64, minimum: 0 }
     TwoFactorStatus:
       type: object
-      required: [enabled, configured, bound, verified, expiresAt]
+      required: [enabled, configured, bound, verified, expiresAt, loginTwoFactorEnabled]
       properties:
         enabled: { type: boolean }
         configured: { type: boolean }
         bound: { type: boolean }
         verified: { type: boolean }
         expiresAt: { type: integer, format: int64 }
+        loginTwoFactorEnabled: { type: boolean }
+    TwoFactorEnrollment:
+      type: object
+      required: [id, secret, uri, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        secret: { type: string }
+        uri: { type: string }
+        expiresAt: { type: integer, format: int64 }
+    TwoFactorConfirmation:
+      type: object
+      required: [id, code]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, pattern: '^[0-9]{6}$' }
     TwoFactorVerification:
       type: object
       required: [code]
       properties:
         code: { type: string, maxLength: 80 }
         recovery: { type: boolean, default: false }
+    RecoveryOptions:
+      type: object
+      required: [mailEnabled, twoFactorConfigured]
+      properties:
+        mailEnabled: { type: boolean }
+        twoFactorConfigured: { type: boolean }
+    TwoFactorRecoveryResetInput:
+      type: object
+      required: [username, code, newPassword]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 80 }
+        code: { type: string, minLength: 1, maxLength: 80 }
+        recovery: { type: boolean, default: false }
+        newPassword: { type: string, writeOnly: true, minLength: 1, maxLength: 64 }
     PasswordPolicy:
       type: object
       required: [minLength, requireUppercase, requireLowercase, requireDigit, requireSpecial]
@@ -1823,6 +2038,21 @@ components:
         role: { $ref: '#/components/schemas/UserRole' }
         revision: { type: integer, format: int64 }
         grants: { type: array, uniqueItems: true, items: { type: string } }
+    PermissionDefinition:
+      type: object
+      required: [code, groupKey, group, label, kind, roles, requires]
+      properties:
+        code: { type: string }
+        groupKey: { type: string }
+        group: { type: string }
+        label: { type: string }
+        kind: { type: string }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/UserRole' }
+        requires:
+          type: array
+          items: { type: string }
     RolePermissionPolicy:
       type: object
       required: [revision, grants]
@@ -1831,6 +2061,9 @@ components:
         grants:
           type: object
           additionalProperties: { type: array, uniqueItems: true, items: { type: string } }
+        definitions:
+          type: array
+          items: { $ref: '#/components/schemas/PermissionDefinition' }
     UserRole: { type: string, enum: [OWNER, ADMIN, MEMBER] }
     UserStatus: { type: string, enum: [ACTIVE, DISABLED] }
     SessionUser:
@@ -1843,6 +2076,18 @@ components:
         role: { $ref: '#/components/schemas/UserRole' }
         mustChangePassword: { type: boolean }
         canChangePasswordWithoutCurrent: { type: boolean, description: The current session has already verified the active temporary password. }
+        preferredLanguage:
+          type: [string, 'null']
+          enum: [zh-CN, en, null]
+          description: User UI language override; null follows browser or site default.
+    UpdatePreferencesRequest:
+      type: object
+      properties:
+        preferredLanguage:
+          type: [string, 'null']
+          enum: [zh-CN, en, '', null]
+          maxLength: 16
+          description: Preferred UI locale ('zh-CN' or 'en'); null or empty string clears the override.
     ManagedUser:
       allOf:
         - { $ref: '#/components/schemas/SessionUser' }
@@ -1856,6 +2101,23 @@ components:
       required: [initialized]
       properties: { initialized: { type: boolean } }
     LoginRequest: { type: object, required: [username, password], properties: { username: { type: string, maxLength: 80 }, password: { type: string, maxLength: 256 } } }
+    TwoFactorLoginChallenge:
+      type: object
+      required: [requiresTwoFactor, bound, enrollmentRequired]
+      properties:
+        requiresTwoFactor: { type: boolean }
+        bound: { type: boolean }
+        enrollmentRequired: { type: boolean }
+    LoginResponse:
+      oneOf:
+        - { $ref: '#/components/schemas/SessionUser' }
+        - { $ref: '#/components/schemas/TwoFactorLoginChallenge' }
+    LoginTwoFactorConfirmResponse:
+      type: object
+      required: [recoveryCodes, user]
+      properties:
+        recoveryCodes: { type: array, items: { type: string } }
+        user: { $ref: '#/components/schemas/SessionUser' }
     RegistrationPolicy:
       type: object
       required: [registrationEnabled]
@@ -1923,6 +2185,7 @@ components:
         policeNumber: { type: string, maxLength: 80 }
         copyright: { type: string, maxLength: 200 }
         contactEmail: { type: string, format: email, maxLength: 254 }
+        defaultLanguage: { type: string, enum: [zh-CN, en] }
     VaultConfig:
       type: object
       required: [envelope, revision]
@@ -2729,3 +2992,113 @@ components:
         style: { type: string, enum: [HIGHLIGHT, UNDERLINE, BOLD] }
         color: { type: string }
         createdAt: { type: string, format: date-time }
+    UpdateChannel: { type: string, enum: [STABLE, PRERELEASE] }
+    CheckStatus: { type: string, enum: [IDLE, UP_TO_DATE, UPDATE_AVAILABLE, RATE_LIMITED, TIMEOUT, UNAVAILABLE, INVALID_RESPONSE] }
+    UpgradeStrategy: { type: string, enum: [DOCKER_SOCKET, LOCAL_COMMAND, SIMULATED, RESTRICTED] }
+    UpgradeJobStatus: { type: string, enum: [PENDING, CHECKING, PULLING, APPLYING, RESTARTING, SUCCEEDED, FAILED, BLOCKED] }
+    ManualUpgradeStep:
+      type: object
+      required: [title, description, command]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        command: { type: string }
+    UpgradeCapability:
+      type: object
+      required: [supported, mode, runtime, manualSteps]
+      properties:
+        supported: { type: boolean }
+        mode: { type: string }
+        runtime: { type: string }
+        reasonCode: { type: [string, 'null'] }
+        reasonMessage: { type: [string, 'null'] }
+        manualSteps: { type: array, items: { $ref: '#/components/schemas/ManualUpgradeStep' } }
+    UpdateSettingsView:
+      type: object
+      required: [autoCheckEnabled, channel, checkIntervalHours]
+      properties:
+        autoCheckEnabled: { type: boolean }
+        channel: { $ref: '#/components/schemas/UpdateChannel' }
+        checkIntervalHours: { type: integer, minimum: 1, maximum: 168 }
+    CheckStateView:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: '#/components/schemas/CheckStatus' }
+        lastCheckedAt: { type: [string, 'null'], format: date-time }
+        errorCode: { type: [string, 'null'] }
+        errorDetail: { type: [string, 'null'] }
+        rateLimitResetAt: { type: [string, 'null'], format: date-time }
+    ReleaseSummaryView:
+      type: object
+      required: [tagName, version, prerelease]
+      properties:
+        tagName: { type: string }
+        version: { type: string }
+        name: { type: [string, 'null'] }
+        body: { type: [string, 'null'] }
+        htmlUrl: { type: [string, 'null'] }
+        prerelease: { type: boolean }
+        publishedAt: { type: [string, 'null'], format: date-time }
+    UpgradeJobView:
+      type: object
+      required: [id, targetTag, targetVersion, fromVersion, channel, strategy, status, stage, progressPercent, manualSteps, startedAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        targetTag: { type: string }
+        targetVersion: { type: string }
+        fromVersion: { type: string }
+        channel: { $ref: '#/components/schemas/UpdateChannel' }
+        strategy: { $ref: '#/components/schemas/UpgradeStrategy' }
+        status: { $ref: '#/components/schemas/UpgradeJobStatus' }
+        stage: { type: string }
+        progressPercent: { type: integer, minimum: 0, maximum: 100 }
+        message: { type: [string, 'null'] }
+        errorCode: { type: [string, 'null'] }
+        errorDetail: { type: [string, 'null'] }
+        manualSteps: { type: array, items: { $ref: '#/components/schemas/ManualUpgradeStep' } }
+        requestedBy: { type: [string, 'null'], format: uuid }
+        startedAt: { type: string, format: date-time }
+        completedAt: { type: [string, 'null'], format: date-time }
+        updatedAt: { type: string, format: date-time }
+    SystemUpdateStatusView:
+      type: object
+      required: [currentVersion, settings, checkState, updateAvailable, upgradeCapability]
+      properties:
+        currentVersion: { type: string }
+        settings: { $ref: '#/components/schemas/UpdateSettingsView' }
+        checkState: { $ref: '#/components/schemas/CheckStateView' }
+        updateAvailable: { type: boolean }
+        latestRelease: { oneOf: [{ $ref: '#/components/schemas/ReleaseSummaryView' }, { type: 'null' }] }
+        dismissedTag: { type: [string, 'null'] }
+        upgradeCapability: { $ref: '#/components/schemas/UpgradeCapability' }
+        activeUpgrade: { oneOf: [{ $ref: '#/components/schemas/UpgradeJobView' }, { type: 'null' }] }
+        latestUpgrade: { oneOf: [{ $ref: '#/components/schemas/UpgradeJobView' }, { type: 'null' }] }
+    CurrentUpgradeJobResponse:
+      type: object
+      required: [job]
+      properties:
+        job: { oneOf: [{ $ref: '#/components/schemas/UpgradeJobView' }, { type: 'null' }] }
+    SystemUpdateSettingsRequest:
+      type: object
+      properties:
+        autoCheckEnabled: { type: [boolean, 'null'] }
+        channel: { type: [string, 'null'], maxLength: 32 }
+        checkIntervalHours: { type: [integer, 'null'] }
+    DismissSystemUpdateRequest:
+      type: object
+      required: [tagName]
+      properties:
+        tagName: { type: string, maxLength: 100 }
+    TriggerSystemUpgradeRequest:
+      type: object
+      properties:
+        targetTag: { type: [string, 'null'], maxLength: 100 }
+    SystemUpgradeConflictProblem:
+      allOf:
+        - { $ref: '#/components/schemas/Problem' }
+        - type: object
+          properties:
+            traceId: { type: string }
+            reasonCode: { type: [string, 'null'] }
+            manualSteps: { type: array, items: { $ref: '#/components/schemas/ManualUpgradeStep' } }

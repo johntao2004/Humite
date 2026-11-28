@@ -211,7 +211,8 @@ class AuthControllerTest {
         }
 
         AuthController.SessionUser login() {
-            return controller.login(new AuthController.LoginRequest("member", "temporary-password"), request,
+            return (AuthController.SessionUser) controller.login(
+                    new AuthController.LoginRequest("member", "temporary-password"), request,
                     new MockHttpServletResponse());
         }
 

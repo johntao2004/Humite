@@ -19,10 +19,7 @@ export function OverviewCardHeader({
     <Stack
       direction="row"
       sx={{
-        minHeight: `${tokens.spacing[6]}px`,
-        pb: `${tokens.spacing[2] + 2}px`,
-        borderBottom: 1,
-        borderColor: inverse ? "rgba(255, 255, 255, 0.14)" : "divider",
+        minHeight: `${tokens.spacing[8]}px`,
         alignItems: "center",
         gap: `${tokens.spacing[2]}px`,
         // 进度卡在各主题均为深色；标题和图标尺寸与其他卡一致，使用高对比文本色而非夜间偏暗的主色。
@@ -40,7 +37,7 @@ export function OverviewCardHeader({
           display: "inline-flex",
           alignItems: "center",
           flexShrink: 0,
-          "& .bk-icon": { fontSize: `${tokens.typography.fontSize.titleSm}px` },
+          "& .bk-icon": { fontSize: `${tokens.typography.fontSize.title}px` },
         }}
       >
         {icon}
@@ -50,8 +47,6 @@ export function OverviewCardHeader({
         variant="h6"
         component="h2"
         sx={{
-          fontSize: `${tokens.typography.fontSize.titleSm}px`,
-          lineHeight: tokens.typography.lineHeight.ui,
           fontWeight: tokens.typography.fontWeight.semibold,
         }}
       >

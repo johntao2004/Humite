@@ -1,6 +1,7 @@
 package com.elexvx.humite.articles;
 
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.auth.RolePermissionService;
 import com.elexvx.humite.users.*;
 import com.elexvx.humite.filemanagement.infrastructure.PrivateContentStore;
@@ -15,6 +16,7 @@ import org.jooq.DSLContext;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 import org.jsoup.safety.Safelist;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,12 +40,29 @@ public class ArticleService {
     private final DSLContext db; private final UserRepository users; private final PublicWebFetcher web;
     private final PrivateContentStore files; private final ObjectMapper json;
     private final RolePermissionService permissions;
+    private final HumiteMessages messages;
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
-    @org.springframework.beans.factory.annotation.Autowired
+
     public ArticleService(DSLContext db, UserRepository users, PublicWebFetcher web, PrivateContentStore files,
                           AiMetadataService ai, ObjectMapper json, RolePermissionService permissions) {
-        this.db=db;this.users=users;this.web=web;this.files=files;this.json=json;this.permissions=permissions;
+        this(db, users, web, files, ai, json, permissions, (HumiteMessages) null);
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ArticleService(DSLContext db, UserRepository users, PublicWebFetcher web, PrivateContentStore files,
+                          AiMetadataService ai, ObjectMapper json, RolePermissionService permissions,
+                          ObjectProvider<HumiteMessages> messagesProvider) {
+        this(db, users, web, files, ai, json, permissions,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private ArticleService(DSLContext db, UserRepository users, PublicWebFetcher web, PrivateContentStore files,
+                           AiMetadataService ai, ObjectMapper json, RolePermissionService permissions,
+                           HumiteMessages messages) {
+        this.db=db;this.users=users;this.web=web;this.files=files;this.json=json;this.permissions=permissions;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTransactionManager(org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.transactionManager = transactionManager;
@@ -52,11 +71,11 @@ public class ArticleService {
         this(db,users,web,files,ai,json,null);
     }
     public HumiteUser actor(Principal principal) {
-        if(principal==null) throw ApiException.forbidden("AUTH_REQUIRED","请先登录。");
-        return users.findByUsername(principal.getName()).orElseThrow(() -> ApiException.forbidden("AUTH_REQUIRED","请先登录。"));
+        if(principal==null) throw ApiException.localizedForbidden("AUTH_REQUIRED","error.article.auth_required");
+        return users.findByUsername(principal.getName()).orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED","error.article.auth_required"));
     }
     private HumiteUser manager(Principal principal) {
-        var user=actor(principal);if(!user.canManageFiles())throw ApiException.forbidden("MANAGER_REQUIRED","仅站点所有者和管理员可导入或管理文章。");return user;
+        var user=actor(principal);if(!user.canManageFiles())throw ApiException.localizedForbidden("MANAGER_REQUIRED","error.article.manager_required");return user;
     }
     public List<Map<String,Object>> list(Principal principal) {
         var user=actor(principal);
@@ -84,7 +103,7 @@ public class ArticleService {
     public Map<String,Object> get(UUID id,Principal principal) {
         var user=actor(principal);
         var row=db.fetchOne("select * from articles where id=? and (visibility='PUBLIC' or owner_id=? or ?)",id,user.id(),user.canManageFiles());
-        if(row==null)throw ApiException.notFound("ARTICLE_NOT_FOUND","文章不存在或无权访问。");
+        if(row==null)throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND","error.article.not_found");
         var article=new LinkedHashMap<String,Object>(row.intoMap());
         article.remove("duplicate_source_key");
         article.remove("duplicate_content_key");
@@ -98,7 +117,7 @@ public class ArticleService {
         var user = actor(principal);
         var row = db.fetchOne("select id,title from articles where id=? and (visibility='PUBLIC' or owner_id=? or ?)",
                 id, user.id(), user.canManageFiles());
-        if (row == null) throw ApiException.notFound("ARTICLE_NOT_FOUND", "文章不存在或无权访问。");
+        if (row == null) throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND", "error.article.not_found");
         return new ArticleReference(row.get("id", UUID.class), row.get("title", String.class));
     }
     public Map<UUID, String> references(List<UUID> ids, Principal principal) {
@@ -115,7 +134,7 @@ public class ArticleService {
         var user = actor(principal);
         var exists = db.fetchExists(db.selectOne().from("articles").where("id=? and (visibility='PUBLIC' or owner_id=? or ?)",
                 id, user.id(), user.canManageFiles()));
-        if (!exists) throw ApiException.notFound("ARTICLE_NOT_FOUND", "文章不存在或无权访问。");
+        if (!exists) throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND", "error.article.not_found");
         return user;
     }
     public record ArticleReference(UUID id, String title) {}
@@ -150,11 +169,17 @@ public class ArticleService {
                     itemIndex, itemTotal, 0, 0, percent, item, null, null, null, null);
         }
         static StreamEvent result(Draft draft) {
-            return new StreamEvent("result", "DONE", "读取完成，正在打开预览…", draft.sourceUrl(), draft.title(), draft.author(),
+            return result(draft, HumiteMessages.defaultInstance().get("article.stream.fetch_done"));
+        }
+        static StreamEvent result(Draft draft, String message) {
+            return new StreamEvent("result", "DONE", message, draft.sourceUrl(), draft.title(), draft.author(),
                     1, 1, 0, 0, 100, null, draft, null, null, null);
         }
         static StreamEvent batchResult(BatchImportResult batchResult) {
-            return new StreamEvent("result", "DONE", "批量导入已完成。", null, null, null,
+            return batchResult(batchResult, HumiteMessages.defaultInstance().get("article.stream.batch_done"));
+        }
+        static StreamEvent batchResult(BatchImportResult batchResult, String message) {
+            return new StreamEvent("result", "DONE", message, null, null, null,
                     batchResult.items().size(), batchResult.items().size(), 0, 0, 100, null, null, batchResult, null, null);
         }
         static StreamEvent error(int status, String code, String message) {
@@ -186,19 +211,24 @@ public class ArticleService {
     }
     public Draft fetch(String url,Principal principal) {
         prepareFetch(url, principal);
-        return captureDraft(url, principal, null);
+        return captureDraft(url, principal, null, messages.currentLocale());
     }
     public Draft executeFetch(String url, Principal principal, java.util.function.Consumer<StreamEvent> listener) {
+        return executeFetch(url, principal, listener, messages.currentLocale());
+    }
+    public Draft executeFetch(String url, Principal principal, java.util.function.Consumer<StreamEvent> listener, Locale locale) {
+        Locale targetLocale = locale == null ? messages.currentLocale() : locale;
         return captureDraft(url, principal, (stage, message, title, author, imageIndex, imageTotal, subPercent) ->
-                emitProgress(listener, stage, message, url, title, author, 1, 1, imageIndex, imageTotal, subPercent));
+                emitProgress(listener, stage, message, url, title, author, 1, 1, imageIndex, imageTotal, subPercent), targetLocale);
     }
     public PreparedBatch prepareBatchImport(List<String> urls, String visibility, String tags, Principal principal) {
         var requesting = manager(principal);
         if (!Set.of("PUBLIC", "PRIVATE").contains(visibility)) {
-            throw ApiException.badRequest("VISIBILITY", "可见范围无效。");
+            throw ApiException.localizedBadRequest("VISIBILITY", "error.article.visibility_invalid");
         }
         if (urls == null || urls.isEmpty() || urls.size() > MAX_BATCH_IMPORT_URLS) {
-            throw ApiException.badRequest("BATCH_LIMIT", "单次批量导入链接数需在 1–" + MAX_BATCH_IMPORT_URLS + " 之间。");
+            throw ApiException.localizedBadRequest("BATCH_LIMIT", "error.article.batch_limit",
+                    String.valueOf(MAX_BATCH_IMPORT_URLS));
         }
         enforceFetchRate(requesting, urls.size());
         String batchTags = clampText(tags == null ? "" : tags.trim(), 1000);
@@ -208,61 +238,78 @@ public class ArticleService {
         return executeBatchImport(prepareBatchImport(urls, visibility, tags, principal), principal, null);
     }
     public BatchImportResult executeBatchImport(PreparedBatch prepared, Principal principal, java.util.function.Consumer<StreamEvent> listener) {
+        return executeBatchImport(prepared, principal, listener, messages.currentLocale());
+    }
+    public BatchImportResult executeBatchImport(PreparedBatch prepared, Principal principal,
+                                                java.util.function.Consumer<StreamEvent> listener, Locale locale) {
+        Locale targetLocale = locale == null ? messages.currentLocale() : locale;
         List<String> urls = prepared.urls();
         String visibility = prepared.visibility();
         String batchTags = prepared.tags();
         int total = urls.size();
+        String totalText = String.valueOf(total);
         var items = new ArrayList<BatchImportItem>(total);
         var seenSourceKeys = new HashSet<String>();
         int imported = 0, duplicate = 0, failed = 0;
         for (int index = 0; index < total; index++) {
             int itemIndex = index + 1;
+            String itemIndexText = String.valueOf(itemIndex);
             String rawUrl = urls.get(index);
             String trimmedUrl = rawUrl == null ? "" : rawUrl.trim();
             int startPercent = Math.round((index * 100f) / total);
             int endPercent = Math.round((itemIndex * 100f) / total);
             if (trimmedUrl.isEmpty()) {
                 failed++;
-                var item = new BatchImportItem("", "FAILED", null, null, "链接不能为空。");
+                var item = new BatchImportItem("", "FAILED", null, null,
+                        messages.get(targetLocale, "article.batch.item.empty_url"));
                 items.add(item);
-                emitItem(listener, item, "第 " + itemIndex + "/" + total + " 篇链接为空，已跳过", itemIndex, total, endPercent);
+                emitItem(listener, item,
+                        messages.get(targetLocale, "article.batch.stream.empty_url", itemIndexText, totalText),
+                        itemIndex, total, endPercent);
                 continue;
             }
             emitProgress(listener, "FETCHING_PAGE",
-                    "正在请求第 " + itemIndex + "/" + total + " 篇：" + trimmedUrl,
+                    messages.get(targetLocale, "article.batch.stream.fetching", itemIndexText, totalText, trimmedUrl),
                     trimmedUrl, null, null, itemIndex, total, 0, 0, startPercent);
             String requestKey = ArticleIdentity.sourceKey(trimmedUrl);
             if (!requestKey.isEmpty() && !seenSourceKeys.add(requestKey)) {
                 duplicate++;
-                var item = new BatchImportItem(trimmedUrl, "DUPLICATE", null, null, "本次提交中存在重复链接，已跳过。");
+                var item = new BatchImportItem(trimmedUrl, "DUPLICATE", null, null,
+                        messages.get(targetLocale, "article.batch.item.duplicate_in_request"));
                 items.add(item);
-                emitItem(listener, item, "第 " + itemIndex + "/" + total + " 篇链接重复，已跳过", itemIndex, total, endPercent);
+                emitItem(listener, item,
+                        messages.get(targetLocale, "article.batch.stream.duplicate_in_request", itemIndexText, totalText),
+                        itemIndex, total, endPercent);
                 continue;
             }
             try {
                 rejectDuplicateSource(trimmedUrl, null);
                 Draft captured = captureDraft(trimmedUrl, principal, (stage, message, title, author, imageIndex, imageTotal, subPercent) -> {
                     int mappedPercent = Math.min(99, Math.round(startPercent + (subPercent / 100f) * (100f / total)));
-                    String prefix = "第 " + itemIndex + "/" + total + " 篇";
                     String scopedMessage = (title != null && !title.isBlank())
-                            ? prefix + "《" + clampText(title, 36) + "》" + message
-                            : prefix + "：" + message;
+                            ? messages.get(targetLocale, "article.batch.stream.scoped_with_title",
+                                    itemIndexText, totalText, clampText(title, 36), message)
+                            : messages.get(targetLocale, "article.batch.stream.scoped",
+                                    itemIndexText, totalText, message);
                     emitProgress(listener, stage, scopedMessage, trimmedUrl, title, author,
                             itemIndex, total, imageIndex, imageTotal, mappedPercent);
-                });
+                }, targetLocale);
                 String finalKey = ArticleIdentity.sourceKey(captured.sourceUrl());
                 if (!finalKey.isEmpty() && !finalKey.equals(requestKey) && !seenSourceKeys.add(finalKey)) {
                     duplicate++;
-                    var item = new BatchImportItem(trimmedUrl, "DUPLICATE", null, null, "本次提交中存在重复来源链接，已跳过。");
+                    var item = new BatchImportItem(trimmedUrl, "DUPLICATE", null, null,
+                            messages.get(targetLocale, "article.batch.item.duplicate_final_source"));
                     items.add(item);
-                    emitItem(listener, item, "第 " + itemIndex + "/" + total + " 篇来源重复，已跳过", itemIndex, total, endPercent);
+                    emitItem(listener, item,
+                            messages.get(targetLocale, "article.batch.stream.duplicate_final_source", itemIndexText, totalText),
+                            itemIndex, total, endPercent);
                     continue;
                 }
                 String title = captured.title() == null || captured.title().isBlank()
                         ? fallbackTitle(captured.sourceUrl(), trimmedUrl)
                         : clampText(captured.title().trim(), 300);
                 emitProgress(listener, "SAVING",
-                        "正在保存第 " + itemIndex + "/" + total + " 篇《" + clampText(title, 36) + "》…",
+                        messages.get(targetLocale, "article.batch.stream.saving", itemIndexText, totalText, clampText(title, 36)),
                         trimmedUrl, title, captured.author(), itemIndex, total, 0, 0, Math.max(startPercent, endPercent - 1));
                 Draft draft = new Draft(
                         title,
@@ -282,24 +329,37 @@ public class ArticleService {
                         String.valueOf(saved.get("title")),
                         null);
                 items.add(item);
-                emitItem(listener, item, "已完成第 " + itemIndex + "/" + total + " 篇：《" + item.title() + "》", itemIndex, total, endPercent);
+                emitItem(listener, item,
+                        messages.get(targetLocale, "article.batch.stream.imported", itemIndexText, totalText, item.title()),
+                        itemIndex, total, endPercent);
             } catch (ApiException error) {
+                String errorMessage = error.messageKey() != null
+                        ? messages.get(targetLocale, error.messageKey(), error.messageArgs())
+                        : error.getMessage();
                 if ("ARTICLE_DUPLICATE".equals(error.code())) {
                     duplicate++;
-                    var item = new BatchImportItem(trimmedUrl, "DUPLICATE", null, null, error.getMessage());
+                    var item = new BatchImportItem(trimmedUrl, "DUPLICATE", null, null, errorMessage);
                     items.add(item);
-                    emitItem(listener, item, "第 " + itemIndex + "/" + total + " 篇已存在，已跳过", itemIndex, total, endPercent);
+                    emitItem(listener, item,
+                            messages.get(targetLocale, "article.batch.stream.duplicate_existing", itemIndexText, totalText),
+                            itemIndex, total, endPercent);
                 } else {
                     failed++;
-                    var item = new BatchImportItem(trimmedUrl, "FAILED", null, null, error.getMessage());
+                    var item = new BatchImportItem(trimmedUrl, "FAILED", null, null, errorMessage);
                     items.add(item);
-                    emitItem(listener, item, "第 " + itemIndex + "/" + total + " 篇失败：" + error.getMessage(), itemIndex, total, endPercent);
+                    emitItem(listener, item,
+                            messages.get(targetLocale, "article.batch.stream.failed_with_reason",
+                                    itemIndexText, totalText, errorMessage),
+                            itemIndex, total, endPercent);
                 }
             } catch (Exception error) {
                 failed++;
-                var item = new BatchImportItem(trimmedUrl, "FAILED", null, null, "抓取或导入失败，请稍后重试或手动导入。");
+                var item = new BatchImportItem(trimmedUrl, "FAILED", null, null,
+                        messages.get(targetLocale, "error.article.batch_item_failed"));
                 items.add(item);
-                emitItem(listener, item, "第 " + itemIndex + "/" + total + " 篇抓取或导入失败", itemIndex, total, endPercent);
+                emitItem(listener, item,
+                        messages.get(targetLocale, "article.batch.stream.failed", itemIndexText, totalText),
+                        itemIndex, total, endPercent);
             }
         }
         return new BatchImportResult(imported, duplicate, failed, items);
@@ -323,7 +383,8 @@ public class ArticleService {
                 entries.pollFirst();
             }
             if (entries.size() + permits > FETCH_MAX_PER_WINDOW) {
-                throw new ApiException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "FETCH_RATE", "抓取请求过于频繁，请稍等片刻再试。");
+                throw ApiException.localized(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
+                        "FETCH_RATE", "error.article.fetch_rate_limited");
             }
             for (int i = 0; i < permits; i++) {
                 entries.addLast(now);
@@ -331,15 +392,21 @@ public class ArticleService {
             return entries;
         });
     }
-    private Draft captureDraft(String url, Principal principal, CaptureProgressCallback progress) {
+    private Draft captureDraft(String url, Principal principal, CaptureProgressCallback progress, Locale locale) {
         if (progress != null) {
-            progress.emit("FETCHING_PAGE", "正在请求网页：" + url, null, null, 0, 0, 10);
+            progress.emit("FETCHING_PAGE",
+                    messages.get(locale, "article.stream.fetching_page", url),
+                    null, null, 0, 0, 10);
         }
         var result=web.get(url,MAX_CAPTURE_HTML_BYTES);
         rejectDuplicateSource(result.url(),null);
-        if(result.mime()==null || !result.mime().toLowerCase(Locale.ROOT).contains("html"))throw ApiException.badRequest("NOT_HTML","链接不是 HTML 网页。");
+        if(result.mime()==null || !result.mime().toLowerCase(Locale.ROOT).contains("html")) {
+            throw ApiException.localizedBadRequest("NOT_HTML","error.article.not_html");
+        }
         if (progress != null) {
-            progress.emit("PARSING", "已读取网页（" + formatByteSize(result.bytes().length) + "），正在解析标题与正文…", null, null, 0, 0, 30);
+            progress.emit("PARSING",
+                    messages.get(locale, "article.stream.parsing", formatByteSize(result.bytes().length)),
+                    null, null, 0, 0, 30);
         }
         var document=Jsoup.parse(new String(result.bytes(),java.nio.charset.StandardCharsets.UTF_8),result.url());
         Element body=document.selectFirst("#js_content,article,main");if(body==null)body=document.body();
@@ -348,16 +415,22 @@ public class ArticleService {
         String extractedAuthor = author==null?"":author.text();
         String publishedAt=ArticlePublicationTime.extract(document,json);
         if (progress != null) {
-            progress.emit("CAPTURING_COVER", "已读取标题《" + clampText(extractedTitle, 40) + "》，正在检查封面图…", extractedTitle, extractedAuthor, 0, 0, 40);
+            progress.emit("CAPTURING_COVER",
+                    messages.get(locale, "article.stream.capturing_cover", clampText(extractedTitle, 40)),
+                    extractedTitle, extractedAuthor, 0, 0, 40);
         }
         String coverUrl=captureCover(document,body,result.url(),principal);
         String cleanedBody = clean(body.html(), result.url(), principal, (imageIndex, imageTotal) -> {
             if (progress == null) return;
             int subPercent = imageTotal > 0 ? 45 + Math.round(((imageIndex - 1) * 50f) / imageTotal) : 90;
+            String message = imageTotal > 0
+                    ? messages.get(locale, "article.stream.capturing_images",
+                            String.valueOf(imageIndex), String.valueOf(imageTotal))
+                    : messages.get(locale, "article.stream.cleaning_body");
             progress.emit("CAPTURING_IMAGES",
-                    imageTotal > 0 ? "正在读取正文图片（" + imageIndex + "/" + imageTotal + "）…" : "正在清洗正文内容…",
+                    message,
                     extractedTitle, extractedAuthor, imageIndex, imageTotal, subPercent);
-        });
+        }, locale);
         return new Draft(extractedTitle,extractedAuthor,result.url(),publishedAt,"PRIVATE","",cleanedBody,coverUrl);
     }
     private static String formatByteSize(int bytes) {
@@ -447,10 +520,13 @@ public class ArticleService {
         return doc.body().html();
     }
     public String clean(String html,String base,Principal principal) {
-        return clean(html, base, principal, null);
+        return clean(html, base, principal, null, messages.currentLocale());
     }
-    private String clean(String html, String base, Principal principal, ImageProgressCallback onImage) {
-        if(html==null||html.length()>30_000_000)throw ApiException.badRequest("ARTICLE_SIZE","文章正文过大或为空。");
+    public String clean(String html, String base, Principal principal, Locale locale) {
+        return clean(html, base, principal, null, locale == null ? messages.currentLocale() : locale);
+    }
+    private String clean(String html, String base, Principal principal, ImageProgressCallback onImage, Locale locale) {
+        if(html==null||html.length()>30_000_000)throw ApiException.localizedBadRequest("ARTICLE_SIZE","error.article.body_invalid");
         var doc=Jsoup.parseBodyFragment(html,base==null?"":base);
         doc.select("script,iframe,form,object,embed,video,audio").remove();
         for(var style:doc.select("style"))if(style.closest("svg")==null)style.remove();
@@ -471,7 +547,9 @@ public class ArticleService {
             }
             try {
                 if(image.tagName().equals("svg")) {
-                    String alt=image.attr("aria-roledescription").startsWith("flowchart")?"文章流程图":"文章插图";
+                    String alt = image.attr("aria-roledescription").startsWith("flowchart")
+                            ? messages.get(locale, "article.diagram.flowchart_alt")
+                            : messages.get(locale, "article.diagram.illustration_alt");
                     UUID id=asset(ArticleSvgRasterizer.rasterize(image),principal);
                     image.replaceWith(new Element("img").attr("src","/api/v1/articles/assets/"+id)
                             .attr("alt",alt).attr("loading","lazy"));
@@ -493,7 +571,7 @@ public class ArticleService {
                 }
                 image.clearAttributes();image.attr("src",src).attr("loading","lazy");
                 if(!alt.isBlank())image.attr("alt",alt);
-            } catch(Exception failed){image.replaceWith(new Element("p").text("[图片未能导入]"));}
+            } catch(Exception failed){image.replaceWith(new Element("p").text(messages.get(locale, "article.image.import_failed")));}
         }
         return sanitize(doc.body().html());
     }
@@ -515,17 +593,17 @@ public class ArticleService {
     public org.springframework.core.io.Resource image(UUID id,Principal principal)throws IOException {
         var user=actor(principal);
         var row=db.fetchOne("select owner_id from article_assets where id=? and (owner_id=? or exists(select 1 from article_asset_links l join articles a on a.id=l.article_id where l.asset_id=? and (a.visibility='PUBLIC' or a.owner_id=? or ?)))",id,user.id(),id,user.id(),user.canManageFiles());
-        if(row==null)throw ApiException.notFound("ASSET_NOT_FOUND","图片不存在。");return files.resource("articles",row.get("owner_id",UUID.class),id);
+        if(row==null)throw ApiException.localizedNotFound("ASSET_NOT_FOUND","error.article.asset_not_found");return files.resource("articles",row.get("owner_id",UUID.class),id);
     }
     public Map<String, Object> save(UUID id, Draft input, Principal principal) {
         var user = manager(principal);
         UUID articleId = id == null ? UUID.randomUUID() : id;
         if (id != null) get(articleId, principal);
         if (input.title() == null || input.title().isBlank() || input.title().length() > 300) {
-            throw ApiException.badRequest("TITLE_REQUIRED", "请输入不超过 300 字的标题。");
+            throw ApiException.localizedBadRequest("TITLE_REQUIRED", "error.article.title_required");
         }
         if (!Set.of("PUBLIC", "PRIVATE").contains(input.visibility())) {
-            throw ApiException.badRequest("VISIBILITY", "可见范围无效。");
+            throw ApiException.localizedBadRequest("VISIBILITY", "error.article.visibility_invalid");
         }
         rejectDuplicateSource(input.sourceUrl(), articleId);
         // Perform HTML sanitization, image downloading, hashing, and cover transcoding outside any DB lock/transaction.
@@ -560,10 +638,10 @@ public class ArticleService {
                     legacy.get("id", UUID.class));
         }
         if (!sourceKey.isEmpty() && db.fetchExists(db.selectOne().from("articles").where("id<>? and duplicate_source_key=?", id, sourceKey))) {
-            throw duplicateArticle("已有相同来源链接的文章，请在文章列表中查看或编辑。");
+            throw duplicateArticle("error.article.duplicate_source");
         }
         if (!contentKey.isEmpty() && db.fetchExists(db.selectOne().from("articles").where("id<>? and duplicate_content_key=?", id, contentKey))) {
-            throw duplicateArticle("已有相同正文的文章，无需重复导入。");
+            throw duplicateArticle("error.article.duplicate_content");
         }
         db.execute("insert into articles(id,owner_id,title,author,source_url,published_at,visibility,tags,html,cover_asset_id) values (?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set title=excluded.title,author=excluded.author,source_url=excluded.source_url,published_at=excluded.published_at,visibility=excluded.visibility,tags=excluded.tags,html=excluded.html,cover_asset_id=excluded.cover_asset_id,knowledge='[]',knowledge_revision=null,updated_at=now()",
                 id, user.id(), input.title(), input.author(), input.sourceUrl(), input.publishedAt(), input.visibility(), input.tags(), html, coverAsset);
@@ -580,8 +658,8 @@ public class ArticleService {
         }
         return get(id, principal);
     }
-    private static ApiException duplicateArticle(String message) {
-        return ApiException.conflict("ARTICLE_DUPLICATE",message);
+    private static ApiException duplicateArticle(String messageKey) {
+        return ApiException.localizedConflict("ARTICLE_DUPLICATE", messageKey);
     }
     private void rejectDuplicateSource(String source,UUID excluded) {
         String key=ArticleIdentity.sourceKey(source);
@@ -589,7 +667,7 @@ public class ArticleService {
         // Legacy URLs are checked before capture too, without downloading the webpage or its assets.
         for(var row:db.fetch("select id,source_url from articles where duplicate_source_key=? or duplicate_source_key is null",key)) {
             if(!Objects.equals(excluded,row.get("id",UUID.class))&&key.equals(ArticleIdentity.sourceKey(row.get("source_url",String.class))))
-                throw duplicateArticle("已有相同来源链接的文章，请在文章列表中查看或编辑。");
+                throw duplicateArticle("error.article.duplicate_source");
         }
     }
     private String articleContentKey(String html,Principal principal) {
@@ -616,19 +694,19 @@ public class ArticleService {
         if(internal.matches()) {
             UUID id=UUID.fromString(internal.group(1));
             try { image(id,principal); }
-            catch(IOException inaccessible) { throw ApiException.notFound("ASSET_NOT_FOUND","封面图片不存在或无权访问。"); }
+            catch(IOException inaccessible) { throw ApiException.localizedNotFound("ASSET_NOT_FOUND","error.article.cover_not_found"); }
             return id;
         }
         if(!coverUrl.startsWith("data:image/")||!coverUrl.contains(";base64,"))
-            throw ApiException.badRequest("COVER_INVALID","封面必须是图片或已授权的文章图片资源。");
-        if(coverUrl.length()>8_000_000)throw ApiException.badRequest("COVER_INVALID","封面图片过大或格式无效。");
+            throw ApiException.localizedBadRequest("COVER_INVALID","error.article.cover_invalid_source");
+        if(coverUrl.length()>8_000_000)throw ApiException.localizedBadRequest("COVER_INVALID","error.article.cover_too_large");
         String mediaType=coverUrl.substring("data:".length(),coverUrl.indexOf(';'));
-        if(!SAFE_DATA_IMAGE_MIME.matcher(mediaType).matches())throw ApiException.badRequest("COVER_INVALID","请选择 JPEG、PNG 或 WebP 封面。");
+        if(!SAFE_DATA_IMAGE_MIME.matcher(mediaType).matches())throw ApiException.localizedBadRequest("COVER_INVALID","error.article.cover_unsupported_format");
         try {
             byte[] bytes=Base64.getDecoder().decode(coverUrl.substring(coverUrl.indexOf(',')+1));
             return asset(bytes,principal);
         } catch(IllegalArgumentException|IOException invalidImage) {
-            throw ApiException.badRequest("COVER_INVALID","封面图片无法读取或格式不受支持。");
+            throw ApiException.localizedBadRequest("COVER_INVALID","error.article.cover_unreadable");
         }
     }
     @Transactional public void delete(UUID id,Principal p){manager(p);requireAccessible(id,p);db.execute("delete from articles where id=?",id);}
@@ -637,7 +715,7 @@ public class ArticleService {
         return row==null?Map.of("state","{}","revision",0):row.intoMap();
     }
     @Transactional public void reading(UUID id,String state,long revision,Principal p) {
-        get(id,p);if(state==null||state.length()>1_000_000)throw ApiException.badRequest("STATE_SIZE","阅读记录过大。");
+        get(id,p);if(state==null||state.length()>1_000_000)throw ApiException.localizedBadRequest("STATE_SIZE","error.article.reading_state_too_large");
         if (permissions != null && articleAnnotationsChanged(id, state, p)) permissions.require(p, "articles.annotate");
         // Like ordinary book positions, the last submitted state wins for this user.
         // Keep revision as a server counter and accept older clients' revision fields.
@@ -655,13 +733,13 @@ public class ArticleService {
             return !(currentAnnotations != null && currentAnnotations.isArray() ? currentAnnotations : empty)
                     .equals(nextAnnotations != null && nextAnnotations.isArray() ? nextAnnotations : empty);
         } catch (tools.jackson.core.JacksonException invalid) {
-            throw ApiException.badRequest("READING_STATE_INVALID", "文章阅读记录格式无效。");
+            throw ApiException.localizedBadRequest("READING_STATE_INVALID", "error.article.reading_state_invalid");
         }
     }
     public List<Map<String,Object>> knowledge(Principal p) {
         var user=actor(p);return db.fetch("select id,title,knowledge::text as points from articles where visibility='PUBLIC' or owner_id=? or ?",user.id(),user.canManageFiles()).intoMaps();
     }
     public void generate(UUID id,Principal p) throws Exception {
-        throw new ApiException(HttpStatus.GONE,"ARTICLE_AI_DISABLED","文章 AI 功能已停用。");
+        throw ApiException.localized(HttpStatus.GONE,"ARTICLE_AI_DISABLED","error.article.ai_disabled");
     }
 }

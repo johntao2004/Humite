@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { TestProviders } from "../../test/TestProviders";
 import { ArticleCoverField } from "./ArticleCoverField";
 
 afterEach(cleanup);
@@ -44,4 +45,15 @@ it("does not load an untrusted external cover URL", () => {
   expect(screen.getByRole("button", { name: "上传封面" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("上传文章封面"), { target: { files: [new File(["image"], "cover.png", { type: "image/png" })] } });
   expect(onImport).not.toHaveBeenCalled();
+});
+
+it("renders English cover labels and keeps full-frame upload button invariant", () => {
+  render(
+    <TestProviders locale="en">
+      <ArticleCoverField value="" disabled={false} readOnly={false} onImport={vi.fn()} onRemove={vi.fn()} />
+    </TestProviders>,
+  );
+  const region = screen.getByRole("region", { name: "Cover" });
+  expect(within(region).getByRole("button", { name: "Upload cover" })).toBeInTheDocument();
+  expect(within(region).getByText("Click to upload cover")).toBeInTheDocument();
 });

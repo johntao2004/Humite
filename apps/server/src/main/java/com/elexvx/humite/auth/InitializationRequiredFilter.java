@@ -1,19 +1,27 @@
 package com.elexvx.humite.auth;
 
+import com.elexvx.humite.common.SecurityProblemWriter;
 import com.elexvx.humite.users.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /** Denies every API operation until the first owner has been created. */
 public final class InitializationRequiredFilter extends OncePerRequestFilter {
     private final UserRepository users;
+    private final SecurityProblemWriter problemWriter;
 
     public InitializationRequiredFilter(UserRepository users) {
+        this(users, SecurityProblemWriter.defaults());
+    }
+
+    public InitializationRequiredFilter(UserRepository users, SecurityProblemWriter problemWriter) {
         this.users = users;
+        this.problemWriter = problemWriter == null ? SecurityProblemWriter.defaults() : problemWriter;
     }
 
     @Override
@@ -31,18 +39,22 @@ public final class InitializationRequiredFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         try {
             if (users.count() == 0) {
-                response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-                response.setCharacterEncoding("UTF-8");
-                response.setContentType("application/problem+json");
-                response.getWriter().write("{\"code\":\"SETUP_REQUIRED\",\"detail\":\"请先完成系统初始化。\"}");
+                problemWriter.write(
+                        response,
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "SETUP_REQUIRED",
+                        "error.title.service_unavailable",
+                        "error.security.setup_required");
                 return;
             }
         } catch (RuntimeException unavailable) {
             // Fail closed when the initialization state cannot be read.
-            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-            response.setCharacterEncoding("UTF-8");
-            response.setContentType("application/problem+json");
-            response.getWriter().write("{\"code\":\"SETUP_STATUS_UNAVAILABLE\",\"detail\":\"暂时无法确认系统初始化状态。\"}");
+            problemWriter.write(
+                    response,
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "SETUP_STATUS_UNAVAILABLE",
+                    "error.title.service_unavailable",
+                    "error.security.setup_status_unavailable");
             return;
         }
         chain.doFilter(request, response);

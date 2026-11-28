@@ -1,12 +1,18 @@
 import { usePermissions } from "../auth/permissions";
 // 文章列表、导入和校对抽屉共享刷新流程，管理动作由角色与服务端共同约束。
 // Article listing/import/review share refresh flows, with management actions constrained by roles and the server.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { CatalogFilters } from "../components/CatalogFilters";
+import { getActiveLocale } from "../i18n/active-locale";
+import { createCollator } from "../i18n/format";
+import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
+import { translate, type MessageKey } from "../i18n/messages";
+import type { TranslationParams } from "../i18n/types";
 import {
   _AntAlert as Alert,
+  Form,
   Input,
   _AntProgress as Progress,
   _AntSwitch as Switch,
@@ -21,7 +27,6 @@ import { BookCardPresentation } from "../components/BookCardPresentation";
 import { articleGridSx } from "../components/bookGrid";
 import { Drawer } from "../ui/overlays";
 import { Button } from "../ui/buttons";
-import { TextField } from "../ui/forms";
 import { Box } from "../ui/primitives";
 import { tokens } from "../theme/tokens";
 import { articles, type ArticleSummary, type CaptureProgress, type Draft } from "../features/content/api";
@@ -32,7 +37,6 @@ import { readArticleImage } from "../features/content/imageImport";
 import { articleHtmlToMarkdown, articleMarkdownToHtml } from "../features/content/article-markdown";
 import "../features/content/content.css";
 const AddToArticleCollectionDialog = lazy(() => import("../features/article-collections/AddToArticleCollectionDialog").then(module => ({ default: module.AddToArticleCollectionDialog })));
-const articleCollator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 const articleTags = (tags: string) => tags.split(/[,，、;；\n]/).map(tag => tag.trim()).filter(Boolean);
 const MAX_BATCH_CAPTURE_URLS = 20;
 function parseCaptureUrls(raw: string): string[] {
@@ -65,6 +69,31 @@ const blank = (): Draft => ({
   coverUrl: "",
 });
 
+type ArticleErrorState =
+  | { kind: "key"; key: MessageKey; params?: TranslationParams }
+  | { kind: "raw"; message: string }
+  | null;
+
+class ArticleKeyError extends Error {
+  readonly key: MessageKey;
+  constructor(key: MessageKey) {
+    super(translate(getActiveLocale(), key));
+    this.key = key;
+  }
+}
+
+function toArticleError(reason: unknown, fallbackKey: MessageKey): ArticleErrorState {
+  if (reason instanceof ArticleKeyError) return { kind: "key", key: reason.key };
+  return reason instanceof Error && reason.message.trim()
+    ? { kind: "raw", message: reason.message }
+    : { kind: "key", key: fallbackKey };
+}
+
+function resolveArticleError(error: ArticleErrorState, t: I18nContextValue["t"]): string {
+  if (!error) return "";
+  return error.kind === "raw" ? error.message : t(error.key, error.params);
+}
+
 type ImportItemStatus = "QUEUED" | "FETCHING" | "READY" | "SAVING" | "SAVED" | "ERROR";
 interface ImportQueueItem {
   id: string;
@@ -75,7 +104,7 @@ interface ImportQueueItem {
   draft: Draft | null;
   markdown: string;
   bodyDirty: boolean;
-  error: string;
+  error: ArticleErrorState;
 }
 
 function ArticleDraftFields({
@@ -101,62 +130,64 @@ function ArticleDraftFields({
   onRemoveCover: () => void;
   onImportBodyImages: (files: File[]) => Promise<string | undefined>;
 }) {
+  const { t } = useI18n();
   return (
-    <div className="bk-content-stack">
+    <Form component={false} layout="vertical">
+      <div className="bk-content-stack">
       {error && <Alert type="error" title={error} />}
-      <TextField
-        fullWidth
-        disabled={busy}
-        label="文章标题"
-        aria-label="文章标题"
-        placeholder="文章标题"
-        maxLength={300}
-        value={draft.title}
-        onChange={(e) => onDraftChange({ ...draft, title: e.target.value })}
-      />
-      <TextField
-        fullWidth
-        disabled={busy}
-        label="作者"
-        aria-label="作者"
-        placeholder="作者"
-        value={draft.author}
-        maxLength={300}
-        onChange={(e) => onDraftChange({ ...draft, author: e.target.value })}
-      />
-      <TextField
-        fullWidth
-        disabled={busy}
-        label="标签"
-        aria-label="标签"
-        placeholder="用逗号分隔多个标签"
-        value={draft.tags}
-        maxLength={1000}
-        onChange={(e) => onDraftChange({ ...draft, tags: e.target.value })}
-      />
-      <TextField
-        fullWidth
-        disabled={busy}
-        label="来源链接（可选）"
-        aria-label="来源链接"
-        placeholder="来源链接（可选）"
-        value={draft.sourceUrl}
-        onChange={(e) => onDraftChange({ ...draft, sourceUrl: e.target.value })}
-      />
-      <TextField
-        fullWidth
-        disabled={busy}
-        label="发布时间（可选）"
-        aria-label="发布时间"
-        placeholder="原文发布时间（可选）"
-        value={draft.publishedAt}
-        maxLength={100}
-        onChange={(e) => onDraftChange({ ...draft, publishedAt: e.target.value })}
-      />
-      <label>
-        允许书库成员阅读{" "}
+      <Form.Item label={t("content.articles.form.titleLabel")}>
+        <Input
+          disabled={busy}
+          aria-label={t("content.articles.form.titleLabel")}
+          placeholder={t("content.articles.form.titleLabel")}
+          maxLength={300}
+          value={draft.title}
+          onChange={(e) => onDraftChange({ ...draft, title: e.target.value })}
+        />
+      </Form.Item>
+      <Form.Item label={t("content.articles.form.authorLabel")}>
+        <Input
+          disabled={busy}
+          aria-label={t("content.articles.form.authorLabel")}
+          placeholder={t("content.articles.form.authorLabel")}
+          value={draft.author}
+          maxLength={300}
+          onChange={(e) => onDraftChange({ ...draft, author: e.target.value })}
+        />
+      </Form.Item>
+      <Form.Item label={t("content.articles.form.tagsLabel")}>
+        <Input
+          disabled={busy}
+          aria-label={t("content.articles.form.tagsLabel")}
+          placeholder={t("content.articles.form.tagsPlaceholder")}
+          value={draft.tags}
+          maxLength={1000}
+          onChange={(e) => onDraftChange({ ...draft, tags: e.target.value })}
+        />
+      </Form.Item>
+      <Form.Item label={t("content.articles.form.sourceUrlLabel")}>
+        <Input
+          disabled={busy}
+          aria-label={t("content.articles.form.sourceUrlAriaLabel")}
+          placeholder={t("content.articles.form.sourceUrlLabel")}
+          value={draft.sourceUrl}
+          onChange={(e) => onDraftChange({ ...draft, sourceUrl: e.target.value })}
+        />
+      </Form.Item>
+      <Form.Item label={t("content.articles.form.publishedAtLabel")}>
+        <Input
+          disabled={busy}
+          aria-label={t("content.articles.form.publishedAtAriaLabel")}
+          placeholder={t("content.articles.form.publishedAtPlaceholder")}
+          value={draft.publishedAt}
+          maxLength={100}
+          onChange={(e) => onDraftChange({ ...draft, publishedAt: e.target.value })}
+        />
+      </Form.Item>
+      <Form.Item label={t("content.articles.form.allowMembersRead")} layout="horizontal">
         <Switch
           disabled={busy}
+          aria-label={t("content.articles.form.allowMembersRead")}
           checked={draft.visibility === "PUBLIC"}
           onChange={(checked) =>
             onDraftChange({
@@ -165,7 +196,7 @@ function ArticleDraftFields({
             })
           }
         />
-      </label>
+      </Form.Item>
       <ArticleCoverField
         readOnly={false}
         value={draft.coverUrl}
@@ -180,11 +211,17 @@ function ArticleDraftFields({
         disabled={busy}
         onImportImages={onImportBodyImages}
       />
-    </div>
+      </div>
+    </Form>
   );
 }
 
 export function ArticlesPage() {
+  const { locale, t } = useI18n();
+  const articleCollator = useMemo(
+    () => createCollator(locale, { numeric: true, sensitivity: "base" }),
+    [locale],
+  );
   const modal = useConfirmation();
   const { can } = usePermissions();
   const queryClient = useQueryClient();
@@ -212,7 +249,7 @@ export function ArticlesPage() {
     }, { replace: true });
   };
   const [loadFailure, setLoadFailure] = useState<unknown>(null);
-  const [pageError, setPageError] = useState("");
+  const [pageError, setPageError] = useState<ArticleErrorState>(null);
   const [listBusy, setListBusy] = useState(false);
 
   // 已有文章的编辑抽屉状态。
@@ -220,13 +257,13 @@ export function ArticlesPage() {
   const [editDraft, setEditDraft] = useState<Draft | null>(null);
   const [editMarkdown, setEditMarkdown] = useState("");
   const [editBodyDirty, setEditBodyDirty] = useState(false);
-  const [editError, setEditError] = useState("");
+  const [editError, setEditError] = useState<ArticleErrorState>(null);
   const [editBusy, setEditBusy] = useState(false);
 
   // 新建/抓取队列工作台状态。
   const [importOpen, setImportOpen] = useState(false);
   const [url, setUrl] = useState("");
-  const [captureError, setCaptureError] = useState("");
+  const [captureError, setCaptureError] = useState<ArticleErrorState>(null);
   const [importQueue, setImportQueue] = useState<ImportQueueItem[]>([]);
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [savingQueue, setSavingQueue] = useState(false);
@@ -246,25 +283,50 @@ export function ArticlesPage() {
       if (sort === "author") return articleCollator.compare(a.author, b.author) || articleCollator.compare(a.title, b.title);
       return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
     });
+  const loadSeqRef = useRef(0);
+  const hasLoadedRef = useRef(false);
+  const loadFailureRef = useRef<unknown>(null);
+  loadFailureRef.current = loadFailure;
+  const lastLocaleRef = useRef(locale);
+
   const load = useCallback(() => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     return articles
       .list()
-      .then(result => { setItems(result); setLoadFailure(null); })
-      .catch((e: unknown) => setLoadFailure(e))
-      .finally(() => setLoading(false));
+      .then(result => {
+        if (seq !== loadSeqRef.current) return;
+        hasLoadedRef.current = true;
+        setItems(result);
+        setLoadFailure(null);
+      })
+      .catch((e: unknown) => {
+        if (seq !== loadSeqRef.current) return;
+        hasLoadedRef.current = false;
+        setLoadFailure(e);
+      })
+      .finally(() => {
+        if (seq === loadSeqRef.current) setLoading(false);
+      });
   }, []);
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (lastLocaleRef.current === locale) return;
+    lastLocaleRef.current = locale;
+    if (!hasLoadedRef.current || loadFailureRef.current !== null) {
+      void load();
+    }
+  }, [load, locale]);
 
   const runListAction = async (work: () => Promise<void>) => {
     setListBusy(true);
-    setPageError("");
+    setPageError(null);
     try {
       await work();
     } catch (e) {
-      setPageError(e instanceof Error ? e.message : "操作失败");
+      setPageError(toArticleError(e, "content.articles.errors.actionFailed"));
     } finally {
       setListBusy(false);
     }
@@ -279,8 +341,8 @@ export function ArticlesPage() {
 
   const importImagesForBody = async (files: File[], currentHtml: string, sourceUrl: string) => {
     const current = new DOMParser().parseFromString(currentHtml, "text/html");
-    if (current.images.length + files.length > 40) throw new Error("每篇文章最多支持 40 张正文图片。");
-    const images = await Promise.all(files.map(readArticleImage));
+    if (current.images.length + files.length > 40) throw new ArticleKeyError("content.articles.errors.maxBodyImages");
+    const images = await Promise.all(files.map((file) => readArticleImage(file, locale)));
     const container = document.createElement("div");
     for (const image of images) {
       const node = document.createElement("img");
@@ -290,16 +352,16 @@ export function ArticlesPage() {
     }
     const html = await prepareBody(container.innerHTML, sourceUrl);
     if (new DOMParser().parseFromString(html, "text/html").images.length !== images.length) {
-      throw new Error("图片未能导入，请检查图片后重试。");
+      throw new ArticleKeyError("content.articles.errors.bodyImagesImportFailed");
     }
-    return articleHtmlToMarkdown(html);
+    return articleHtmlToMarkdown(html, locale);
   };
 
   const openExistingEdit = (value: Draft, id: string) => {
-    setEditError("");
+    setEditError(null);
     setEditDraft(value);
     setEditId(id);
-    setEditMarkdown(articleHtmlToMarkdown(value.html));
+    setEditMarkdown(articleHtmlToMarkdown(value.html, locale));
     setEditBodyDirty(false);
   };
 
@@ -307,7 +369,7 @@ export function ArticlesPage() {
     if (editBusy) return;
     setEditDraft(null);
     setEditId(undefined);
-    setEditError("");
+    setEditError(null);
   };
 
   const resetImportWorkspace = () => {
@@ -316,7 +378,7 @@ export function ArticlesPage() {
     setImportQueue([]);
     setActiveItemId(null);
     setUrl("");
-    setCaptureError("");
+    setCaptureError(null);
     setSavingQueue(false);
   };
 
@@ -327,7 +389,7 @@ export function ArticlesPage() {
   };
 
   const enqueueCaptureUrls = (urls: string[], origin: "paste" | "submit") => {
-    setCaptureError("");
+    setCaptureError(null);
     const currentQueue = importQueueRef.current;
     const hadQueueBefore = currentQueue.length > 0;
     let nextQueue = [...currentQueue];
@@ -343,7 +405,7 @@ export function ArticlesPage() {
             origin,
             status: "QUEUED",
             progress: null,
-            error: "",
+            error: null,
           };
           addedOrRetried++;
         }
@@ -351,7 +413,11 @@ export function ArticlesPage() {
       }
       const unsavedCount = nextQueue.filter(item => item.status !== "SAVED").length;
       if (unsavedCount >= MAX_BATCH_CAPTURE_URLS) {
-        setCaptureError(`待导入列表中最多保留 ${MAX_BATCH_CAPTURE_URLS} 篇未保存文章，请先保存或移除部分后再继续添加。`);
+        setCaptureError({
+          kind: "key",
+          key: "content.articles.capture.maxUnsavedError",
+          params: { max: MAX_BATCH_CAPTURE_URLS },
+        });
         if (addedOrRetried === 0) return;
         break;
       }
@@ -366,14 +432,14 @@ export function ArticlesPage() {
           draft: null,
           markdown: "",
           bodyDirty: false,
-          error: "",
+          error: null,
         },
       ];
       addedOrRetried++;
     }
 
     if (addedOrRetried === 0) {
-      setCaptureError("该链接已在待导入列表中。");
+      setCaptureError({ kind: "key", key: "content.articles.capture.duplicateUrlError" });
       return;
     }
 
@@ -394,16 +460,19 @@ export function ArticlesPage() {
     enqueueCaptureUrls(pastedUrls, "paste");
   };
 
-  const handleCaptureSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleCaptureSubmit = () => {
     const urls = parseCaptureUrls(url);
     if (urls.length === 0) {
-      setCaptureError("请输入至少一个以 https:// 开头的网页链接。");
+      setCaptureError({ kind: "key", key: "content.articles.capture.emptyUrlError" });
       return;
     }
     const invalidUrl = urls.find(item => !isValidHttpsUrl(item));
     if (invalidUrl) {
-      setCaptureError(`仅支持有效的 HTTPS 链接，请检查：${invalidUrl}`);
+      setCaptureError({
+        kind: "key",
+        key: "content.articles.capture.invalidHttpsUrlError",
+        params: { url: invalidUrl },
+      });
       return;
     }
     enqueueCaptureUrls(urls, "submit");
@@ -429,10 +498,10 @@ export function ArticlesPage() {
           ? {
               ...item,
               status: "FETCHING",
-              error: "",
+              error: null,
               progress: {
                 stage: "FETCHING_PAGE",
-                message: `正在连接并请求网页：${targetUrl}`,
+                message: translate(getActiveLocale(), "content.articles.capture.connectingUrl", { url: targetUrl }),
                 url: targetUrl,
                 itemIndex: itemNumber,
                 itemTotal,
@@ -461,9 +530,9 @@ export function ArticlesPage() {
                   status: "READY",
                   progress: null,
                   draft: captured,
-                  markdown: articleHtmlToMarkdown(captured.html),
+                  markdown: articleHtmlToMarkdown(captured.html, getActiveLocale()),
                   bodyDirty: false,
-                  error: "",
+                  error: null,
                 }
               : item,
           ),
@@ -475,10 +544,10 @@ export function ArticlesPage() {
       } catch (err) {
         fetchingRef.current = false;
         if (importSessionRef.current !== session) return;
-        const message = err instanceof Error ? err.message : "操作失败";
+        const itemError = toArticleError(err, "content.articles.errors.actionFailed");
         setImportQueue(previous =>
           previous.map(item =>
-            item.id === itemId ? { ...item, status: "ERROR", progress: null, error: message } : item,
+            item.id === itemId ? { ...item, status: "ERROR", progress: null, error: itemError } : item,
           ),
         );
       }
@@ -486,10 +555,14 @@ export function ArticlesPage() {
   }, [importOpen, importQueue]);
 
   const addManualDraft = () => {
-    setCaptureError("");
+    setCaptureError(null);
     const unsavedCount = importQueueRef.current.filter(item => item.status !== "SAVED").length;
     if (unsavedCount >= MAX_BATCH_CAPTURE_URLS) {
-      setCaptureError(`待导入列表中最多保留 ${MAX_BATCH_CAPTURE_URLS} 篇未保存文章，请先保存或移除部分后再添加。`);
+      setCaptureError({
+        kind: "key",
+        key: "content.articles.capture.maxUnsavedError",
+        params: { max: MAX_BATCH_CAPTURE_URLS },
+      });
       return;
     }
     const id = nextQueueId();
@@ -504,17 +577,17 @@ export function ArticlesPage() {
         draft: blank(),
         markdown: "",
         bodyDirty: false,
-        error: "",
+        error: null,
       },
     ]);
     setActiveItemId(id);
   };
 
   const retryQueueItem = (itemId: string) => {
-    setCaptureError("");
+    setCaptureError(null);
     setImportQueue(previous =>
       previous.map(item =>
-        item.id === itemId ? { ...item, status: "QUEUED", error: "", progress: null } : item,
+        item.id === itemId ? { ...item, status: "QUEUED", error: null, progress: null } : item,
       ),
     );
   };
@@ -531,16 +604,16 @@ export function ArticlesPage() {
   const saveSingleExisting = async () => {
     if (!editDraft || !editId) return;
     setEditBusy(true);
-    setEditError("");
+    setEditError(null);
     try {
-      const html = !editBodyDirty ? editDraft.html : await prepareBody(articleMarkdownToHtml(editMarkdown), editDraft.sourceUrl);
+      const html = !editBodyDirty ? editDraft.html : await prepareBody(articleMarkdownToHtml(editMarkdown, locale), editDraft.sourceUrl);
       await articles.save({ ...editDraft, html }, editId);
       await refreshCollections();
       setEditDraft(null);
       setEditId(undefined);
       await load();
     } catch (e) {
-      setEditError(e instanceof Error ? e.message : "操作失败");
+      setEditError(toArticleError(e, "content.articles.errors.actionFailed"));
     } finally {
       setEditBusy(false);
     }
@@ -551,21 +624,21 @@ export function ArticlesPage() {
     if (!current || !current.draft) return;
     setSavingQueue(true);
     setImportQueue(previous =>
-      previous.map(item => (item.id === targetId ? { ...item, status: "SAVING", error: "" } : item)),
+      previous.map(item => (item.id === targetId ? { ...item, status: "SAVING", error: null } : item)),
     );
     try {
       const html = !current.bodyDirty
         ? current.draft.html
-        : await prepareBody(articleMarkdownToHtml(current.markdown), current.draft.sourceUrl);
+        : await prepareBody(articleMarkdownToHtml(current.markdown, locale), current.draft.sourceUrl);
       await articles.save({ ...current.draft, html }, undefined);
       setImportQueue(previous =>
-        previous.map(item => (item.id === targetId ? { ...item, status: "SAVED", error: "" } : item)),
+        previous.map(item => (item.id === targetId ? { ...item, status: "SAVED", error: null } : item)),
       );
       await refreshCollections();
       await load();
 
       const nextQueue = importQueueRef.current.map(item =>
-        item.id === targetId ? { ...item, status: "SAVED" as const, error: "" } : item,
+        item.id === targetId ? { ...item, status: "SAVED" as const, error: null } : item,
       );
       const nextReady = nextQueue.find(item => item.status === "READY");
       const hasPending = nextQueue.some(item => item.status === "QUEUED" || item.status === "FETCHING" || item.status === "ERROR");
@@ -586,9 +659,9 @@ export function ArticlesPage() {
         resetImportWorkspace();
       }
     } catch (e) {
-      const message = e instanceof Error ? e.message : "操作失败";
+      const itemError = toArticleError(e, "content.articles.errors.actionFailed");
       setImportQueue(previous =>
-        previous.map(item => (item.id === targetId ? { ...item, status: "READY", error: message } : item)),
+        previous.map(item => (item.id === targetId ? { ...item, status: "READY", error: itemError } : item)),
       );
     } finally {
       setSavingQueue(false);
@@ -600,30 +673,30 @@ export function ArticlesPage() {
     if (targets.length === 0) return;
     setSavingQueue(true);
     const savedIds = new Set<string>();
-    const failedMessages = new Map<string, string>();
+    const failedErrors = new Map<string, ArticleErrorState>();
     let firstFailedId: string | null = null;
     try {
       for (const target of targets) {
         const latest = importQueueRef.current.find(item => item.id === target.id);
         if (!latest || latest.status !== "READY" || !latest.draft) continue;
         setImportQueue(previous =>
-          previous.map(item => (item.id === latest.id ? { ...item, status: "SAVING", error: "" } : item)),
+          previous.map(item => (item.id === latest.id ? { ...item, status: "SAVING", error: null } : item)),
         );
         try {
           const html = !latest.bodyDirty
             ? latest.draft.html
-            : await prepareBody(articleMarkdownToHtml(latest.markdown), latest.draft.sourceUrl);
+            : await prepareBody(articleMarkdownToHtml(latest.markdown, locale), latest.draft.sourceUrl);
           await articles.save({ ...latest.draft, html }, undefined);
           savedIds.add(latest.id);
           setImportQueue(previous =>
-            previous.map(item => (item.id === latest.id ? { ...item, status: "SAVED", error: "" } : item)),
+            previous.map(item => (item.id === latest.id ? { ...item, status: "SAVED", error: null } : item)),
           );
         } catch (e) {
-          const message = e instanceof Error ? e.message : "操作失败";
+          const itemError = toArticleError(e, "content.articles.errors.actionFailed");
           firstFailedId ??= latest.id;
-          failedMessages.set(latest.id, message);
+          failedErrors.set(latest.id, itemError);
           setImportQueue(previous =>
-            previous.map(item => (item.id === latest.id ? { ...item, status: "READY", error: message } : item)),
+            previous.map(item => (item.id === latest.id ? { ...item, status: "READY", error: itemError } : item)),
           );
         }
       }
@@ -632,8 +705,8 @@ export function ArticlesPage() {
         await load();
       }
       const remaining = importQueueRef.current.map(item => {
-        if (savedIds.has(item.id)) return { ...item, status: "SAVED" as const, error: "" };
-        const err = failedMessages.get(item.id);
+        if (savedIds.has(item.id)) return { ...item, status: "SAVED" as const, error: null };
+        const err = failedErrors.get(item.id);
         if (err !== undefined) return { ...item, status: "READY" as const, error: err };
         return item;
       });
@@ -667,20 +740,24 @@ export function ArticlesPage() {
   const hasFetching = importQueue.some(item => item.status === "FETCHING");
   const drawerBusy = editingExisting ? editBusy : savingQueue;
 
+  const pageErrorMessage = resolveArticleError(pageError, t);
+  const editErrorMessage = resolveArticleError(editError, t);
+  const captureErrorMessage = resolveArticleError(captureError, t);
+
   return (
     <PageContainer>
-      <PageHeader title="文章" />
+      <PageHeader title={t("content.articles.title")} />
       <div className="bk-content-stack bk-articles-content">
-        {pageError && (
+        {pageErrorMessage && (
           <Alert
             type="error"
-            title={pageError}
+            title={pageErrorMessage}
             closable
-            onClose={() => setPageError("")}
+            onClose={() => setPageError(null)}
           />
         )}
         <CatalogSection
-          title="全部文章"
+          title={t("content.articles.allTitle")}
           tools={
             <CatalogFilters
               actions={
@@ -689,35 +766,35 @@ export function ArticlesPage() {
                     variant="contained"
                     disabled={listBusy}
                     onClick={() => {
-                      setPageError("");
-                      setCaptureError("");
+                      setPageError(null);
+                      setCaptureError(null);
                       setImportOpen(true);
                     }}
                     sx={{ whiteSpace: "nowrap" }}
                   >
-                    添加文章
+                    {t("content.articles.addButton")}
                   </Button>
                 ) : undefined
               }
-              filter={{ label: "标签", value: tag, onChange: value => updateFilter("tag", value, "ALL"), options: [
-                { value: "ALL", label: "全部标签" }, { value: "UNTAGGED", label: "无标签" },
+              filter={{ label: t("content.articles.filter.tagLabel"), value: tag, onChange: value => updateFilter("tag", value, "ALL"), options: [
+                { value: "ALL", label: t("content.articles.filter.allTags") }, { value: "UNTAGGED", label: t("content.articles.filter.untagged") },
                 ...tags.map(value => ({ value, label: value })),
               ] }}
-              sort={{ label: "排序", value: sort, onChange: value => updateFilter("sort", value, "recent"), options: [
-                { value: "recent", label: "最近添加" }, { value: "title", label: "按标题" }, { value: "author", label: "按作者" },
+              sort={{ label: t("content.articles.sort.label"), value: sort, onChange: value => updateFilter("sort", value, "recent"), options: [
+                { value: "recent", label: t("content.articles.sort.recent") }, { value: "title", label: t("content.articles.sort.title") }, { value: "author", label: t("content.articles.sort.author") },
               ] }}
             />
           }
         >
           {loading ? (
-            <BookGridSkeleton label="正在加载文章" variant="article" count={6} />
+            <BookGridSkeleton label={t("content.articles.loadingList")} variant="article" count={6} />
           ) : filteredItems.length === 0 ? (
             <BookCatalogEmptyState
-              title={tag !== "ALL" ? "没有找到匹配的文章" : "还没有文章"}
-              action={tag !== "ALL" ? <Button onClick={() => updateFilter("tag", "ALL", "ALL")}>清除筛选</Button> : undefined}
+              title={tag !== "ALL" ? t("content.articles.emptyFiltered") : t("content.articles.emptyAll")}
+              action={tag !== "ALL" ? <Button onClick={() => updateFilter("tag", "ALL", "ALL")}>{t("content.articles.clearFilter")}</Button> : undefined}
             />
           ) : (
-            <Box component="section" aria-label="文章列表" sx={articleGridSx}>
+            <Box component="section" aria-label={t("content.articles.listAriaLabel")} sx={articleGridSx}>
               {filteredItems.map((article) => (
                 <BookCardPresentation
                   key={article.id}
@@ -729,28 +806,28 @@ export function ArticlesPage() {
                     author: article.author,
                     coverUrl: article.cover_url || undefined,
                   }}
-                  status={article.visibility === "PUBLIC" ? "书库成员可见" : "私密文章"}
+                  status={article.visibility === "PUBLIC" ? t("content.articles.visibility.public") : t("content.articles.visibility.private")}
                   actions={[
-                    ...(can("articles.collections.edit") ? [{ label: "加入合集", onClick: () => setCollectionArticle(article) }] : []),
+                    ...(can("articles.collections.edit") ? [{ label: t("content.articles.actions.addToCollection"), onClick: () => setCollectionArticle(article) }] : []),
                     ...(manager ? [
                     {
-                      label: "编辑文章",
+                      label: t("content.articles.actions.edit"),
                       onClick: () => void runListAction(async () => {
                         const a = await articles.get(article.id);
                         openExistingEdit({ title: a.title, author: a.author, sourceUrl: a.source_url, publishedAt: a.published_at, visibility: a.visibility, tags: a.tags, html: a.html, coverUrl: a.cover_url || "" }, a.id);
                       }),
                     },
                     {
-                      label: "删除文章",
+                      label: t("content.articles.actions.delete"),
                       danger: true,
-                      onClick: () => modal.confirm({
-                        title: "删除这篇文章？",
-                        content: "文章阅读记录及笔记也会删除。",
-                        okText: "删除",
-                        cancelText: "取消",
+                      onClick: () => modal.confirm(({ t: liveT }) => ({
+                        title: liveT("content.articles.deleteDialog.title"),
+                        content: liveT("content.articles.deleteDialog.content"),
+                        okText: liveT("content.articles.deleteDialog.confirm"),
+                        cancelText: liveT("common.cancel"),
                         okButtonProps: { danger: true },
                         onOk: () => runListAction(async () => { await articles.remove(article.id); await refreshCollections(); await load(); }),
-                      }),
+                      })),
                     },
                     ] : []),
                   ]}
@@ -763,7 +840,7 @@ export function ArticlesPage() {
       <Drawer
         anchor="right"
         slotProps={{ paper: { sx: { width: `min(100vw, ${tokens.layout.touchTarget * 16}px)` } } }}
-        title={editingExisting ? "编辑文章" : activeItem ? "导入文章" : "添加文章"}
+        title={editingExisting ? t("content.articles.drawer.editTitle") : activeItem ? t("content.articles.drawer.importTitle") : t("content.articles.drawer.addTitle")}
         open={importOpen || editingExisting}
         destroyOnHidden
         onClose={editingExisting ? closeExistingEdit : closeImportDrawer}
@@ -772,39 +849,39 @@ export function ArticlesPage() {
             <ActionToolbar>
               <Button
                 variant="contained"
-                aria-label="保存"
+                aria-label={t("content.articles.actions.save")}
                 loading={editBusy}
                 onClick={() => void saveSingleExisting()}
               >
-                保存
+                {t("content.articles.actions.save")}
               </Button>
             </ActionToolbar>
           ) : (
             <ActionToolbar>
-              <Button onClick={addManualDraft} disabled={savingQueue}>手动导入</Button>
+              <Button onClick={addManualDraft} disabled={savingQueue}>{t("content.articles.drawer.manualImport")}</Button>
               {activeItem ? (
                 <>
                   {readyItems.length >= 2 && (
                     <Button disabled={savingQueue} onClick={() => void saveAllReady()}>
-                      保存全部（{readyItems.length} 篇）
+                      {t("content.articles.drawer.saveAll", { count: readyItems.length })}
                     </Button>
                   )}
                   <Button disabled={savingQueue} onClick={() => void saveQueueItem(activeItem.id, true)}>
-                    保存并继续添加
+                    {t("content.articles.drawer.saveAndContinue")}
                   </Button>
                   <Button
                     variant="contained"
-                    aria-label="保存"
+                    aria-label={t("content.articles.actions.save")}
                     loading={savingQueue}
                     onClick={() => void saveQueueItem(activeItem.id, false)}
                   >
-                    保存
+                    {t("content.articles.actions.save")}
                   </Button>
                 </>
               ) : (
                 <>
                   <Button onClick={closeImportDrawer} disabled={savingQueue || hasFetching}>
-                    {savedCount > 0 ? "完成" : "取消"}
+                    {savedCount > 0 ? t("content.articles.actions.done") : t("common.cancel")}
                   </Button>
                   <Button
                     type="submit"
@@ -812,7 +889,7 @@ export function ArticlesPage() {
                     variant="contained"
                     loading={hasFetching && importQueue.length === 1}
                   >
-                    读取网页并预览
+                    {t("content.articles.drawer.fetchAndPreview")}
                   </Button>
                 </>
               )}
@@ -826,7 +903,7 @@ export function ArticlesPage() {
               editorKey={editId!}
               draft={editDraft}
               markdown={editMarkdown}
-              error={editError}
+              error={editErrorMessage}
               busy={editBusy}
               onDraftChange={setEditDraft}
               onMarkdownChange={(value) => {
@@ -835,12 +912,12 @@ export function ArticlesPage() {
               }}
               onImportCover={async (file) => {
                 setEditBusy(true);
-                setEditError("");
+                setEditError(null);
                 try {
-                  const image = await readArticleImage(file);
+                  const image = await readArticleImage(file, locale);
                   setEditDraft(previous => (previous ? { ...previous, coverUrl: image.src } : previous));
                 } catch (e) {
-                  setEditError(e instanceof Error ? e.message : "操作失败");
+                  setEditError(toArticleError(e, "content.articles.errors.actionFailed"));
                 } finally {
                   setEditBusy(false);
                 }
@@ -848,15 +925,15 @@ export function ArticlesPage() {
               onRemoveCover={() => setEditDraft(previous => (previous ? { ...previous, coverUrl: "" } : previous))}
               onImportBodyImages={async (files) => {
                 setEditBusy(true);
-                setEditError("");
+                setEditError(null);
                 try {
                   return await importImagesForBody(
                     files,
-                    editBodyDirty ? articleMarkdownToHtml(editMarkdown) : editDraft.html,
+                    editBodyDirty ? articleMarkdownToHtml(editMarkdown, locale) : editDraft.html,
                     editDraft.sourceUrl,
                   );
                 } catch (e) {
-                  setEditError(e instanceof Error ? e.message : "操作失败");
+                  setEditError(toArticleError(e, "content.articles.errors.actionFailed"));
                   return undefined;
                 } finally {
                   setEditBusy(false);
@@ -866,41 +943,49 @@ export function ArticlesPage() {
           </div>
         ) : (
           <div className="bk-article-editor-form bk-content-stack">
-            <form
+            <Form
               id="article-capture-form"
+              layout="vertical"
               className="bk-article-capture-bar"
-              onSubmit={handleCaptureSubmit}
+              onFinish={handleCaptureSubmit}
             >
-              {captureError && <Alert type="error" title={captureError} />}
-              <label htmlFor="article-capture-url">网页链接</label>
-              <div className="bk-article-capture-input-row">
-                <Input
-                  id="article-capture-url"
-                  autoFocus
-                  placeholder="粘贴微信公众号文章或其他公开网页链接（HTTPS），粘贴后自动识别"
-                  value={url}
-                  onChange={(event) => setUrl(event.target.value)}
-                  onPaste={handleCapturePaste}
-                />
-                <Button type="submit">识别链接</Button>
-              </div>
-              <p className="bk-article-capture-hint">
-                粘贴单个链接后自动加入识别队列，可连续粘贴多个；读取完成后点击列表中的任意文章即可切换编辑。
-              </p>
-            </form>
+              {captureErrorMessage && <Alert type="error" title={captureErrorMessage} />}
+              <Form.Item
+                label={t("content.articles.capture.urlLabel")}
+                htmlFor="article-capture-url"
+                extra={<p className="bk-article-capture-hint">{t("content.articles.capture.hint")}</p>}
+                style={{ marginBottom: 0 }}
+              >
+                <div className="bk-article-capture-input-row">
+                  <Input
+                    id="article-capture-url"
+                    autoFocus
+                    placeholder={t("content.articles.capture.urlPlaceholder")}
+                    value={url}
+                    onChange={(event) => setUrl(event.target.value)}
+                    onPaste={handleCapturePaste}
+                  />
+                  <Button type="submit">{t("content.articles.capture.submitButton")}</Button>
+                </div>
+              </Form.Item>
+            </Form>
 
             {importQueue.length > 0 && (
-              <section className="bk-import-queue-section" aria-label="待导入队列">
+              <section className="bk-import-queue-section" aria-label={t("content.articles.capture.queueAriaLabel")}>
                 <div className="bk-import-queue-head">
-                  <h3 className="bk-import-queue-title">待导入文章（共 {importQueue.length} 篇）</h3>
+                  <h3 className="bk-import-queue-title">{t("content.articles.capture.queueTitle", { count: importQueue.length })}</h3>
                   <span className="bk-import-queue-summary">
-                    待保存 {readyItems.length} · 读取中 {fetchingCount} · 已保存 {savedCount}
+                    {t("content.articles.capture.queueSummary", {
+                      ready: readyItems.length,
+                      fetching: fetchingCount,
+                      saved: savedCount,
+                    })}
                   </span>
                 </div>
-                <ul className="bk-import-queue" aria-label="待导入文章列表">
+                <ul className="bk-import-queue" aria-label={t("content.articles.capture.queueListAriaLabel")}>
                   {importQueue.map((item, index) => {
                     const isActive = activeItem?.id === item.id;
-                    const displayTitle = item.draft?.title.trim() || item.progress?.title?.trim() || item.url || "未命名文章";
+                    const displayTitle = item.draft?.title.trim() || item.progress?.title?.trim() || item.url || t("content.articles.drawer.untitled");
                     return (
                       <li
                         key={item.id}
@@ -931,39 +1016,44 @@ export function ArticlesPage() {
                             </div>
                           )}
                           <div className="bk-import-queue-actions">
-                            {item.status === "QUEUED" && <Tag>等待读取</Tag>}
+                            {item.status === "QUEUED" && <Tag>{t("content.articles.capture.statusQueued")}</Tag>}
                             {item.status === "FETCHING" && (
                               <Tag color="processing">
-                                读取中 {Math.max(0, Math.min(100, Math.round(item.progress?.percent ?? 0)))}%
+                                {t("content.articles.capture.statusFetching", {
+                                  percent: Math.max(0, Math.min(100, Math.round(item.progress?.percent ?? 0))),
+                                })}
                               </Tag>
                             )}
                             {item.status === "READY" && (
                               <Tag color={isActive ? "blue" : "default"}>
-                                {isActive ? "正在编辑" : "点击编辑"}
+                                {isActive ? t("content.articles.capture.statusActive") : t("content.articles.capture.statusReady")}
                               </Tag>
                             )}
-                            {item.status === "SAVING" && <Tag color="processing">保存中</Tag>}
-                            {item.status === "SAVED" && <Tag color="success">已保存</Tag>}
-                            {item.status === "ERROR" && <Tag color="error">读取失败</Tag>}
+                            {item.status === "SAVING" && <Tag color="processing">{t("content.articles.capture.statusSaving")}</Tag>}
+                            {item.status === "SAVED" && <Tag color="success">{t("content.articles.capture.statusSaved")}</Tag>}
+                            {item.status === "ERROR" && <Tag color="error">{t("content.articles.capture.statusError")}</Tag>}
                             {item.status === "ERROR" && (
                               <Button size="small" onClick={() => retryQueueItem(item.id)}>
-                                重试
+                                {t("common.retry")}
                               </Button>
                             )}
                             {item.status !== "FETCHING" && item.status !== "SAVING" && (
                               <Button size="small" onClick={() => removeQueueItem(item.id)}>
-                                移除
+                                {t("content.articles.capture.removeItem")}
                               </Button>
                             )}
                           </div>
                         </div>
                         {item.status === "FETCHING" && item.progress && (
-                          <div className="bk-article-capture-progress" role="status" aria-label="抓取进度">
+                          <div className="bk-article-capture-progress" role="status" aria-label={t("content.articles.capture.progressAriaLabel")}>
                             <div className="bk-article-capture-progress-head">
                               <span>
                                 {(item.progress.itemTotal ?? 1) > 1
-                                  ? `正在处理第 ${item.progress.itemIndex ?? index + 1} / ${item.progress.itemTotal} 篇`
-                                  : "正在抓取网页"}
+                                  ? t("content.articles.capture.batchItemProgress", {
+                                      index: item.progress.itemIndex ?? index + 1,
+                                      total: item.progress.itemTotal ?? 1,
+                                    })
+                                  : t("content.articles.capture.singleItemProgress")}
                               </span>
                               <span>{Math.max(0, Math.min(100, Math.round(item.progress.percent)))}%</span>
                             </div>
@@ -975,23 +1065,30 @@ export function ArticlesPage() {
                             />
                             <p className="bk-article-capture-progress-message">{item.progress.message}</p>
                             <ul className="bk-article-capture-details">
-                              {item.progress.url && <li>当前请求：{item.progress.url}</li>}
+                              {item.progress.url && <li>{t("content.articles.capture.currentUrl", { url: item.progress.url })}</li>}
                               {item.progress.title && (
                                 <li>
-                                  已读取标题：《{item.progress.title}》
-                                  {item.progress.author ? `（${item.progress.author}）` : ""}
+                                  {t("content.articles.capture.capturedTitle", {
+                                    title: item.progress.title,
+                                    byline: item.progress.author
+                                      ? t("content.articles.capture.authorByline", { author: item.progress.author })
+                                      : "",
+                                  })}
                                 </li>
                               )}
                               {Boolean(item.progress.imageTotal && item.progress.imageTotal > 0) && (
                                 <li>
-                                  正文图片：{item.progress.imageIndex ?? 0} / {item.progress.imageTotal}
+                                  {t("content.articles.capture.capturedImages", {
+                                    current: item.progress.imageIndex ?? 0,
+                                    total: item.progress.imageTotal ?? 0,
+                                  })}
                                 </li>
                               )}
                             </ul>
                           </div>
                         )}
                         {item.status === "ERROR" && item.error && (
-                          <Alert type="error" title={item.error} />
+                          <Alert type="error" title={resolveArticleError(item.error, t)} />
                         )}
                       </li>
                     );
@@ -1001,17 +1098,20 @@ export function ArticlesPage() {
             )}
 
             {activeItem && activeItem.draft && (
-              <section className="bk-import-editor-section bk-content-stack" aria-label="当前编辑文章">
+              <section className="bk-import-editor-section bk-content-stack" aria-label={t("content.articles.drawer.editingSectionAriaLabel")}>
                 {importQueue.length > 1 && (
                   <h3 className="bk-import-editor-heading">
-                    正在编辑第 {activeIndex + 1} 篇：{activeItem.draft.title.trim() || "未命名文章"}
+                    {t("content.articles.drawer.editingItemHeading", {
+                      index: activeIndex + 1,
+                      title: activeItem.draft.title.trim() || t("content.articles.drawer.untitled"),
+                    })}
                   </h3>
                 )}
                 <ArticleDraftFields
                   editorKey={activeItem.id}
                   draft={activeItem.draft}
                   markdown={activeItem.markdown}
-                  error={activeItem.error}
+                  error={resolveArticleError(activeItem.error, t)}
                   busy={drawerBusy}
                   onDraftChange={(nextDraft) =>
                     setImportQueue(previous =>
@@ -1029,10 +1129,10 @@ export function ArticlesPage() {
                     const targetId = activeItem.id;
                     setSavingQueue(true);
                     setImportQueue(previous =>
-                      previous.map(item => (item.id === targetId ? { ...item, error: "" } : item)),
+                      previous.map(item => (item.id === targetId ? { ...item, error: null } : item)),
                     );
                     try {
-                      const image = await readArticleImage(file);
+                      const image = await readArticleImage(file, locale);
                       setImportQueue(previous =>
                         previous.map(item =>
                           item.id === targetId && item.draft
@@ -1041,9 +1141,9 @@ export function ArticlesPage() {
                         ),
                       );
                     } catch (e) {
-                      const message = e instanceof Error ? e.message : "操作失败";
+                      const itemError = toArticleError(e, "content.articles.errors.actionFailed");
                       setImportQueue(previous =>
-                        previous.map(item => (item.id === targetId ? { ...item, error: message } : item)),
+                        previous.map(item => (item.id === targetId ? { ...item, error: itemError } : item)),
                       );
                     } finally {
                       setSavingQueue(false);
@@ -1061,19 +1161,19 @@ export function ArticlesPage() {
                   onImportBodyImages={async (files) => {
                     const targetId = activeItem.id;
                     const currentHtml = activeItem.bodyDirty
-                      ? articleMarkdownToHtml(activeItem.markdown)
+                      ? articleMarkdownToHtml(activeItem.markdown, locale)
                       : activeItem.draft!.html;
                     const sourceUrl = activeItem.draft!.sourceUrl;
                     setSavingQueue(true);
                     setImportQueue(previous =>
-                      previous.map(item => (item.id === targetId ? { ...item, error: "" } : item)),
+                      previous.map(item => (item.id === targetId ? { ...item, error: null } : item)),
                     );
                     try {
                       return await importImagesForBody(files, currentHtml, sourceUrl);
                     } catch (e) {
-                      const message = e instanceof Error ? e.message : "操作失败";
+                      const itemError = toArticleError(e, "content.articles.errors.actionFailed");
                       setImportQueue(previous =>
-                        previous.map(item => (item.id === targetId ? { ...item, error: message } : item)),
+                        previous.map(item => (item.id === targetId ? { ...item, error: itemError } : item)),
                       );
                       return undefined;
                     } finally {

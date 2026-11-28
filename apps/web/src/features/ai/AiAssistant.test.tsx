@@ -2,6 +2,7 @@ import { act, StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { I18nProvider, useI18n } from "../../i18n/I18nContext";
 import { HumiteThemeProvider } from "../../theme/HumiteThemeProvider";
 import { api, request } from "../../api/client";
 import { AiAssistantButton, type AiResult, type AiSource } from "./AiAssistant";
@@ -212,4 +213,92 @@ it("keeps the direct metadata action available for retry after automatic generat
   for (const [, options] of vi.mocked(request).mock.calls) {
     expect(JSON.parse(options!.body as string)).toMatchObject({ action: "DESCRIPTION", consent: true });
   }
+});
+
+it("renders English AI assistant labels, footer order, and availability dialog when locale is en", async () => {
+  vi.mocked(api.getAiServiceAvailability).mockResolvedValueOnce(unconfigured).mockResolvedValueOnce(ready);
+  render(
+    <MemoryRouter>
+      <I18nProvider browserLanguagesOverride={["en"]}>
+        <HumiteThemeProvider>
+          <AiAssistantButton source="NOTE_DRAFT" draft="Draft text" onApply={vi.fn()} />
+        </HumiteThemeProvider>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "AI Assistant" }));
+  expect(await screen.findByRole("dialog", { name: "AI service is not configured" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Configure AI Service" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Close$/ }));
+
+  fireEvent.click(screen.getByRole("button", { name: "AI Assistant" }));
+  expect(await screen.findByRole("dialog", { name: "AI Writing Assistant" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Generate Suggestions" }));
+  await screen.findByLabelText("AI generated result");
+  const regenerate = screen.getByRole("button", { name: "Regenerate" });
+  const apply = screen.getByRole("button", { name: "Apply Suggestion" });
+  expect(regenerate.compareDocumentPosition(apply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("re-renders markdown checkbox aria-labels, image fallback, and code language labels when locale switches live", async () => {
+  vi.mocked(request).mockResolvedValue({
+    ...value,
+    text: "- [x] Done\n- [ ] Todo\n\n```\ncode\n```\n\n![](https://example.com/a.png)",
+  });
+  function LocaleToggle() {
+    const { setLanguage } = useI18n();
+    return <button type="button" onClick={() => void setLanguage("en")}>switch-to-en</button>;
+  }
+  render(
+    <MemoryRouter>
+      <I18nProvider browserLanguagesOverride={["zh-CN"]}>
+        <HumiteThemeProvider>
+          <LocaleToggle />
+          <AiAssistantButton source="NOTE_DRAFT" draft="待润色草稿" onApply={vi.fn()} />
+        </HumiteThemeProvider>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "生成建议" }));
+  const result = await screen.findByLabelText("AI 生成结果");
+  expect(result.querySelector('[aria-label="已完成"]')).not.toBeNull();
+  expect(result.querySelector('[aria-label="未完成"]')).not.toBeNull();
+  expect(result.querySelector('[data-bk-code-language="纯文本"]')).not.toBeNull();
+  expect(within(result).getByRole("link", { name: "图片" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "switch-to-en" }));
+  const enResult = await screen.findByLabelText("AI generated result");
+  expect(enResult.querySelector('[aria-label="Completed"]')).not.toBeNull();
+  expect(enResult.querySelector('[aria-label="Incomplete"]')).not.toBeNull();
+  expect(enResult.querySelector('[data-bk-code-language="Plain text"]')).not.toBeNull();
+  expect(within(enResult).getByRole("link", { name: "Image" })).toBeInTheDocument();
+  expect(enResult.querySelector('[aria-label="已完成"]')).toBeNull();
+  expect(enResult.querySelector('[data-bk-code-language="纯文本"]')).toBeNull();
+});
+
+it("renders an icon-only trigger while keeping its accessible label and dialog flow", async () => {
+  const apply = vi.fn();
+  render(
+    <MemoryRouter>
+      <I18nProvider forcedLocale="zh-CN">
+        <HumiteThemeProvider>
+          <InputActionGroup>
+            <TextField aria-label="笔记草稿" />
+            <AiAssistantButton source="NOTE_DRAFT" label="AI 整理笔记" iconOnly draft="原稿" onApply={apply} />
+          </InputActionGroup>
+        </HumiteThemeProvider>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+
+  const button = screen.getByRole("button", { name: "AI 整理笔记" });
+  expect(button).toHaveClass("bk-ai-icon-button");
+  expect(button).toHaveAttribute("title", "AI 整理笔记");
+  expect(button.textContent).toBe("");
+
+  fireEvent.click(button);
+  expect(await screen.findByRole("dialog", { name: "AI 编辑辅助" })).toBeInTheDocument();
 });

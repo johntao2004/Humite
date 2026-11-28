@@ -1,7 +1,9 @@
 package com.elexvx.humite.catalog;
 
+import com.elexvx.humite.common.HumiteMessages;
 import java.security.Principal;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,13 +15,36 @@ public class MetadataEditingService {
     private final com.elexvx.humite.filemanagement.BookTitleFileService filenames;
     private final com.elexvx.humite.catalog.knowledge.KnowledgeDraftService knowledgeDrafts;
     private final com.elexvx.humite.catalog.terms.MetadataTermService terms;
+    private final HumiteMessages messages;
+
     @Autowired
     public MetadataEditingService(BookMetadataRepository metadata, DisplayCatalogService display,
                                   com.elexvx.humite.filemanagement.BookTitleFileService filenames,
                                   com.elexvx.humite.catalog.knowledge.KnowledgeDraftService knowledgeDrafts,
+                                  com.elexvx.humite.catalog.terms.MetadataTermService terms,
+                                  ObjectProvider<HumiteMessages> messagesProvider) {
+        this(metadata, display, filenames, knowledgeDrafts, terms,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    public MetadataEditingService(BookMetadataRepository metadata, DisplayCatalogService display,
+                                  com.elexvx.humite.filemanagement.BookTitleFileService filenames,
+                                  com.elexvx.humite.catalog.knowledge.KnowledgeDraftService knowledgeDrafts,
                                   com.elexvx.humite.catalog.terms.MetadataTermService terms) {
-        this.metadata = metadata; this.display = display; this.filenames = filenames; this.knowledgeDrafts = knowledgeDrafts;
+        this(metadata, display, filenames, knowledgeDrafts, terms, (HumiteMessages) null);
+    }
+
+    MetadataEditingService(BookMetadataRepository metadata, DisplayCatalogService display,
+                           com.elexvx.humite.filemanagement.BookTitleFileService filenames,
+                           com.elexvx.humite.catalog.knowledge.KnowledgeDraftService knowledgeDrafts,
+                           com.elexvx.humite.catalog.terms.MetadataTermService terms,
+                           HumiteMessages messages) {
+        this.metadata = metadata;
+        this.display = display;
+        this.filenames = filenames;
+        this.knowledgeDrafts = knowledgeDrafts;
         this.terms = terms;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
     public MetadataEditingService(BookMetadataRepository metadata, DisplayCatalogService display,
                                   com.elexvx.humite.filemanagement.BookTitleFileService filenames,
@@ -59,10 +84,12 @@ public class MetadataEditingService {
             }
             if (knowledgeTerms != null) terms.saveBookKnowledgeTerms(bookId, knowledgeTerms, principal);
         } else if (knowledgeTerms != null) {
-            throw new IllegalStateException("元数据词库服务未配置");
+            throw new IllegalStateException(messages.get("error.upload.metadata_terms_unconfigured"));
         }
         if (knowledgeDraft != null) {
-            if (knowledgeDrafts == null) throw new IllegalStateException("知识点草稿服务未配置");
+            if (knowledgeDrafts == null) {
+                throw new IllegalStateException(messages.get("error.upload.knowledge_draft_unconfigured"));
+            }
             knowledgeDrafts.saveBook(bookId, knowledgeDraft, principal);
         }
         var saved = metadata.find(bookId).orElseThrow();

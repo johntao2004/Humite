@@ -52,19 +52,19 @@ public class MetadataController {
     @GetMapping("/{id}/metadata")
     @PreAuthorize("hasAnyRole('OWNER','ADMIN','MEMBER')")
     BookMetadataRepository.BookMetadata get(@PathVariable UUID id) {
-        return metadata.find(id).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        return metadata.find(id).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
     }
 
     @GetMapping("/{id}/bibliography-source")
     @PreAuthorize("hasAnyRole('OWNER','ADMIN','MEMBER')")
     com.elexvx.humite.filemanagement.infrastructure.BookBibliographyReader.Source source(@PathVariable UUID id) throws Exception {
-        var file = books.findPreferredFile(id).orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不可用。"));
+        var file = books.findPreferredFile(id).orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.catalog.book_file_unavailable"));
         return source.bibliography(file);
     }
 
     @PatchMapping("/{id}/metadata")
     MetadataResult update(@PathVariable UUID id, @Valid @RequestBody MetadataRequest input, Principal principal) {
-        metadata.find(id).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。"));
+        metadata.find(id).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         editing.update(id, new MetadataPatch(input.title(), input.subtitle(), input.authors(), input.translators(),
                 input.language(), input.publisher(), input.publishedDate(), input.isbn(), input.description(), input.series(),
                 input.seriesIndex(), input.tags(), input.subjectCodes(), input.manualFields(), input.authorBiography(), input.tableOfContents()),

@@ -114,3 +114,22 @@ it("shows a temporary source failure reason and retries only the source request"
   expect(source).toHaveBeenCalledTimes(2);
   expect(api.getDisplayBook).toHaveBeenCalledTimes(1);
 });
+
+it("renders English public catalog and book detail copy when locale is en", async () => {
+  render(
+    <TestProviders locale="en" initialPath="/library?q=公开&format=PDF">
+      <Routes>
+        <Route path="/library" element={<PublicLibraryPage />} />
+        <Route path="/library/books/:bookId" element={<BookDetailPage />} />
+      </Routes>
+    </TestProviders>,
+  );
+  expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Public Catalog", level: 2 })).toBeInTheDocument();
+  expect(await screen.findByText("Loaded 1 matching books")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "More actions for 公开书籍" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View Details" }));
+  expect(await screen.findByRole("heading", { name: "Book Details", level: 1 })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back to Library" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Bibliographic Details" })).toBeInTheDocument();
+});

@@ -9,6 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { useAuth } from "../../auth/AuthContext";
 import { articles, type ArticleSummary } from "../content/api";
+import { toLocaleLower } from "../../i18n/format";
+import { useI18n } from "../../i18n/I18nContext";
 import { tokens } from "../../theme/tokens";
 import {
   articleCollectionError,
@@ -23,6 +25,7 @@ export function ArticleCollectionOrganizerDrawer({ open, collection, onClose, on
   onClose: () => void;
   onChanged: (collection: ArticleCollectionDetail, message: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [base, setBase] = useState(collection);
@@ -47,9 +50,9 @@ export function ArticleCollectionOrganizerDrawer({ open, collection, onClose, on
   }, [open, collection.id]);
 
   const currentIds = useMemo(() => new Set(ordered.map((article) => article.id)), [ordered]);
-  const queryText = deferredQuery.trim().toLocaleLowerCase();
+  const queryText = toLocaleLower(deferredQuery.trim(), locale);
   const matches = (sourceQuery.data ?? []).filter((article) => !currentIds.has(article.id)
-    && `${article.title} ${article.author} ${article.excerpt ?? ""} ${article.tags}`.toLocaleLowerCase().includes(queryText));
+    && toLocaleLower(`${article.title} ${article.author} ${article.excerpt ?? ""} ${article.tags}`, locale).includes(queryText));
   const blockedPrivate = base.visibility === "MEMBERS" ? matches.filter((article) => article.visibility === "PRIVATE") : [];
   const candidates = base.visibility === "MEMBERS" ? matches.filter((article) => article.visibility !== "PRIVATE") : matches;
   const orderDirty = ordered.some((article, index) => article.id !== base.articles[index]?.id) || ordered.length !== base.articles.length;
@@ -78,18 +81,21 @@ export function ArticleCollectionOrganizerDrawer({ open, collection, onClose, on
       setBase(result);
       setOrdered(result.articles);
       setConflict(false);
-      onChanged(result, "文章顺序已保存");
+      onChanged(result, t("content.collections.organizer.orderSaved"));
       await refreshCaches();
     } catch (reason) {
       if (isArticleCollectionRevisionConflict(reason)) {
         try {
           await refreshConflict();
-          setError("已加载合集的最新版本。你调整的顺序已保留，请核对后再次保存。");
+          setError(t("content.collections.organizer.conflictOrder"));
         } catch (refreshError) {
-          setError(`${articleCollectionError(reason)} 无法加载最新版本。 ${articleCollectionError(refreshError)}`);
+          setError(t("content.collections.form.conflictLoadError", {
+            reason: articleCollectionError(reason),
+            refreshError: articleCollectionError(refreshError),
+          }));
         }
       } else {
-        setError(articleCollectionError(reason, "保存顺序失败，请重试。"));
+        setError(articleCollectionError(reason, t("content.collections.organizer.saveOrderFailed")));
       }
     } finally {
       setBusy(false);
@@ -113,18 +119,21 @@ export function ArticleCollectionOrganizerDrawer({ open, collection, onClose, on
       const result = await articleCollections.addArticles(base.id, [article.id], base.revision);
       setBase(result);
       setOrdered(result.articles);
-      onChanged(result, `已将《${article.title}》加入合集`);
+      onChanged(result, t("content.collections.organizer.addedNotice", { title: article.title }));
       await refreshCaches();
     } catch (reason) {
       if (isArticleCollectionRevisionConflict(reason)) {
         try {
           await refreshConflict();
-          setError("已加载合集的最新版本。此次未能添加文章，请重新选择。");
+          setError(t("content.collections.organizer.conflictAdd"));
         } catch (refreshError) {
-          setError(`${articleCollectionError(reason)} 无法加载最新版本。 ${articleCollectionError(refreshError)}`);
+          setError(t("content.collections.form.conflictLoadError", {
+            reason: articleCollectionError(reason),
+            refreshError: articleCollectionError(refreshError),
+          }));
         }
       } else {
-        setError(articleCollectionError(reason, "加入文章失败，请重试。"));
+        setError(articleCollectionError(reason, t("content.collections.organizer.addFailed")));
       }
     } finally {
       setBusy(false);
@@ -139,63 +148,66 @@ export function ArticleCollectionOrganizerDrawer({ open, collection, onClose, on
       const result = await articleCollections.removeArticle(base.id, article.id, base.revision);
       setBase(result);
       setOrdered(result.articles);
-      onChanged(result, `已将《${article.title}》移出合集，原文章已保留`);
+      onChanged(result, t("content.collections.organizer.removedNotice", { title: article.title }));
       await refreshCaches();
     } catch (reason) {
       if (isArticleCollectionRevisionConflict(reason)) {
         try {
           await refreshConflict();
-          setError("已加载合集的最新版本。此次未能移出文章，请核对列表后重试。");
+          setError(t("content.collections.organizer.conflictRemove"));
         } catch (refreshError) {
-          setError(`${articleCollectionError(reason)} 无法加载最新版本。 ${articleCollectionError(refreshError)}`);
+          setError(t("content.collections.form.conflictLoadError", {
+            reason: articleCollectionError(reason),
+            refreshError: articleCollectionError(refreshError),
+          }));
         }
       } else {
-        setError(articleCollectionError(reason, "移出文章失败，请重试。"));
+        setError(articleCollectionError(reason, t("content.collections.organizer.removeFailed")));
       }
     } finally {
       setBusy(false);
     }
   };
 
-  return <Drawer anchor="right" title={`管理文章 · ${base.title}`} closeLabel="关闭文章管理" open={open} onClose={busy ? undefined : onClose} slotProps={{ paper: { sx: { width: { xs: "100%", md: tokens.layout.readingMax + tokens.spacing[20] * 2 }, maxWidth: "100vw" } } }}>
+  return <Drawer anchor="right" title={t("content.collections.organizer.drawerTitle", { title: base.title })} closeLabel={t("content.collections.organizer.closeLabel")} open={open} onClose={busy ? undefined : onClose} slotProps={{ paper: { sx: { width: { xs: "100%", md: tokens.layout.readingMax + tokens.spacing[20] * 2 }, maxWidth: "100vw" } } }}>
     <Stack sx={{ minHeight: "100%", p: { xs: `${tokens.spacing[4]}px`, sm: `${tokens.spacing[6]}px` }, gap: `${tokens.spacing[5]}px` }}>
       {error && <Alert severity={conflict ? "warning" : "error"}>{error}</Alert>}
-      {base.visibility === "MEMBERS" && <Alert severity="info">共享合集只能加入书库成员可以阅读的文章。</Alert>}
+      {base.visibility === "MEMBERS" && <Alert severity="info">{t("content.collections.form.sharedInfo")}</Alert>}
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, .9fr) minmax(0, 1.1fr)" }, gap: `${tokens.spacing[8]}px`, alignItems: "start" }}>
         <Box component="section" aria-labelledby="article-collection-current-heading" sx={{ minWidth: 0 }}>
           <Stack direction={{ xs: "column", sm: "row" }} sx={{ alignItems: { xs: "stretch", sm: "center" }, justifyContent: "space-between", minHeight: tokens.layout.touchTarget, gap: `${tokens.spacing[3]}px`, mb: `${tokens.spacing[3]}px` }}>
-            <Typography id="article-collection-current-heading" variant="h5">文章顺序</Typography>
-            {orderDirty && <Button variant="contained" disabled={busy} onClick={() => void saveOrder()}>{busy ? "保存中…" : "保存顺序"}</Button>}
+            <Typography id="article-collection-current-heading" variant="h5">{t("content.collections.organizer.orderHeading")}</Typography>
+            {orderDirty && <Button variant="contained" disabled={busy} onClick={() => void saveOrder()}>{busy ? t("content.collections.organizer.savingOrder") : t("content.collections.organizer.saveOrder")}</Button>}
           </Stack>
-          {ordered.length ? <List role="list" aria-label="合集中的文章" sx={{ p: 0, border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px`, overflow: "hidden" }}>
+          {ordered.length ? <List role="list" aria-label={t("content.collections.organizer.articlesListAriaLabel")} sx={{ p: 0, border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px`, overflow: "hidden" }}>
             {ordered.map((article, index) => <ListItem key={article.id} role="listitem" divider={index < ordered.length - 1} sx={{ gap: `${tokens.spacing[2]}px`, px: `${tokens.spacing[3]}px`, alignItems: "flex-start", "& > .bk-list-item-content": { minWidth: 0 } }}>
               <Box sx={{ width: `${tokens.spacing[20]}px`, flex: "0 0 auto", aspectRatio: "2.35 / 1", borderRadius: `${tokens.radius.md}px`, overflow: "hidden", bgcolor: "background.paper", border: 1, borderColor: "divider" }}>
                 {article.cover_url ? <Box component="img" src={article.cover_url} alt="" loading="lazy" sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /> : <Stack sx={{ height: "100%", alignItems: "center", justifyContent: "center", px: `${tokens.spacing[2]}px` }}><Typography variant="caption" color="text.secondary" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>{article.title}</Typography></Stack>}
               </Box>
               <ListItemText primary={article.title} secondary={article.author} sx={{ minWidth: 0, overflowWrap: "anywhere" }} />
               <Stack sx={{ flexShrink: 0, gap: `${tokens.spacing[1]}px` }}>
-                <IconButton aria-label={`上移 ${article.title}`} disabled={busy || index === 0} onClick={() => move(index, -1)}><ArrowUpwardRounded /></IconButton>
-                <IconButton aria-label={`下移 ${article.title}`} disabled={busy || index === ordered.length - 1} onClick={() => move(index, 1)}><ArrowDownwardRounded /></IconButton>
-                <IconButton aria-label={`移出 ${article.title}`} disabled={busy || orderDirty} onClick={() => void removeArticle(article)}><DeleteOutlineRounded /></IconButton>
+                <IconButton aria-label={t("content.collections.organizer.moveUpAriaLabel", { title: article.title })} disabled={busy || index === 0} onClick={() => move(index, -1)}><ArrowUpwardRounded /></IconButton>
+                <IconButton aria-label={t("content.collections.organizer.moveDownAriaLabel", { title: article.title })} disabled={busy || index === ordered.length - 1} onClick={() => move(index, 1)}><ArrowDownwardRounded /></IconButton>
+                <IconButton aria-label={t("content.collections.organizer.removeAriaLabel", { title: article.title })} disabled={busy || orderDirty} onClick={() => void removeArticle(article)}><DeleteOutlineRounded /></IconButton>
               </Stack>
             </ListItem>)}
-          </List> : <EmptyState compact title="合集里还没有文章" />}
-          {orderDirty && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: `${tokens.spacing[2]}px` }}>调整完成后点击「保存顺序」。</Typography>}
+          </List> : <EmptyState compact title={t("content.collections.emptyCollection")} />}
+          {orderDirty && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: `${tokens.spacing[2]}px` }}>{t("content.collections.organizer.saveOrderHint")}</Typography>}
         </Box>
         <Stack component="aside" sx={{ minWidth: 0, gap: `${tokens.spacing[3]}px`, position: { md: "sticky" }, top: `${tokens.spacing[6]}px` }}>
           <Stack direction={{ xs: "column", sm: "row" }} sx={{ alignItems: { xs: "stretch", sm: "center" }, minHeight: tokens.layout.touchTarget, gap: `${tokens.spacing[2]}px` }}>
-            <Typography variant="h5" sx={{ flexShrink: 0 }}>添加文章</Typography>
-            <TextField aria-label="搜索文章" placeholder="搜索标题、作者或摘要" value={query} onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} sx={{ flex: 1, minWidth: 0 }} />
+            <Typography variant="h5" sx={{ flexShrink: 0 }}>{t("content.collections.organizer.addHeading")}</Typography>
+            <TextField aria-label={t("content.collections.organizer.searchAriaLabel")} placeholder={t("content.collections.organizer.searchPlaceholder")} value={query} onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} sx={{ flex: 1, minWidth: 0 }} />
           </Stack>
           {sourceQuery.isPending ? <Stack sx={{ alignItems: "center", py: `${tokens.spacing[8]}px` }}><CircularProgress size={24} /></Stack> : sourceQuery.isError ? (
-            <Stack sx={{ alignItems: "flex-start", gap: `${tokens.spacing[3]}px` }}><Alert severity="error">文章暂时无法读取。</Alert><Button onClick={() => void sourceQuery.refetch()}>重试</Button></Stack>
-          ) : blockedPrivate.length > 0 ? <Typography variant="caption" color="text.secondary">搜索结果中有 {blockedPrivate.length} 篇私密文章，无法加入共享合集。</Typography> : null}
-          {!sourceQuery.isPending && !sourceQuery.isError && (candidates.length ? <List aria-label="可添加的文章" sx={{ p: 0, maxHeight: { md: "62vh" }, overflowY: "auto", border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px` }}>
-            {candidates.map((article, index) => <ListItem key={article.id} divider={index < candidates.length - 1} secondaryAction={<Button size="small" disabled={busy || orderDirty} onClick={() => void addArticle(article)}>加入</Button>}>
+            <Stack sx={{ alignItems: "flex-start", gap: `${tokens.spacing[3]}px` }}><Alert severity="error">{t("content.collections.organizer.articlesLoadError")}</Alert><Button onClick={() => void sourceQuery.refetch()}>{t("common.retry")}</Button></Stack>
+          ) : blockedPrivate.length > 0 ? <Typography variant="caption" color="text.secondary">{t("content.collections.organizer.blockedPrivateCount", { count: blockedPrivate.length })}</Typography> : null}
+          {!sourceQuery.isPending && !sourceQuery.isError && (candidates.length ? <List aria-label={t("content.collections.organizer.candidatesListAriaLabel")} sx={{ p: 0, maxHeight: { md: "62vh" }, overflowY: "auto", border: 1, borderColor: "divider", borderRadius: `${tokens.radius.lg}px` }}>
+            {candidates.map((article, index) => <ListItem key={article.id} divider={index < candidates.length - 1} secondaryAction={<Button size="small" disabled={busy || orderDirty} onClick={() => void addArticle(article)}>{t("content.collections.organizer.addButton")}</Button>}>
               <ListItemText primary={article.title} secondary={article.author} />
             </ListItem>)}
-          </List> : <EmptyState compact title={query ? "没有匹配的可加入文章" : "暂无可加入的文章"} />)}
-          {orderDirty && <Typography variant="caption" color="text.secondary">先保存顺序，再加入或移出文章。</Typography>}
+          </List> : <EmptyState compact title={query ? t("content.collections.organizer.emptyMatching") : t("content.collections.organizer.emptyAvailable")} />)}
+          {orderDirty && <Typography variant="caption" color="text.secondary">{t("content.collections.organizer.saveOrderBeforeEditHint")}</Typography>}
         </Stack>
       </Box>
     </Stack>

@@ -47,7 +47,7 @@ public class DisplayCatalogService {
     @Transactional
     public DisplayCatalogRepository.DisplayBook add(UUID bookId, long revision, Principal principal) {
         HumiteUser actor = actor(principal);
-        if (!books.exists(bookId)) throw ApiException.notFound("BOOK_NOT_FOUND", "只能把书库中已有的书籍加入公共书目。");
+        if (!books.exists(bookId)) throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.display_catalog.book_must_exist");
         var result = display.add(bookId, actor.id(), revision);
         audit.record(actor.id(), "DISPLAY_BOOK_ADDED", "BOOK", bookId.toString(), null, null, null, null, "SUCCEEDED", "{}");
         return result;
@@ -71,20 +71,20 @@ public class DisplayCatalogService {
 
     @Transactional
     public DisplayCatalogRepository.DisplayBook publish(UUID bookId, UUID actorId) {
-        books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_NOT_FOUND", "只能公开已有可用书籍。"));
+        books.findPreferredFile(bookId).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.display_catalog.publish_available_required"));
         return display.publish(bookId, actorId);
     }
 
     @Transactional
     public void setVisibility(UUID bookId, boolean visible, Principal principal) {
         HumiteUser actor = actor(principal);
-        if (!books.exists(bookId)) throw ApiException.notFound("BOOK_NOT_FOUND", "未找到这本书。");
+        if (!books.exists(bookId)) throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found");
         if (visible) publish(bookId, actor.id());
         else display.unpublish(bookId);
     }
 
     private HumiteUser actor(Principal principal) {
-        if (principal == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (principal == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required");
         return users.findByUsername(principal.getName()).orElseThrow();
     }
 }

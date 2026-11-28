@@ -1,6 +1,8 @@
 import { act, render, renderHook, screen } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider, useI18n } from "../i18n/I18nContext";
+import type { AppLocale } from "../i18n/types";
 import { AutoSaveError, AutoSaveStatus, useAutoSaveForm } from "./useAutoSaveForm";
 
 interface SampleForm {
@@ -437,6 +439,180 @@ describe("useAutoSaveForm", () => {
     expect(result.current.form).toBe("90");
     expect(result.current.saveState).toBe("saved");
   });
+
+  it("re-evaluates default errorFallback and validation errors live when locale changes", async () => {
+    const save = vi.fn<(_: SampleForm) => Promise<SampleForm>>().mockRejectedValueOnce("non-error-failure");
+
+    function useLocalizedAutoSave() {
+      const { t } = useI18n();
+      return useAutoSaveForm({
+        initial: { name: "Valid", enabled: false },
+        canEdit: true,
+        validate: (form) => (form.name.trim() ? "" : t("settings.site.validation.nameRequired")),
+        save,
+      });
+    }
+
+    let currentLocale: AppLocale = "zh-CN";
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(I18nProvider, { forcedLocale: currentLocale, children });
+
+    const { result, rerender } = renderHook(() => useLocalizedAutoSave(), { wrapper });
+
+    // 1) Fallback save error reacts to locale switch.
+    act(() => {
+      result.current.update({ name: "Next", enabled: true }, { immediate: true });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.error).toBe("保存失败，请重试。");
+
+    currentLocale = "en";
+    rerender();
+    expect(result.current.error).toBe("Failed to save. Please try again.");
+
+    // 2) Validation error reacts to locale switch without re-editing.
+    currentLocale = "zh-CN";
+    rerender();
+    act(() => {
+      result.current.update({ name: "  ", enabled: true });
+    });
+    expect(result.current.error).toBe("请填写网站名称。");
+
+    currentLocale = "en";
+    rerender();
+    expect(result.current.error).toBe("Please enter a site name.");
+  });
+
+  it("reconciles resyncKey and initial updates arriving mid-save once the in-flight save settles", async () => {
+    const first = createDeferred<SampleForm>();
+    const save = vi.fn(() => first.promise);
+
+    const { result, rerender } = renderHook(
+      ({ initial, resyncKey }: { initial: SampleForm | null; resyncKey: string }) =>
+        useAutoSaveForm({
+          initial,
+          canEdit: true,
+          resyncOnInitialChange: false,
+          resyncKey,
+          save,
+          mapSaved: (_saved, currentForm) => currentForm,
+        }),
+      { initialProps: { initial: { name: "智谱", enabled: false } as SampleForm | null, resyncKey: "zh-CN" } },
+    );
+
+    act(() => {
+      result.current.update({ name: "智谱", enabled: true }, { immediate: true });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result.current.saveState).toBe("saving");
+
+    // Locale changes while PUT is still in flight: query temporarily becomes null, then resolves in "en".
+    rerender({ initial: null, resyncKey: "en" });
+    rerender({ initial: { name: "Zhipu", enabled: true }, resyncKey: "en" });
+    expect(result.current.form).toEqual({ name: "智谱", enabled: true });
+
+    await act(async () => {
+      first.resolve({ name: "智谱", enabled: true });
+      await first.promise;
+    });
+
+    expect(result.current.saveState).toBe("saved");
+    expect(result.current.form).toEqual({ name: "Zhipu", enabled: true });
+  });
+
+  it("reconciles initial update arriving mid-save when resyncOnInitialChange is true, unless superseded by newer user edits", async () => {
+    const first = createDeferred<SampleForm>();
+    const second = createDeferred<SampleForm>();
+    const third = createDeferred<SampleForm>();
+    const save = vi.fn<(_: SampleForm) => Promise<SampleForm>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+
+    const { result, rerender } = renderHook(
+      ({ initial }: { initial: SampleForm }) =>
+        useAutoSaveForm({
+          initial,
+          canEdit: true,
+          save,
+        }),
+      { initialProps: { initial: { name: "Init", enabled: false } } },
+    );
+
+    act(() => {
+      result.current.update({ name: "LocalV1", enabled: false }, { immediate: true });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+
+    // Server initial updates mid-save, and no newer user edit follows.
+    rerender({ initial: { name: "ServerExternal", enabled: true } });
+
+    await act(async () => {
+      first.resolve({ name: "LocalV1", enabled: false });
+      await first.promise;
+    });
+    expect(result.current.form).toEqual({ name: "ServerExternal", enabled: true });
+
+    // Now start another save, update initial mid-save, then make a newer user edit that must win.
+    act(() => {
+      result.current.update({ name: "LocalV2", enabled: true }, { immediate: true });
+    });
+    rerender({ initial: { name: "StaleDuringV2", enabled: false } });
+    act(() => {
+      result.current.update({ name: "LocalV3", enabled: true }, { immediate: true });
+    });
+
+    await act(async () => {
+      second.resolve({ name: "LocalV2", enabled: true });
+      await Promise.resolve();
+    });
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenNthCalledWith(3, { name: "LocalV3", enabled: true });
+
+    await act(async () => {
+      third.resolve({ name: "LocalV3", enabled: true });
+      await third.promise;
+    });
+    expect(result.current.form).toEqual({ name: "LocalV3", enabled: true });
+  });
+
+  it("invokes the onSaved callback captured at save start and avoids flashing stale mapped values after resyncKey changes", async () => {
+    const first = createDeferred<SampleForm>();
+    const save = vi.fn(() => first.promise);
+    const onSavedZh = vi.fn();
+    const onSavedEn = vi.fn();
+
+    const { result, rerender } = renderHook(
+      ({ initial, resyncKey, onSaved }: { initial: SampleForm; resyncKey: string; onSaved: (saved: SampleForm) => void }) =>
+        useAutoSaveForm({
+          initial,
+          canEdit: true,
+          resyncOnInitialChange: false,
+          resyncKey,
+          save,
+          onSaved,
+        }),
+      { initialProps: { initial: { name: "智谱", enabled: false }, resyncKey: "zh-CN", onSaved: onSavedZh } },
+    );
+
+    act(() => {
+      result.current.update({ name: "智谱", enabled: true }, { immediate: true });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+
+    rerender({ initial: { name: "Zhipu", enabled: false }, resyncKey: "en", onSaved: onSavedEn });
+
+    await act(async () => {
+      first.resolve({ name: "智谱", enabled: true });
+      await first.promise;
+    });
+
+    expect(onSavedZh).toHaveBeenCalledWith({ name: "智谱", enabled: true });
+    expect(onSavedEn).not.toHaveBeenCalled();
+    expect(result.current.form).toEqual({ name: "Zhipu", enabled: false });
+  });
 });
 
 describe("AutoSaveStatus and AutoSaveError", () => {
@@ -456,6 +632,18 @@ describe("AutoSaveStatus and AutoSaveError", () => {
     const saved = screen.getByRole("status");
     expect(saved).toHaveTextContent("已自动保存");
     expect(saved).toHaveClass("bk-settings-save-status", "bk-typography-caption");
+  });
+
+  it("renders AutoSaveStatus in English under I18nProvider", () => {
+    const { rerender } = render(
+      createElement(I18nProvider, { forcedLocale: "en" }, createElement(AutoSaveStatus, { state: "saving" })),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Auto-saving…");
+
+    rerender(
+      createElement(I18nProvider, { forcedLocale: "en" }, createElement(AutoSaveStatus, { state: "saved" })),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Auto-saved");
   });
 
   it("renders error alert when non-empty", () => {

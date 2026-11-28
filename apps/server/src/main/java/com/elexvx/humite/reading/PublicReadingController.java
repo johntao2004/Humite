@@ -47,9 +47,11 @@ public class PublicReadingController {
                  HttpServletRequest request,
                  HttpServletResponse response) throws Exception {
         var publicBook = display.findPublic(bookId);
-        if (!publicBook.available()) throw ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件暂不可用。");
+        if (!publicBook.available()) {
+            throw ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.reading.book_file_unavailable");
+        }
         var file = books.findPreferredFile(bookId)
-                .orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不存在。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.reading.book_file_not_found"));
         var session = request.getSession(false);
         String holder = "public-http:" + (session == null ? "anonymous" : session.getId()) + ":" + UUID.randomUUID();
         var lease = leases.acquireRead(file.id(), holder, Duration.ofMinutes(15));

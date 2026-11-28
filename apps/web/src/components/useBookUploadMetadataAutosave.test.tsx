@@ -4,6 +4,7 @@ import type { PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { BookMetadataDraft, BookUpload } from "../domain/types";
+import { I18nProvider } from "../i18n/I18nContext";
 import { useBookUploadMetadataAutosave } from "./useBookUploadMetadataAutosave";
 
 const upload: BookUpload = {
@@ -67,4 +68,18 @@ it("does not publish an older successful response while a newer version is pendi
   expect(client.getQueryData<BookUpload>(detailKey)?.draftMetadata?.title).toBe("最新版本");
   expect(client.getQueryData<BookUpload[]>(listKey)?.[0]?.draftMetadata?.title).toBe("最新版本");
   expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+});
+
+it("uses localized fallback error copy when non-Error save failure occurs in English", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.spyOn(api, "updateBookUploadMetadata").mockRejectedValueOnce("network-down");
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={client}>
+      <I18nProvider browserLanguagesOverride={["en"]}>{children}</I18nProvider>
+    </QueryClientProvider>
+  );
+  const { result } = renderHook(() => useBookUploadMetadataAutosave(upload.id, true), { wrapper });
+  act(() => result.current.schedule(withTitle("Retry Title")));
+  await waitFor(() => expect(result.current.state).toBe("error"), { timeout: 2500 });
+  expect(result.current.error).toBe("Auto-save failed. Please try again.");
 });

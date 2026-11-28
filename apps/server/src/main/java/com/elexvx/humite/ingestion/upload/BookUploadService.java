@@ -10,6 +10,7 @@ import com.elexvx.humite.catalog.DisplayCatalogService;
 import com.elexvx.humite.catalog.knowledge.KnowledgeDraft;
 import com.elexvx.humite.catalog.knowledge.KnowledgeDraftService;
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.filemanagement.FileFingerprints;
 import com.elexvx.humite.filemanagement.FileInspector;
@@ -52,10 +53,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.zip.ZipException;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.ImageInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -89,9 +92,9 @@ public class BookUploadService {
     private final ObjectMapper json;
     private final KnowledgeDraftService knowledgeDrafts;
     private final UploadedBookIngestionService uploadedBooks;
+    private final HumiteMessages messages;
     private PlatformTransactionManager transactionManager;
 
-    @Autowired
     public BookUploadService(BookUploadRepository uploads, BookUploadProcessor processor,
                              MetadataEnrichmentService enrichment, AiMetadataService ai, AiSettingsService aiSettings, LibraryRootRepository roots,
                              CatalogIngestionRepository catalog, UserRepository users, FileInspector inspector,
@@ -99,7 +102,20 @@ public class BookUploadService {
                              AuditService audit, ObjectMapper json, DisplayCatalogService displayCatalog,
                              KnowledgeDraftService knowledgeDrafts, UploadedBookIngestionService uploadedBooks) {
         this(uploads, processor, enrichment, ai, aiSettings, roots, catalog, users, inspector, fingerprints, paths,
-                properties, audit, json, displayCatalog, knowledgeDrafts, uploadedBooks, null);
+                properties, audit, json, displayCatalog, knowledgeDrafts, uploadedBooks, null, null);
+    }
+
+    @Autowired
+    public BookUploadService(BookUploadRepository uploads, BookUploadProcessor processor,
+                             MetadataEnrichmentService enrichment, AiMetadataService ai, AiSettingsService aiSettings, LibraryRootRepository roots,
+                             CatalogIngestionRepository catalog, UserRepository users, FileInspector inspector,
+                             FileFingerprints fingerprints, PathPolicy paths, HumiteProperties properties,
+                             AuditService audit, ObjectMapper json, DisplayCatalogService displayCatalog,
+                             KnowledgeDraftService knowledgeDrafts, UploadedBookIngestionService uploadedBooks,
+                             ObjectProvider<HumiteMessages> messagesProvider) {
+        this(uploads, processor, enrichment, ai, aiSettings, roots, catalog, users, inspector, fingerprints, paths,
+                properties, audit, json, displayCatalog, knowledgeDrafts, uploadedBooks, null,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable());
     }
 
     public BookUploadService(BookUploadRepository uploads, BookUploadProcessor processor,
@@ -108,7 +124,7 @@ public class BookUploadService {
                              FileFingerprints fingerprints, PathPolicy paths, HumiteProperties properties,
                              AuditService audit, ObjectMapper json, DisplayCatalogService displayCatalog) {
         this(uploads, processor, enrichment, ai, aiSettings, roots, catalog, users, inspector, fingerprints, paths,
-                properties, audit, json, displayCatalog, null, null, null);
+                properties, audit, json, displayCatalog, null, null, null, null);
     }
 
     BookUploadService(BookUploadRepository uploads, BookUploadProcessor processor,
@@ -118,6 +134,17 @@ public class BookUploadService {
                       AuditService audit, ObjectMapper json, DisplayCatalogService displayCatalog,
                       KnowledgeDraftService knowledgeDrafts, UploadedBookIngestionService uploadedBooks,
                       PlatformTransactionManager transactionManager) {
+        this(uploads, processor, enrichment, ai, aiSettings, roots, catalog, users, inspector, fingerprints, paths,
+                properties, audit, json, displayCatalog, knowledgeDrafts, uploadedBooks, transactionManager, null);
+    }
+
+    BookUploadService(BookUploadRepository uploads, BookUploadProcessor processor,
+                      MetadataEnrichmentService enrichment, AiMetadataService ai, AiSettingsService aiSettings, LibraryRootRepository roots,
+                      CatalogIngestionRepository catalog, UserRepository users, FileInspector inspector,
+                      FileFingerprints fingerprints, PathPolicy paths, HumiteProperties properties,
+                      AuditService audit, ObjectMapper json, DisplayCatalogService displayCatalog,
+                      KnowledgeDraftService knowledgeDrafts, UploadedBookIngestionService uploadedBooks,
+                      PlatformTransactionManager transactionManager, HumiteMessages messages) {
         this.uploads = uploads;
         this.processor = processor;
         this.enrichment = enrichment;
@@ -136,6 +163,7 @@ public class BookUploadService {
         this.knowledgeDrafts = knowledgeDrafts;
         this.uploadedBooks = uploadedBooks;
         this.transactionManager = transactionManager;
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
     }
 
     @Autowired(required = false)
@@ -148,7 +176,7 @@ public class BookUploadService {
         LibraryRoot root = writableRoot(rootId, size);
         BookFormat format = format(filename);
         if (size <= 0 || size > properties.upload().maxFileSize()) {
-            throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "UPLOAD_SIZE_LIMIT", "文件大小超过单本上传限制。");
+            throw ApiException.localized(HttpStatus.PAYLOAD_TOO_LARGE, "UPLOAD_SIZE_LIMIT", "error.upload.size_limit");
         }
         UUID id = UUID.randomUUID();
         String staging = ".humite-staging/uploads/" + id + "/book.part";
@@ -161,8 +189,12 @@ public class BookUploadService {
     public BookUpload receive(UUID id, long contentLength, InputStream input, Principal principal) {
         UUID actor = actor(principal);
         var upload = owned(id, actor);
-        if (upload.status() != BookUploadStatus.RECEIVING) throw ApiException.conflict("UPLOAD_STATE", "当前上传会话不能再次接收文件。");
-        if (contentLength != upload.declaredSizeBytes()) throw new ApiException(HttpStatus.BAD_REQUEST, "UPLOAD_LENGTH_MISMATCH", "实际上传大小与创建会话时声明的大小不一致。");
+        if (upload.status() != BookUploadStatus.RECEIVING) {
+            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_cannot_receive");
+        }
+        if (contentLength != upload.declaredSizeBytes()) {
+            throw ApiException.localizedBadRequest("UPLOAD_LENGTH_MISMATCH", "error.upload.length_mismatch");
+        }
         LibraryRoot root = writableRoot(upload.libraryRootId(), contentLength);
         Path rootPath = rootPath(root);
         Path target = internalTarget(rootPath, upload.stagingPath());
@@ -171,7 +203,7 @@ public class BookUploadService {
         boolean receiveRecorded = false;
         try {
             if (!uploads.claimReceiving(id, actor)) {
-                throw ApiException.conflict("UPLOAD_STATE", "当前上传会话已由另一个请求接收文件。");
+                throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_already_receiving");
             }
             claimed = true;
             ensureInternalDirectory(rootPath, target.getParent());
@@ -185,23 +217,27 @@ public class BookUploadService {
                 while ((read = input.read(buffer)) >= 0) {
                     if (read == 0) continue;
                     written += read;
-                    if (written > upload.declaredSizeBytes() || written > properties.upload().maxFileSize()) throw new IllegalArgumentException("上传内容超过声明大小");
+                    if (written > upload.declaredSizeBytes() || written > properties.upload().maxFileSize()) {
+                        throw new IllegalArgumentException(messages.get("error.upload.exceeds_declared_size"));
+                    }
                     digest.update(buffer, 0, read);
                     ByteBuffer bytes = ByteBuffer.wrap(buffer, 0, read);
                     while (bytes.hasRemaining()) channel.write(bytes);
                     if (written >= nextLeaseRefreshAt) {
                         if (!uploads.renewReceivingClaim(id, actor)) {
-                            throw ApiException.conflict("UPLOAD_STATE", "上传会话已失效，请重新创建上传。");
+                            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_lease_expired");
                         }
                         nextLeaseRefreshAt = written + 16L * 1024 * 1024;
                     }
                 }
                 channel.force(true);
             }
-            if (written != upload.declaredSizeBytes()) throw new IllegalArgumentException("上传文件不完整");
+            if (written != upload.declaredSizeBytes()) {
+                throw new IllegalArgumentException(messages.get("error.upload.incomplete"));
+            }
             String fingerprint = "sha256:" + HexFormat.of().formatHex(digest.digest());
             if (!uploads.receivedClaimed(id, written, fingerprint)) {
-                throw ApiException.conflict("UPLOAD_STATE", "上传会话状态已变化，请重新打开上传列表。");
+                throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_changed_list");
             }
             receiveRecorded = true;
             UUID existingBook = catalog.duplicateBookId(fingerprint);
@@ -243,7 +279,7 @@ public class BookUploadService {
     public BookUpload updateDraft(UUID id, MetadataDraft requested, Principal principal) {
         UUID actor = actor(principal);
         var upload = requireReady(owned(id, actor));
-        if (requested == null) throw ApiException.badRequest("INVALID_METADATA", "书目资料格式无效。");
+        if (requested == null) throw ApiException.localizedBadRequest("INVALID_METADATA", "error.upload.invalid_metadata");
         String target = paths.normalizeRelative(requested.targetPath());
         validateExtension(target, upload.format());
         if (requested.title() != null && !requested.title().isBlank()) {
@@ -259,7 +295,7 @@ public class BookUploadService {
                         ? upload.draftMetadata().knowledgeTerms() : requested.knowledgeTerms()));
         validateDraftSafety(sanitized, upload.format());
         if (sanitized.knowledgeDraft() != null) {
-            if (knowledgeDrafts == null) throw new IllegalStateException("知识点草稿服务未配置");
+            if (knowledgeDrafts == null) throw new IllegalStateException(messages.get("error.upload.knowledge_draft_unconfigured"));
             BookTextSampler.Sample knowledgeSample = sanitized.knowledgeDraft().points() == null
                     || sanitized.knowledgeDraft().points().isEmpty() ? null : sampleUploadTextForDraft(id, principal);
             knowledgeDrafts.validateUpload(sanitized.knowledgeDraft(), upload.fingerprint(), knowledgeSample);
@@ -271,7 +307,9 @@ public class BookUploadService {
                 sanitized.description(), sanitized.series(), sanitized.seriesIndex(), sanitized.tags(), sanitized.pageCount(),
                 sanitized.wordCount(), sources, sanitized.targetPath(), sanitized.publiclyVisible(), sanitized.subjectCodes(),
                 sanitized.authorBiography(), sanitized.tableOfContents(), sanitized.knowledgeDraft(), sanitized.knowledgeTerms());
-        if (!uploads.updateDraft(id, normalized)) throw ApiException.conflict("UPLOAD_STATE", "上传已开始确认入库，不能继续修改草稿。");
+        if (!uploads.updateDraft(id, normalized)) {
+            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_committing_no_edit");
+        }
         audit.record(actor, "BOOK_UPLOAD_METADATA_EDITED", "BOOK_UPLOAD", id.toString(), upload.originalFilename(), target,
                 upload.fingerprint(), upload.fingerprint(), "SUCCEEDED", "{}");
         return owned(id, actor).view();
@@ -282,14 +320,16 @@ public class BookUploadService {
     public BookUpload enrich(UUID id, Principal principal) {
         UUID actor = actor(principal);
         var upload = requireReady(owned(id, actor));
-        if (!uploads.processing(id, BookUploadStatus.ENRICHING)) throw ApiException.conflict("UPLOAD_STATE", "上传状态已变化，请重新打开草稿后重试。");
+        if (!uploads.processing(id, BookUploadStatus.ENRICHING)) {
+            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_changed_draft");
+        }
         try {
             var result = enrichment.enrich(upload.draftMetadata(), aiSettings.effective().enabled(), null, false);
             uploads.ready(id, upload.encrypted(), upload.drmProtected(), upload.digitallySigned(), upload.detectedMetadata(),
                     namedDraft(result.draft(), upload.format()).withPubliclyVisible(upload.draftMetadata().publiclyVisible()), result.candidates(), upload.coverCacheKey(), upload.selectedCoverSource(),
                     upload.similarBookIds().toArray(UUID[]::new));
         } catch (Exception exception) {
-            uploads.resetReady(id, "ENRICHMENT_FAILED", "在线补全暂时不可用，本地识别结果仍可继续使用。");
+            uploads.resetReady(id, "ENRICHMENT_FAILED", messages.get("error.upload.enrichment_failed"));
         }
         return owned(id, actor).view();
     }
@@ -298,9 +338,11 @@ public class BookUploadService {
         UUID actor = actor(principal);
         var upload = requireReady(owned(id, actor));
         if (!ai.hasAvailableProvider(providerId)) {
-            throw ApiException.conflict("AI_PROVIDER_UNAVAILABLE", "没有可用的 AI 平台，请先在服务端配置并启用至少一个平台。");
+            throw ApiException.localizedConflict("AI_PROVIDER_UNAVAILABLE", "error.upload.ai_provider_unavailable");
         }
-        if (!uploads.processing(id, BookUploadStatus.ENRICHING)) throw ApiException.conflict("UPLOAD_STATE", "上传状态已变化，请重新打开草稿后重试。");
+        if (!uploads.processing(id, BookUploadStatus.ENRICHING)) {
+            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_changed_draft");
+        }
         try {
             var result = enrichment.enrich(upload.draftMetadata(), true, providerId, true);
             uploads.ready(id, upload.encrypted(), upload.drmProtected(), upload.digitallySigned(), upload.detectedMetadata(),
@@ -309,7 +351,7 @@ public class BookUploadService {
             audit.record(actor, "BOOK_UPLOAD_AI_MATCHED", "BOOK_UPLOAD", id.toString(), upload.originalFilename(), null,
                     upload.fingerprint(), upload.fingerprint(), "SUCCEEDED", "{\"providerId\":\"" + safeAudit(providerId) + "\"}");
         } catch (Exception exception) {
-            uploads.resetReady(id, "AI_MATCH_FAILED", "AI 平台暂时不可用，本地识别结果仍可继续使用。");
+            uploads.resetReady(id, "AI_MATCH_FAILED", messages.get("error.upload.ai_match_failed"));
         }
         return owned(id, actor).view();
     }
@@ -319,14 +361,15 @@ public class BookUploadService {
         UUID actor = actor(principal);
         requireReady(owned(id, actor));
         if (!uploads.processing(id, BookUploadStatus.ENRICHING)) {
-            throw ApiException.conflict("UPLOAD_STATE", "上传状态已变化，请重新打开草稿后重试。");
+            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_changed_draft");
         }
         try {
             // Read after the state CAS: this is the latest owned draft and can no longer be edited while matching.
             var latest = owned(id, actor);
             var result = enrichment.match(latest.draftMetadata(), providerId, refresh);
             if (result.candidates().isEmpty()) {
-                String detail = result.errorDetail() == null ? "未找到匹配的版本，可修改书目资料后重试。" : result.errorDetail();
+                String detail = result.errorDetail() == null
+                        ? messages.get("error.upload.match_no_results") : result.errorDetail();
                 uploads.resetReady(id, "MATCH_NO_RESULTS", detail);
                 audit.record(actor, "BOOK_UPLOAD_MATCHED", "BOOK_UPLOAD", id.toString(), latest.originalFilename(), null,
                         latest.fingerprint(), latest.fingerprint(), "FAILED", "{}");
@@ -334,7 +377,7 @@ public class BookUploadService {
             }
             String errorCode = result.errorDetail() == null ? null : "MATCH_PARTIAL";
             if (!uploads.matchCompleted(id, result.candidates(), errorCode, result.errorDetail())) {
-                throw ApiException.conflict("UPLOAD_STATE", "上传状态已变化，请重新打开草稿后重试。");
+                throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_changed_draft");
             }
             audit.record(actor, "BOOK_UPLOAD_MATCHED", "BOOK_UPLOAD", id.toString(), latest.originalFilename(), null,
                     latest.fingerprint(), latest.fingerprint(), errorCode == null ? "SUCCEEDED" : "PARTIAL",
@@ -342,7 +385,7 @@ public class BookUploadService {
         } catch (ApiException exception) {
             throw exception;
         } catch (Exception exception) {
-            uploads.resetReady(id, "MATCH_FAILED", "在线匹配暂时不可用，可稍后重试。" + safeMessage(exception));
+            uploads.resetReady(id, "MATCH_FAILED", messages.get("error.upload.match_failed", safeMessage(exception)));
             audit.record(actor, "BOOK_UPLOAD_MATCHED", "BOOK_UPLOAD", id.toString(), null, null,
                     null, null, "FAILED", "{}");
         }
@@ -367,17 +410,17 @@ public class BookUploadService {
     private UploadTextSource requireTextSource(UUID id, Principal principal) {
         var manager = actorUser(principal);
         if (!manager.canManageFiles()) {
-            throw ApiException.forbidden("UPLOAD_TEXT_FORBIDDEN", "只有站点所有者或管理员可以分析上传正文。");
+            throw ApiException.localizedForbidden("UPLOAD_TEXT_FORBIDDEN", "error.upload.text_forbidden");
         }
         var upload = requireReady(owned(id, manager.id()));
         if (upload.expiresAt() == null || !upload.expiresAt().isAfter(OffsetDateTime.now())) {
-            throw ApiException.conflict("UPLOAD_EXPIRED", "上传草稿已过期，无法分析正文。");
+            throw ApiException.localizedConflict("UPLOAD_EXPIRED", "error.upload.expired_for_text");
         }
 
         LibraryRoot root = roots.findById(upload.libraryRootId())
-                .orElseThrow(() -> ApiException.notFound("LIBRARY_ROOT_NOT_FOUND", "未找到书库根目录。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("LIBRARY_ROOT_NOT_FOUND", "error.upload.library_root_not_found"));
         if (root.status() == LibraryRoot.RootStatus.OFFLINE || !root.canRead()) {
-            throw ApiException.conflict("ROOT_OFFLINE", "书库根目录当前不可读取。");
+            throw ApiException.localizedConflict("ROOT_OFFLINE", "error.upload.root_unreadable");
         }
         Path rootPath = rootPath(root);
         Path staged = uploadStagingFile(rootPath, upload);
@@ -385,10 +428,10 @@ public class BookUploadService {
         try {
             stagedSize = Files.size(staged);
         } catch (Exception exception) {
-            throw ApiException.conflict("UPLOAD_FILE_MISSING", "无法读取上传暂存文件。");
+            throw ApiException.localizedConflict("UPLOAD_FILE_MISSING", "error.upload.file_unreadable");
         }
         if (upload.receivedBytes() != upload.declaredSizeBytes() || stagedSize != upload.declaredSizeBytes()) {
-            throw ApiException.conflict("UPLOAD_FILE_CHANGED", "暂存文件大小与上传记录不一致。");
+            throw ApiException.localizedConflict("UPLOAD_FILE_CHANGED", "error.upload.file_size_changed");
         }
         requireUploadFingerprint(staged, upload.fingerprint());
         return new UploadTextSource(upload, staged);
@@ -405,7 +448,9 @@ public class BookUploadService {
 
     private List<String> validateKnowledgeTerms(List<String> values) {
         if (values == null) return null;
-        if (values.size() > 50) throw ApiException.badRequest("INVALID_METADATA_TERM_BATCH", "知识点数量不能超过 50 项。");
+        if (values.size() > 50) {
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM_BATCH", "error.metadata_term.knowledge_limit");
+        }
         var seen = new java.util.HashSet<String>();
         var result = new ArrayList<String>();
         for (String value : values) {
@@ -413,7 +458,7 @@ public class BookUploadService {
             try { safe = com.elexvx.humite.catalog.terms.MetadataTermText.clean(value,
                     com.elexvx.humite.catalog.terms.MetadataTermKind.KNOWLEDGE); }
             catch (IllegalArgumentException invalid) {
-                throw ApiException.badRequest("INVALID_METADATA_TERM", "知识点词条内容无效。");
+                throw ApiException.localizedBadRequest("INVALID_METADATA_TERM", "error.upload.knowledge_term_invalid");
             }
             if (seen.add(com.elexvx.humite.catalog.terms.MetadataTermText.normalizedKey(safe))) result.add(safe);
         }
@@ -430,16 +475,19 @@ public class BookUploadService {
         UUID actor = actor(principal);
         var upload = requireReady(owned(id, actor));
         MetadataCandidate candidate = upload.metadataCandidates().stream().filter(value -> Objects.equals(value.id(), candidateId)).findFirst()
-                .orElseThrow(() -> ApiException.notFound("COVER_CANDIDATE_NOT_FOUND", "未找到这个在线封面候选项。"));
+                .orElseThrow(() -> ApiException.localizedNotFound(
+                        "COVER_CANDIDATE_NOT_FOUND", "error.upload.cover_candidate_not_found"));
         if (candidate.provider() == MetadataSource.AI) {
-            throw ApiException.conflict("AI_COVER_NOT_VERIFIED", "AI 候选只用于书目信息核对，不能直接下载封面。");
+            throw ApiException.localizedConflict("AI_COVER_NOT_VERIFIED", "error.upload.ai_cover_not_verified");
         }
         if (candidate.provider() != MetadataSource.OPEN_LIBRARY) {
-            throw ApiException.conflict("COVER_SOURCE_UNSUPPORTED", "该来源候选不提供可下载的在线封面。");
+            throw ApiException.localizedConflict("COVER_SOURCE_UNSUPPORTED", "error.upload.cover_source_unsupported");
         }
         try {
             byte[] bytes = enrichment.downloadCover(candidate, properties.upload().maxCoverSize());
             return saveCover(upload, normalizeCover(bytes), CoverSource.OPEN_LIBRARY, actor);
+        } catch (ApiException exception) {
+            throw exception;
         } catch (Exception exception) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "COVER_DOWNLOAD_FAILED", safeMessage(exception));
         }
@@ -450,7 +498,7 @@ public class BookUploadService {
     public BookUpload commit(UUID id, String idempotencyKey, boolean publishToDisplay, Principal principal) {
         UUID actor = actor(principal);
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 160) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "确认入库必须携带有效幂等键。");
+            throw ApiException.localizedBadRequest("IDEMPOTENCY_KEY_REQUIRED", "error.upload.idempotency_key_required");
         }
         var current = owned(id, actor);
         if (current.status() == BookUploadStatus.SUCCEEDED && idempotencyKey.equals(current.idempotencyKey())) {
@@ -485,20 +533,28 @@ public class BookUploadService {
         try {
             MetadataDraft draft = upload.draftMetadata();
             if (uploadedBooks == null && (draft.knowledgeDraft() != null || draft.knowledgeTerms() != null)) {
-                throw new IllegalStateException("知识词条上传入库服务未配置");
+                throw new IllegalStateException(messages.get("error.upload.knowledge_ingestion_unconfigured"));
             }
             if (uploadedBooks != null && knowledgeDrafts == null && draft.knowledgeDraft() != null) {
-                throw new IllegalStateException("知识点草稿服务未配置");
+                throw new IllegalStateException(messages.get("error.upload.knowledge_draft_unconfigured"));
             }
-            if (!Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(staged)) throw new IllegalArgumentException("暂存文件不存在");
-            if (!Objects.equals(fingerprints.sha256(staged), upload.fingerprint())) throw new IllegalArgumentException("暂存文件指纹已变化");
+            if (!Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(staged)) {
+                throw new IllegalArgumentException(messages.get("error.upload.staged_missing"));
+            }
+            if (!Objects.equals(fingerprints.sha256(staged), upload.fingerprint())) {
+                throw new IllegalArgumentException(messages.get("error.upload.staged_fingerprint_changed"));
+            }
             validateUploadKnowledgeDraft(upload.view(), staged);
             UUID duplicate = catalog.duplicateBookId(upload.fingerprint());
             if (duplicate != null) throw new DuplicateFingerprintException(duplicate);
             FileStore store = Files.getFileStore(rootPath);
-            if (store.getUsableSpace() < upload.declaredSizeBytes() + 64L * 1024 * 1024) throw new IllegalArgumentException("书库可用空间不足");
+            if (store.getUsableSpace() < upload.declaredSizeBytes() + 64L * 1024 * 1024) {
+                throw new IllegalArgumentException(messages.get("error.upload.insufficient_space"));
+            }
             target = paths.resolveTarget(rootPath, normalizedTarget);
-            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) || paths.hasCaseInsensitiveConflict(target)) throw new IllegalArgumentException("目标路径已有文件，Humite不会覆盖它");
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) || paths.hasCaseInsensitiveConflict(target)) {
+                throw new IllegalArgumentException(messages.get("error.upload.target_exists"));
+            }
             ensureInternalDirectory(rootPath, target.getParent());
             Files.move(staged, target);
             bookMoved = true;
@@ -554,12 +610,12 @@ public class BookUploadService {
         } catch (DuplicateFingerprintException duplicate) {
             compensate(staged, targetOrNull(rootPath, normalizedTarget), bookMoved, selectedCover, assetTarget, coverMoved);
             uploads.duplicate(id, duplicate.bookId());
-            throw ApiException.conflict("DUPLICATE_BOOK", "完全相同的文件已经存在于书库中。");
+            throw ApiException.localizedConflict("DUPLICATE_BOOK", "error.upload.duplicate_book");
         } catch (Exception exception) {
             compensate(staged, targetOrNull(rootPath, normalizedTarget), bookMoved, selectedCover, assetTarget, coverMoved);
             if (isContentClaimConflict(exception)) {
                 uploads.duplicate(id, catalog.duplicateBookId(upload.fingerprint()));
-                throw ApiException.conflict("DUPLICATE_BOOK", "完全相同的文件已经存在于书库中。");
+                throw ApiException.localizedConflict("DUPLICATE_BOOK", "error.upload.duplicate_book");
             }
             uploads.resetReady(id, "COMMIT_FAILED", safeMessage(exception));
             if (audit != null) {
@@ -575,7 +631,7 @@ public class BookUploadService {
         var upload = owned(id, actor);
         boolean cancellationClaimed = uploads.cancelOwnedIfCancellable(id, actor);
         if (!cancellationClaimed && upload.status() != BookUploadStatus.CANCELLED) {
-            throw ApiException.conflict("UPLOAD_STATE", "文件接收或处理已开始，或上传已提交，不能取消。");
+            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_cannot_cancel");
         }
         // A repeated DELETE retries incomplete filesystem cleanup without changing state or adding a second audit event.
         deleteUploadFilesForCancellation(upload);
@@ -588,14 +644,14 @@ public class BookUploadService {
     public CoverLocation cover(UUID id, Principal principal) {
         var upload = owned(id, actor(principal));
         LibraryRoot root = roots.findById(upload.libraryRootId())
-                .orElseThrow(() -> ApiException.notFound("LIBRARY_ROOT_NOT_FOUND", "未找到书库根目录。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("LIBRARY_ROOT_NOT_FOUND", "error.upload.library_root_not_found"));
         Path rootPath = rootPath(root);
         String relative = upload.selectedCoverStagingPath() != null ? upload.selectedCoverStagingPath() : upload.coverCacheKey();
-        if (relative == null) throw ApiException.notFound("COVER_NOT_FOUND", "尚未生成封面。");
+        if (relative == null) throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.cover.not_generated");
         Path file = com.elexvx.humite.filemanagement.InternalPaths.startsWith(relative, ".humite-staging/")
                 ? internalTarget(rootPath, relative) : rootPath.resolve(relative).normalize();
         if (!file.startsWith(rootPath) || Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-            throw ApiException.notFound("COVER_NOT_FOUND", "封面不存在。");
+            throw ApiException.localizedNotFound("COVER_NOT_FOUND", "error.upload.cover_not_found");
         }
         return new CoverLocation(file, "image/jpeg");
     }
@@ -622,6 +678,8 @@ public class BookUploadService {
             audit.record(actor, "BOOK_UPLOAD_COVER_SELECTED", "BOOK_UPLOAD", upload.id().toString(), upload.originalFilename(), relative,
                     upload.fingerprint(), fingerprints.sha256(target), "SUCCEEDED", "{\"source\":\"" + source + "\"}");
             return owned(upload.id(), actor).view();
+        } catch (ApiException exception) {
+            throw exception;
         } catch (Exception exception) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "COVER_SAVE_FAILED", safeMessage(exception));
         }
@@ -629,7 +687,7 @@ public class BookUploadService {
 
     private byte[] normalizeCover(byte[] bytes) {
         if (bytes == null || bytes.length == 0 || bytes.length > properties.upload().maxCoverSize()) {
-            throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "COVER_SIZE_LIMIT", "封面为空或超过大小限制。");
+            throw ApiException.localized(HttpStatus.PAYLOAD_TOO_LARGE, "COVER_SIZE_LIMIT", "error.cover.size_limit");
         }
         try (ImageInputStream stream = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
             BufferedImage source = readBoundedCoverImage(stream);
@@ -648,15 +706,17 @@ public class BookUploadService {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             ImageIO.write(target, "JPEG", output);
             return output.toByteArray();
+        } catch (ApiException exception) {
+            throw exception;
         } catch (Exception exception) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_COVER", safeMessage(exception));
         }
     }
 
     private BufferedImage readBoundedCoverImage(ImageInputStream stream) throws IOException {
-        if (stream == null) throw new IllegalArgumentException("封面格式不支持或像素过大");
+        if (stream == null) throw new IllegalArgumentException(messages.get("error.cover.unsupported_or_too_large"));
         var readers = ImageIO.getImageReaders(stream);
-        if (!readers.hasNext()) throw new IllegalArgumentException("封面格式不支持或像素过大");
+        if (!readers.hasNext()) throw new IllegalArgumentException(messages.get("error.cover.unsupported_or_too_large"));
         var reader = readers.next();
         try {
             reader.setInput(stream);
@@ -664,10 +724,10 @@ public class BookUploadService {
             int height = reader.getHeight(0);
             if (width <= 0 || height <= 0 || width > 12_000 || height > 12_000
                     || (long) width * height > 80_000_000L) {
-                throw new IllegalArgumentException("封面格式不支持或像素过大");
+                throw new IllegalArgumentException(messages.get("error.cover.unsupported_or_too_large"));
             }
             BufferedImage image = reader.read(0);
-            if (image == null) throw new IllegalArgumentException("封面格式不支持或像素过大");
+            if (image == null) throw new IllegalArgumentException(messages.get("error.cover.unsupported_or_too_large"));
             return image;
         } finally {
             reader.dispose();
@@ -683,7 +743,7 @@ public class BookUploadService {
     }
 
     private void validateDraftSafety(MetadataDraft draft, BookFormat format) {
-        if (draft == null) throw ApiException.badRequest("INVALID_METADATA", "书目资料格式无效。");
+        if (draft == null) throw ApiException.localizedBadRequest("INVALID_METADATA", "error.upload.invalid_metadata");
         validateLength(draft.title(), 500);
         validateLength(draft.subtitle(), 500);
         validateLength(draft.language(), 1024);
@@ -700,13 +760,13 @@ public class BookUploadService {
         if (draft.seriesIndex() != null) {
             var seriesIndex = draft.seriesIndex().stripTrailingZeros();
             if (Math.max(0, seriesIndex.scale()) > 3 || seriesIndex.precision() - seriesIndex.scale() > 7) {
-                throw ApiException.badRequest("INVALID_SERIES_INDEX", "丛书序号超出允许范围。");
+                throw ApiException.localizedBadRequest("INVALID_SERIES_INDEX", "error.upload.invalid_series_index");
             }
         }
         com.elexvx.humite.catalog.ThemaSubjects.validate(draft.subjectCodes());
         if (draft.sources().size() > METADATA_SOURCE_FIELDS.size()
                 || draft.sources().keySet().stream().anyMatch(key -> !METADATA_SOURCE_FIELDS.contains(key))) {
-            throw ApiException.badRequest("INVALID_METADATA_SOURCE", "书目来源字段无效。");
+            throw ApiException.localizedBadRequest("INVALID_METADATA_SOURCE", "error.upload.invalid_metadata_source");
         }
         validateExtension(paths.normalizeRelative(draft.targetPath()), format);
     }
@@ -714,17 +774,17 @@ public class BookUploadService {
     private void validateCommitDraft(MetadataDraft draft, BookFormat format) {
         validateDraftSafety(draft, format);
         if (draft.title() == null || draft.title().isBlank()) {
-            throw ApiException.badRequest("INVALID_BOOK_TITLE", "书名不能为空。");
+            throw ApiException.localizedBadRequest("INVALID_BOOK_TITLE", "error.metadata.title_required");
         }
         if (clean(draft.authors()).isEmpty()) {
-            throw ApiException.badRequest("INVALID_BOOK_AUTHORS", "至少需要一位作者。");
+            throw ApiException.localizedBadRequest("INVALID_BOOK_AUTHORS", "error.upload.authors_required");
         }
     }
 
     private void validateUploadKnowledgeDraft(BookUpload upload, Principal principal) {
         KnowledgeDraft draft = upload.draftMetadata().knowledgeDraft();
         if (draft == null) return;
-        if (knowledgeDrafts == null) throw new IllegalStateException("知识点草稿服务未配置");
+        if (knowledgeDrafts == null) throw new IllegalStateException(messages.get("error.upload.knowledge_draft_unconfigured"));
         BookTextSampler.Sample sample = draft.points() == null || draft.points().isEmpty() ? null : sampleUploadTextForDraft(upload.id(), principal);
         knowledgeDrafts.validateUpload(draft, upload.fingerprint(), sample);
     }
@@ -736,16 +796,16 @@ public class BookUploadService {
             throw exception;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw ApiException.conflict("UPLOAD_FILE_CHANGED", "读取上传正文时被中断，请重新打开草稿后重试。");
+            throw ApiException.localizedConflict("UPLOAD_FILE_CHANGED", "error.upload.text_read_interrupted");
         } catch (Exception exception) {
-            throw ApiException.conflict("UPLOAD_FILE_CHANGED", "无法验证上传正文知识点，请重新分析后重试。");
+            throw ApiException.localizedConflict("UPLOAD_FILE_CHANGED", "error.upload.knowledge_verify_failed");
         }
     }
 
     private void validateUploadKnowledgeDraft(BookUpload upload, Path staged) throws Exception {
         KnowledgeDraft draft = upload.draftMetadata().knowledgeDraft();
         if (draft == null) return;
-        if (knowledgeDrafts == null) throw new IllegalStateException("知识点草稿服务未配置");
+        if (knowledgeDrafts == null) throw new IllegalStateException(messages.get("error.upload.knowledge_draft_unconfigured"));
         BookTextSampler.Sample sample = null;
         if (draft.points() != null && !draft.points().isEmpty()) {
             requireUploadFingerprint(staged, upload.fingerprint());
@@ -756,18 +816,21 @@ public class BookUploadService {
     }
 
     private void validateLength(String value, int max) {
-        if (value != null && value.length() > max) throw ApiException.badRequest("METADATA_TOO_LONG", "书目资料超出长度限制。");
+        if (value != null && value.length() > max) {
+            throw ApiException.localizedBadRequest("METADATA_TOO_LONG", "error.upload.metadata_too_long");
+        }
     }
 
     private void validateList(List<String> values, int maxItems, int maxLength) {
         if (values.size() > maxItems || values.stream().anyMatch(value -> value.length() > maxLength)) {
-            throw ApiException.badRequest("METADATA_TOO_LONG", "书目资料超出长度限制。");
+            throw ApiException.localizedBadRequest("METADATA_TOO_LONG", "error.upload.metadata_too_long");
         }
     }
 
     private void validateExtension(String path, BookFormat format) {
         if (path == null || !path.toLowerCase(Locale.ROOT).endsWith("." + format.name().toLowerCase(Locale.ROOT))) {
-            throw ApiException.badRequest("UPLOAD_TARGET_FORMAT_MISMATCH", "目标文件扩展名必须与书籍格式一致。");
+            throw ApiException.localizedBadRequest(
+                    "UPLOAD_TARGET_FORMAT_MISMATCH", "error.upload.target_format_mismatch");
         }
     }
 
@@ -824,28 +887,29 @@ public class BookUploadService {
     }
 
     private LibraryRoot writableRoot(UUID id, long requiredBytes) {
-        LibraryRoot root = roots.findById(id).orElseThrow(() -> ApiException.notFound("LIBRARY_ROOT_NOT_FOUND", "未找到书库根目录。"));
+        LibraryRoot root = roots.findById(id)
+                .orElseThrow(() -> ApiException.localizedNotFound("LIBRARY_ROOT_NOT_FOUND", "error.upload.library_root_not_found"));
         if (root.status() != LibraryRoot.RootStatus.ONLINE || !root.canWrite() || !root.canStage()) {
-            throw ApiException.conflict("ROOT_READ_ONLY", "书库当前不可写或暂存区不可用。");
+            throw ApiException.localizedConflict("ROOT_READ_ONLY", "error.upload.root_read_only");
         }
         if (root.freeBytes() != null && root.freeBytes() < requiredBytes + 64L * 1024 * 1024) {
-            throw ApiException.conflict("INSUFFICIENT_SPACE", "书库剩余空间不足。");
+            throw ApiException.localizedConflict("INSUFFICIENT_SPACE", "error.upload.insufficient_space");
         }
         return root;
     }
 
     private Path rootPath(LibraryRoot root) {
         try { return Path.of(root.canonicalPath() == null ? root.configuredPath() : root.canonicalPath()).toRealPath(); }
-        catch (Exception exception) { throw ApiException.conflict("ROOT_OFFLINE", "书库根目录暂时不可访问。"); }
+        catch (Exception exception) { throw ApiException.localizedConflict("ROOT_OFFLINE", "error.upload.root_offline"); }
     }
 
     private Path internalTarget(Path root, String relative) {
         if (relative == null || !(com.elexvx.humite.filemanagement.InternalPaths.startsWith(relative, ".humite-staging/uploads/")
                 || com.elexvx.humite.filemanagement.InternalPaths.startsWith(relative, ".humite-assets/covers/"))) {
-            throw new IllegalArgumentException("内部路径无效");
+            throw new IllegalArgumentException(messages.get("error.upload.internal_path_invalid"));
         }
         Path target = root.resolve(relative).normalize();
-        if (!target.startsWith(root)) throw new IllegalArgumentException("内部路径越过书库");
+        if (!target.startsWith(root)) throw new IllegalArgumentException(messages.get("error.upload.internal_path_outside"));
         return target;
     }
 
@@ -853,34 +917,34 @@ public class BookUploadService {
         String expectedRelative = ".humite-staging/uploads/" + upload.id() + "/book.part";
         if (!expectedRelative.equals(upload.stagingPath())
                 && !expectedRelative.replace(".humite-", ".silvae-").equals(upload.stagingPath())) {
-            throw ApiException.conflict("UPLOAD_STAGING_PATH_INVALID", "上传暂存路径与会话不匹配。");
+            throw ApiException.localizedConflict("UPLOAD_STAGING_PATH_INVALID", "error.upload.staging_path_mismatch");
         }
         Path staged = internalTarget(root, upload.stagingPath());
         Path current = root;
         for (Path segment : root.relativize(staged)) {
             current = current.resolve(segment);
             if (Files.isSymbolicLink(current)) {
-                throw ApiException.conflict("UPLOAD_STAGING_PATH_INVALID", "上传暂存路径不能包含软链接。");
+                throw ApiException.localizedConflict("UPLOAD_STAGING_PATH_INVALID", "error.upload.staging_path_symlink");
             }
         }
         if (!Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS) || !Files.isReadable(staged)) {
-            throw ApiException.conflict("UPLOAD_FILE_MISSING", "上传暂存文件不存在或不可读取。");
+            throw ApiException.localizedConflict("UPLOAD_FILE_MISSING", "error.upload.file_missing");
         }
         return staged;
     }
 
     private void requireUploadFingerprint(Path staged, String expectedFingerprint) {
         if (expectedFingerprint == null || expectedFingerprint.isBlank()) {
-            throw ApiException.conflict("UPLOAD_FILE_CHANGED", "上传记录缺少文件指纹。");
+            throw ApiException.localizedConflict("UPLOAD_FILE_CHANGED", "error.upload.fingerprint_missing");
         }
         try {
             if (!expectedFingerprint.equals(fingerprints.sha256(staged))) {
-                throw ApiException.conflict("UPLOAD_FILE_CHANGED", "暂存文件指纹与上传记录不一致。");
+                throw ApiException.localizedConflict("UPLOAD_FILE_CHANGED", "error.upload.fingerprint_mismatch");
             }
         } catch (ApiException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw ApiException.conflict("UPLOAD_FILE_MISSING", "无法读取上传暂存文件。");
+            throw ApiException.localizedConflict("UPLOAD_FILE_MISSING", "error.upload.file_unreadable");
         }
     }
 
@@ -892,9 +956,13 @@ public class BookUploadService {
         for (Path segment : relative) {
             current = current.resolve(segment);
             if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(current) || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("目标目录不安全");
+                if (Files.isSymbolicLink(current) || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IllegalArgumentException(messages.get("error.upload.target_dir_unsafe"));
+                }
             } else Files.createDirectory(current);
-            if (!current.toRealPath().startsWith(root)) throw new IllegalArgumentException("目标目录越过书库");
+            if (!current.toRealPath().startsWith(root)) {
+                throw new IllegalArgumentException(messages.get("error.upload.target_dir_outside"));
+            }
         }
     }
 
@@ -942,7 +1010,7 @@ public class BookUploadService {
         String expected = ".humite-staging/uploads/" + upload.id() + "/book.part";
         if (!expected.equals(upload.stagingPath())
                 && !expected.replace(".humite-", ".silvae-").equals(upload.stagingPath())) {
-            throw new IllegalArgumentException("上传暂存路径与会话不匹配");
+            throw new IllegalArgumentException(messages.get("error.upload.staging_path_mismatch"));
         }
         return upload.stagingPath().substring(0, upload.stagingPath().lastIndexOf('/'));
     }
@@ -950,7 +1018,7 @@ public class BookUploadService {
     private void deleteUploadFiles(BookUploadModels.UploadEntity upload) {
         try {
             LibraryRoot root = roots.findById(upload.libraryRootId())
-                    .orElseThrow(() -> ApiException.notFound("LIBRARY_ROOT_NOT_FOUND", "未找到书库根目录。"));
+                    .orElseThrow(() -> ApiException.localizedNotFound("LIBRARY_ROOT_NOT_FOUND", "error.upload.library_root_not_found"));
             Path rootPath = rootPath(root);
             Path directory = internalTarget(rootPath, uploadStagingDirectory(upload));
             if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(directory)) {
@@ -969,39 +1037,42 @@ public class BookUploadService {
     private void deleteUploadFilesForCancellation(BookUploadModels.UploadEntity upload) {
         try {
             LibraryRoot root = roots.findById(upload.libraryRootId())
-                    .orElseThrow(() -> new IOException("上传书库根目录不存在"));
+                    .orElseThrow(() -> new IOException(messages.get("error.upload.library_root_not_found")));
             Path rootPath = rootPath(root);
             Path directory = internalTarget(rootPath, uploadStagingDirectory(upload));
-            if (Files.isSymbolicLink(directory)) throw new IOException("上传暂存目录不能是软链接");
+            if (Files.isSymbolicLink(directory)) throw new IOException(messages.get("error.upload.staging_path_symlink"));
             if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return;
             try (var stream = Files.list(directory)) {
                 for (Path file : stream.toList()) {
                     if (Files.isSymbolicLink(file) || !file.normalize().startsWith(directory)) {
-                        throw new IOException("上传暂存文件路径无效");
+                        throw new IOException(messages.get("error.upload.staging_path_invalid"));
                     }
                     Files.deleteIfExists(file);
                 }
             }
             Files.deleteIfExists(directory);
         } catch (Exception exception) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "UPLOAD_CLEANUP_FAILED",
-                    "上传已取消，但暂存文件清理未完成；重试取消可继续清理。");
+            throw ApiException.localized(HttpStatus.INTERNAL_SERVER_ERROR, "UPLOAD_CLEANUP_FAILED",
+                    "error.upload.cleanup_failed");
         }
     }
 
     private BookUploadModels.UploadEntity owned(UUID id, UUID actor) {
-        return uploads.findOwned(id, actor).orElseThrow(() -> ApiException.notFound("UPLOAD_NOT_FOUND", "未找到这个上传会话。"));
+        return uploads.findOwned(id, actor)
+                .orElseThrow(() -> ApiException.localizedNotFound("UPLOAD_NOT_FOUND", "error.upload.not_found"));
     }
 
     private BookUploadModels.UploadEntity requireReady(BookUploadModels.UploadEntity upload) {
-        if (upload.status() != BookUploadStatus.READY_FOR_REVIEW) throw ApiException.conflict("UPLOAD_STATE", "书籍尚未进入可校对状态。");
+        if (upload.status() != BookUploadStatus.READY_FOR_REVIEW) {
+            throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_not_ready");
+        }
         return upload;
     }
 
     private com.elexvx.humite.users.HumiteUser actorUser(Principal principal) {
-        if (principal == null) throw ApiException.forbidden("AUTH_REQUIRED", "请先登录。");
+        if (principal == null) throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required");
         return users.findByUsername(principal.getName())
-                .orElseThrow(() -> ApiException.forbidden("AUTH_REQUIRED", "请先登录。"));
+                .orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED", "error.security.auth_required"));
     }
 
     private UUID actor(Principal principal) { return actorUser(principal).id(); }
@@ -1009,13 +1080,17 @@ public class BookUploadService {
         String lower = basename(filename).toLowerCase(Locale.ROOT);
         if (lower.endsWith(".epub")) return BookFormat.EPUB;
         if (lower.endsWith(".pdf")) return BookFormat.PDF;
-        throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_BOOK_FORMAT", "只支持 EPUB 和 PDF，不支持压缩包。");
+        throw ApiException.localized(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_BOOK_FORMAT", "error.upload.unsupported_format");
     }
     private String basename(String value) {
-        if (value == null || value.isBlank() || value.indexOf('\0') >= 0) throw new IllegalArgumentException("文件名无效");
+        if (value == null || value.isBlank() || value.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException(messages.get("error.upload.invalid_filename"));
+        }
         String name = value.replace('\\', '/');
         name = name.substring(name.lastIndexOf('/') + 1).strip();
-        if (name.isBlank() || name.length() > 500) throw new IllegalArgumentException("文件名无效");
+        if (name.isBlank() || name.length() > 500) {
+            throw new IllegalArgumentException(messages.get("error.upload.invalid_filename"));
+        }
         return name;
     }
     private List<String> clean(List<String> values) { return values == null ? List.of() : values.stream().filter(value -> value != null && !value.isBlank()).map(String::strip).distinct().toList(); }
@@ -1030,7 +1105,32 @@ public class BookUploadService {
         return false;
     }
 
-    private String safeMessage(Exception exception) { String value = exception.getMessage(); return value == null || value.isBlank() ? "操作失败" : value.substring(0, Math.min(500, value.length())); }
+    private String safeMessage(Exception exception) {
+        if (exception instanceof ApiException api) {
+            String resolved = api.messageKey() != null
+                    ? messages.get(api.messageKey(), api.messageArgs())
+                    : api.getMessage();
+            return boundedMessage(resolved, "error.upload.operation_failed");
+        }
+        if (exception instanceof FileInspector.LocalizedIoException localized) {
+            return boundedMessage(messages.get(localized.messageKey(), localized.messageArgs()),
+                    "error.upload.operation_failed");
+        }
+        if (exception instanceof ZipException || exception.getCause() instanceof ZipException) {
+            return messages.get("error.upload.invalid_epub_archive");
+        }
+        if (exception instanceof IllegalArgumentException || exception instanceof IllegalStateException) {
+            return boundedMessage(exception.getMessage(), "error.upload.operation_failed");
+        }
+        return messages.get("error.upload.operation_failed");
+    }
+
+    private String boundedMessage(String value, String fallbackKey) {
+        if (value == null || value.isBlank()) {
+            return messages.get(fallbackKey);
+        }
+        return value.substring(0, Math.min(500, value.length()));
+    }
     private String safeAudit(String value) {
         if (value == null) return "";
         String clean = value.replaceAll("[^a-zA-Z0-9_.-]", "");

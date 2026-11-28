@@ -116,4 +116,12 @@ describe("shared code highlighting", () => {
     expect(doc.querySelector("[data-bk-code-decoration]")).toBeNull();
     expect(doc.querySelectorAll("img")).toHaveLength(2);
   });
+
+  it("localizes plaintext code block labels for zh-CN and en", () => {
+    const zhDoc = new DOMParser().parseFromString(highlightSanitizedCodeHtml('<pre><code class="language-plaintext">plain</code></pre>', "zh-CN"), "text/html");
+    expect(zhDoc.querySelector("pre")?.getAttribute("data-bk-code-language")).toBe("纯文本");
+
+    const enDoc = new DOMParser().parseFromString(highlightSanitizedCodeHtml('<pre><code class="language-plaintext">plain</code></pre>', "en"), "text/html");
+    expect(enDoc.querySelector("pre")?.getAttribute("data-bk-code-language")).toBe("Plain text");
+  });
 });

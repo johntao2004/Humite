@@ -1,6 +1,8 @@
 // 文章合集只保存文章引用与顺序，不复制文章正文。
 // Article collections store references and ordering without copying article bodies.
 import { request } from "../../api/client";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 import type { ArticleSummary } from "../content/api";
 
 export type ArticleCollectionVisibility = "PRIVATE" | "MEMBERS";
@@ -63,6 +65,9 @@ export function isArticleCollectionRevisionConflict(reason: unknown): boolean {
   return error.code === "REVISION_CONFLICT" || error.code === "COLLECTION_ORDER_CHANGED" || error.code === "CONFLICT" || (!error.code && error.status === 409);
 }
 
-export function articleCollectionError(reason: unknown, fallback = "操作失败，请重试。") {
-  return reason instanceof Error ? reason.message : fallback;
+export function articleCollectionError(
+  reason: unknown,
+  fallback = translate(getActiveLocale(), "content.collections.actionFailed"),
+) {
+  return reason instanceof Error && reason.message.trim() ? reason.message : fallback;
 }

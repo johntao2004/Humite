@@ -33,6 +33,6 @@ public class FileTaskHistoryController {
             int value = Integer.parseInt(raw);
             if (value >= min && value <= max) return value;
         } catch (NumberFormatException ignored) { /* converted to protocol error */ }
-        throw ApiException.badRequest("INVALID_PAGE", "分页参数无效，请使用有效页码和每页 1–100 条。");
+        throw ApiException.localizedBadRequest("INVALID_PAGE", "error.file_task.invalid_page");
     }
 }

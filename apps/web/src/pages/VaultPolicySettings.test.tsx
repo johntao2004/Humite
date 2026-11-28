@@ -6,7 +6,7 @@ import { VaultPolicySettings } from "./VaultPolicySettings";
 import { vaultAccessApi } from "../features/vault/access-api";
 let role = "OWNER";
 vi.mock("../auth/AuthContext", async original => ({ ...await original<object>(), useAuth: () => ({ user: { id: "owner-1", role } }) }));
-beforeEach(() => { vi.restoreAllMocks(); role = "OWNER"; });
+beforeEach(() => { vi.restoreAllMocks(); localStorage.clear(); role = "OWNER"; });
 it("saves the owner's switch using the policy revision", async () => {
   vi.spyOn(vaultAccessApi, "policy").mockResolvedValue({ enabled: false, configured: true, revision: 2 });
   const save = vi.spyOn(vaultAccessApi, "savePolicy").mockResolvedValue({ enabled: true, configured: true, revision: 3 });
@@ -27,4 +27,12 @@ it("disables enabling when the server encryption key is not configured", async (
 it("keeps administrators read-only", async () => {
   role = "ADMIN"; vi.spyOn(vaultAccessApi, "policy").mockResolvedValue({ enabled: true, configured: true, revision: 1 }); render(<TestProviders><VaultPolicySettings /></TestProviders>);
   expect(await screen.findByRole("switch", { name: "启用加密书库" })).toBeDisabled();
+});
+
+it("localizes VaultPolicySettings and unconfigured warning with env var verbatim in English", async () => {
+  vi.spyOn(vaultAccessApi, "policy").mockResolvedValue({ enabled: false, configured: false, revision: 0 });
+  render(<TestProviders locale="en"><VaultPolicySettings /></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "Vault" })).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "Enable Vault" })).toBeDisabled();
+  expect(screen.getByText(/Set HUMITE_TWO_FACTOR_ENCRYPTION_KEY on the server and restart before enabling the vault\./)).toBeInTheDocument();
 });

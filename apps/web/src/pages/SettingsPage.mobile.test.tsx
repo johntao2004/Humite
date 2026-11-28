@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
+import type { AppLocale } from "../domain/types";
 import { TestProviders } from "../test/TestProviders";
 import { SettingsPage } from "./SettingsPage";
 
@@ -26,6 +27,8 @@ vi.mock("./AiSettingsPage", () => ({ AiSettingsPage: () => <p>AI 面板</p> }));
 vi.mock("./MetadataProviderSettingsPage", () => ({ MetadataProviderSettingsPage: () => <p>元数据来源面板</p> }));
 vi.mock("./MailSettingsPage", () => ({ MailSettingsPage: () => <p>邮件面板</p> }));
 vi.mock("./SiteSettingsPage", () => ({ SiteSettingsPage: () => <p>网站面板</p> }));
+vi.mock("./SystemUpdatesPage", () => ({ SystemUpdatesPage: () => <p>系统更新面板</p> }));
+vi.mock("./SystemAboutPage", () => ({ SystemAboutPage: () => <p>关于面板</p> }));
 
 const originalMatchMedia = window.matchMedia;
 
@@ -34,9 +37,9 @@ function Destination() {
   return <output data-testid="destination">{location.pathname}{location.hash}</output>;
 }
 
-function renderSettings(initialPath: string) {
+function renderSettings(initialPath: string, locale: AppLocale = "zh-CN") {
   return render(
-    <TestProviders initialPath={initialPath}>
+    <TestProviders initialPath={initialPath} locale={locale}>
       <Routes>
         <Route path="/settings" element={<><SettingsPage /><Destination /></>} />
         <Route path="/profile" element={<Destination />} />
@@ -76,11 +79,12 @@ it("renders grouped index navigation on mobile without tab overflow", () => {
   renderSettings("/settings");
   const nav = screen.getByRole("navigation", { name: "移动端设置导航" });
   expect(within(nav).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
-    "馆藏与文件",
-    "用户与权限",
-    "登录与安全",
-    "网站与阅读",
+    "馆藏文件",
+    "用户权限",
+    "登录安全",
+    "网站阅读",
     "外部服务",
+    "系统更新",
   ]);
   expect(document.querySelector(".ant-tabs-nav-more")).toBeNull();
   expect(document.querySelector(".ant-tabs")).toBeNull();
@@ -108,13 +112,23 @@ it("opens deep-linked panel directly on mobile with group sibling pills", async 
   const backButton = screen.getByRole("button", { name: "全部设置" });
   expect(backButton).toHaveTextContent("");
   expect(within(backButton).queryByText("全部设置")).not.toBeInTheDocument();
-  const siblingNav = screen.getByRole("navigation", { name: "馆藏与文件子分区" });
+  const siblingNav = screen.getByRole("navigation", { name: "馆藏文件子分区" });
   expect(within(siblingNav).getAllByRole("button").map((button) => button.textContent)).toEqual([
     "书库目录",
     "文件操作记录",
     "回收站",
   ]);
   expect(document.querySelector(".ant-tabs-nav-more")).toBeNull();
+});
+
+it("opens deep-linked system about panel on mobile with system sibling pills", async () => {
+  renderSettings("/settings#system/about");
+  expect(await screen.findByText("关于面板")).toBeInTheDocument();
+  const siblingNav = screen.getByRole("navigation", { name: "系统更新子分区" });
+  expect(within(siblingNav).getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "系统更新",
+    "关于与版权",
+  ]);
 });
 
 it("enforces permissions before rendering mobile settings index or panels", async () => {
@@ -128,4 +142,27 @@ it("enforces permissions before rendering mobile settings index or panels", asyn
   renderSettings("/settings");
   expect(await screen.findByRole("heading", { level: 1, name: "403" })).toBeInTheDocument();
   expect(screen.queryByRole("navigation", { name: "移动端设置导航" })).not.toBeInTheDocument();
+});
+
+it("localizes mobile settings navigation, icon-only back button, and subsection pills in English", async () => {
+  renderSettings("/settings", "en");
+  const nav = screen.getByRole("navigation", { name: "Mobile settings navigation" });
+  expect(within(nav).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+    "Catalog & Files",
+    "Users & Permissions",
+    "Sign-in & Security",
+    "Website & Reading",
+    "External Services",
+    "System & Updates",
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "File Operations" }));
+  expect(await screen.findByText("任务面板")).toBeInTheDocument();
+  const backButton = screen.getByRole("button", { name: "All settings" });
+  expect(backButton).toHaveTextContent("");
+  const siblingNav = screen.getByRole("navigation", { name: "Catalog & Files subsections" });
+  expect(within(siblingNav).getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "Library Roots",
+    "File Operations",
+    "Recycle Bin",
+  ]);
 });

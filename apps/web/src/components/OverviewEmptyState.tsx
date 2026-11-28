@@ -23,8 +23,8 @@ export function OverviewEmptyState({
   return (
     <Stack
       sx={{
-        gap: `${tokens.spacing[2]}px`,
-        minHeight: `${tokens.spacing[16]}px`,
+        gap: `${tokens.spacing[3]}px`,
+        minHeight: `${tokens.spacing[20]}px`,
         alignItems: "center",
         textAlign: "center",
         justifyContent: "center",
@@ -33,15 +33,15 @@ export function OverviewEmptyState({
       }}
     >
       <Box sx={{ lineHeight: 0, ...(inverse ? { opacity: 0.88 } : {}) }}>
-        <EmptyStateIllustration compact />
+        <EmptyStateIllustration compact height={tokens.spacing[16]} />
       </Box>
-      <Box sx={{ maxWidth: "22ch" }}>
+      <Box sx={{ maxWidth: "26ch" }}>
         <Typography
           id={titleId}
           variant="h4"
           sx={{
-            fontSize: `${tokens.typography.fontSize.titleSm}px`,
-            lineHeight: tokens.typography.lineHeight.ui,
+            fontSize: { xs: `${tokens.typography.fontSize.titleSm}px`, sm: `${tokens.typography.fontSize.title}px` },
+            lineHeight: tokens.typography.lineHeight.titleLg,
             fontWeight: tokens.typography.fontWeight.medium,
           }}
         >
@@ -49,12 +49,12 @@ export function OverviewEmptyState({
         </Typography>
         {description != null ? (
           <Typography
-            variant="caption"
+            variant="body2"
             color={inverse ? "inherit" : "text.secondary"}
             sx={{
               display: "block",
-              mt: `${tokens.spacing[1]}px`,
-              lineHeight: tokens.typography.lineHeight.caption,
+              mt: `${tokens.spacing[2]}px`,
+              lineHeight: tokens.typography.lineHeight.ui,
               ...(inverse ? { opacity: 0.76 } : {}),
             }}
           >

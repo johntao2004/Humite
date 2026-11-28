@@ -33,7 +33,6 @@ public final class ApiPermissionPolicy {
         boolean read = method.equals("GET") || method.equals("HEAD");
         queryString = queryString == null ? "" : queryString;
         boolean hasBookId = hasValidBookId(queryString);
-        if (p.startsWith("/auth/two-factor/")) return Set.of("vault.use");
         if (p.startsWith("/auth/")) return Set.of();
         if (p.equals("/site-settings") || p.equals("/site-settings/robots.txt")) return read ? Set.of() : Set.of("settings.site.edit");
         if (p.startsWith("/role-permissions") || USER_ROLE.matcher(p).matches()) return Set.of("roles.manage");
@@ -41,7 +40,9 @@ public final class ApiPermissionPolicy {
         if (p.startsWith("/users/login-logs")) return Set.of("settings.logs.view");
         if (p.startsWith("/users/active-sessions")) return Set.of("settings.sessions.view");
         if (USER_SESSIONS_REVOKE.matcher(p).matches()) return Set.of("settings.sessions.revoke", "settings.users.manage");
-        if (p.equals("/users/security-settings") || p.equals("/users/session-policy") || p.equals("/users/password-policy") || p.equals("/users/vault-policy"))
+        if (p.equals("/users/security-settings") || p.equals("/users/session-policy")
+                || p.equals("/users/password-policy") || p.equals("/users/vault-policy")
+                || p.equals("/users/login-two-factor-policy"))
             return Set.of("settings.security." + (read ? "view" : "edit"));
         if (p.equals("/users") || p.startsWith("/users/")) return Set.of("settings.users." + (read ? "view" : p.equals("/users") ? "create" : "manage"));
         if (p.startsWith("/mail/")) return Set.of("settings.mail." + (read ? "view" : "edit"));
@@ -102,6 +103,8 @@ public final class ApiPermissionPolicy {
         if (BOOK_ITEM.matcher(p).matches() || DISPLAY_BOOK_ITEM.matcher(p).matches()) return Set.of(read ? "library.details.view" : "library.edit");
         if (p.startsWith("/display-books")) return Set.of(read ? "library.view" : "library.edit");
         if (p.startsWith("/books")) return Set.of(read ? "library.view" : "library.edit");
+        if (p.equals("/system-updates") || p.startsWith("/system-updates/"))
+            return Set.of("settings.updates." + (read ? "view" : "manage"));
         return Set.of("roles.manage"); // Unknown future APIs are closed to delegated roles until explicitly classified.
     }
 

@@ -47,8 +47,9 @@ describe("role permission page aggregation", () => {
     const values: string[] = [];
     settingsGroups.forEach((group, groupIndex) => {
       const treeGroup = root?.children?.[groupIndex];
-      expect(treeGroup?.children?.map(page => page.title)).toEqual(group.sections.map(section => section.label));
-      group.sections.forEach((section, sectionIndex) => {
+      const permissionSections = group.sections.filter((section) => Boolean(section.permissionGroup));
+      expect(treeGroup?.children?.map(page => page.title)).toEqual(permissionSections.map(section => section.label));
+      permissionSections.forEach((section, sectionIndex) => {
         const page = treeGroup?.children?.[sectionIndex];
         expect(page?.route).toBe(`/settings${section.hash}`);
         expect(page?.permissionGroup).toBe(section.permissionGroup);
@@ -61,6 +62,7 @@ describe("role permission page aggregation", () => {
         values.push(page!.value);
       });
     });
+    expect(rolePermissionPages.some(page => page.route === "/settings#system/about")).toBe(false);
     expect(new Set(values).size).toBe(values.length);
   });
 
@@ -74,6 +76,7 @@ describe("role permission page aggregation", () => {
       ["/annotations", "notes.view"], ["/annotations/books", "notes.books.view"],
       ["/annotations/articles", "notes.articles.view"], ["/annotations/posts/:kind/:postId", "notes.posts.view"],
       ["/settings#services/ai", "settings.ai.view"], ["/settings#services/metadata", "settings.metadata.view"],
+      ["/settings#system/updates", "settings.updates.view"],
     ];
     const scopes = scopedRoutes.map(([route, code]) => {
       const page = rolePermissionPages.find(item => item.route === route);
@@ -99,5 +102,6 @@ describe("role permission page aggregation", () => {
       : []);
     expect(modelAt("/settings#services/ai").operations).toEqual([{ label: "配置服务", codes: ["settings.ai.edit"] }]);
     expect(modelAt("/settings#services/metadata").operations).toEqual([{ label: "配置书目信息来源", codes: ["settings.metadata.edit"] }]);
+    expect(modelAt("/settings#system/updates").operations).toEqual([{ label: "管理系统更新", codes: ["settings.updates.manage"] }]);
   });
 });

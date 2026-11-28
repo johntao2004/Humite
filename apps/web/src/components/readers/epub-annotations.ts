@@ -2,6 +2,8 @@
 // Applies annotation styles to EPUB ranges, rebuilding after old markers are cleared to avoid repeated wrappers.
 import { annotationColorHex, readerHighlightStyle, type AnnotationTextTheme } from "../../domain/annotation-colors";
 import type { Annotation } from "../../domain/types";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 import { tokens } from "../../theme/tokens";
 
 export const EPUB_INLINE_ANNOTATION_CLASS = "page-annotation-inline";
@@ -151,7 +153,7 @@ export function applyEpubInlineAnnotation(range: Range, annotation: Annotation, 
     wrapper.dataset.highlightColor = annotation.color ?? "YELLOW";
     if (annotation.id) {
       wrapper.setAttribute("role", "button");
-      wrapper.setAttribute("aria-label", "编辑划线或笔记");
+      wrapper.setAttribute("aria-label", translate(getActiveLocale(), "reader.annotations.editMarkerAriaLabel"));
       wrapper.tabIndex = index === selected.length - 1 ? 0 : -1;
       wrapper.style.cursor = "pointer";
     }

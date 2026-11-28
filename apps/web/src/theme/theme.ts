@@ -2,6 +2,9 @@
 // Builds semantic theme colors and Ant Design configuration from design tokens rather than page-local brand palettes.
 import antdTheme from "antd/es/theme";
 import type { ReaderTheme } from "../components/readers/reader-fonts";
+import { getActiveLocale } from "../i18n/active-locale";
+import { translate } from "../i18n/messages";
+import type { AppLocale } from "../i18n/types";
 import type { UiTheme } from "../ui/primitives";
 import { tokens } from "./tokens";
 
@@ -68,6 +71,20 @@ export const humiteThemeOptions: Record<ReaderTheme, HumiteThemeOption> = {
     },
   },
 };
+
+export function getThemeLabel(mode: ReaderTheme, locale: AppLocale = getActiveLocale()): string {
+  return translate(locale, `nav.theme.options.${mode}`);
+}
+
+export function getHumiteThemeOptions(
+  locale: AppLocale = getActiveLocale(),
+): Record<ReaderTheme, HumiteThemeOption> {
+  return {
+    PAPER: { ...humiteThemeOptions.PAPER, label: getThemeLabel("PAPER", locale) },
+    WHITE: { ...humiteThemeOptions.WHITE, label: getThemeLabel("WHITE", locale) },
+    NIGHT: { ...humiteThemeOptions.NIGHT, label: getThemeLabel("NIGHT", locale) },
+  };
+}
 
 export function createHumiteTheme(mode: ReaderTheme): UiTheme {
   const colors = humiteThemeOptions[mode].colors;

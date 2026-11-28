@@ -29,17 +29,22 @@ public class KnowledgeService {
     }
     public List<KnowledgeRepository.KnowledgeBook> list() { return knowledge.list(); }
     public void generate(UUID bookId) {
-        if (!ai.hasAvailableProvider(null)) throw ApiException.badRequest("AI_UNAVAILABLE", "请先在设置中启用可用的 AI 平台，再提取正文知识点。");
-        var file = books.findPreferredFile(bookId).orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不可用。"));
+        if (!ai.hasAvailableProvider(null)) {
+            throw ApiException.localizedBadRequest("AI_UNAVAILABLE", "error.ai.knowledge_unavailable");
+        }
+        var file = books.findPreferredFile(bookId)
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.catalog.book_file_unavailable"));
         var operation = knowledge.claim(file);
         try {
             var sample = text.sample(file);
-            if (sample.passages().isEmpty()) throw ApiException.badRequest("KNOWLEDGE_NO_TEXT", "没有可提取的文本；扫描版 PDF 不执行 OCR。");
+            if (sample.passages().isEmpty()) {
+                throw ApiException.localizedBadRequest("KNOWLEDGE_NO_TEXT", "error.knowledge.no_text");
+            }
             var result = ai.extractKnowledge(sample.passages().stream().map(p -> new AiMetadataService.KnowledgePassage(p.locator(), p.text())).toList());
             var current = books.findPreferredFile(bookId)
-                    .orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "书籍文件不可用。"));
+                    .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.catalog.book_file_unavailable"));
             if (!current.id().equals(file.id()) || !current.fingerprint().equals(file.fingerprint())) {
-                throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "书籍已变化，请重新提取知识点。");
+                throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.book_changed");
             }
             if (drafts == null) knowledge.complete(bookId, operation, result.providerId(), sample.passages().size(), sample.totalSections(), result.points());
             else drafts.completeGenerated(bookId, operation, result.providerId(), sample.passages().size(), sample.totalSections(), result.points());
@@ -48,10 +53,10 @@ public class KnowledgeService {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             knowledge.fail(bookId, operation);
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "KNOWLEDGE_GENERATION_INTERRUPTED", "知识点提取被中断，请稍后重试。");
+            throw ApiException.localized(HttpStatus.SERVICE_UNAVAILABLE, "KNOWLEDGE_GENERATION_INTERRUPTED", "error.knowledge.interrupted");
         } catch (Exception exception) {
             knowledge.fail(bookId, operation);
-            throw ApiException.badRequest("KNOWLEDGE_GENERATION_FAILED", "知识点提取失败，请检查文件是否可解析和 AI 平台配置后重试。");
+            throw ApiException.localizedBadRequest("KNOWLEDGE_GENERATION_FAILED", "error.knowledge.failed");
         }
     }
 }

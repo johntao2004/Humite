@@ -69,4 +69,19 @@ describe("BookCard", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "加入书单" }));
     expect(addToBooklist).toHaveBeenCalledWith(book);
   });
+
+  it("renders English card menu actions when locale is en", () => {
+    const book = demoBooks[0];
+    sessionStorage.setItem("humite-demo-session", JSON.stringify({ id: "owner", username: "owner", displayName: "Owner", role: "OWNER", mustChangePassword: false }));
+    render(
+      <TestProviders locale="en">
+        <BookCard book={book} onOpen={vi.fn()} onRead={vi.fn()} onAddToBooklist={vi.fn()} onEditMetadata={vi.fn()} onFileOperation={vi.fn()} />
+      </TestProviders>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: `More actions for ${book.title}` }));
+    expect(screen.getByRole("menuitem", { name: "Start Reading" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Add to Booklist" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Edit Metadata" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Move to Recycle Bin" })).toBeInTheDocument();
+  });
 });

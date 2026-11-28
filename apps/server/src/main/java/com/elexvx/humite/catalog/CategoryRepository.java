@@ -61,7 +61,7 @@ public class CategoryRepository {
                 """;
         return dsl.fetchOptional(sql, categoryId)
                 .map(record -> detail(record, publicOnly, editable))
-                .orElseThrow(() -> ApiException.notFound("CATEGORY_NOT_FOUND", "未找到这个分类。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("CATEGORY_NOT_FOUND", "error.category.not_found"));
     }
 
     public BrowseBookPage books(UUID categoryId, String query, BookFormat format, BookSort sort,
@@ -122,7 +122,7 @@ public class CategoryRepository {
     @Transactional
     public void delete(UUID id) {
         if (dsl.execute("delete from categories where id = ?", id) == 0) {
-            throw ApiException.notFound("CATEGORY_NOT_FOUND", "未找到这个分类。");
+            throw ApiException.localizedNotFound("CATEGORY_NOT_FOUND", "error.category.not_found");
         }
     }
 
@@ -132,7 +132,7 @@ public class CategoryRepository {
         if (current.size() != categoryIds.size() || new HashSet<>(current).size() != current.size()
                 || new HashSet<>(categoryIds).size() != categoryIds.size()
                 || !new HashSet<>(current).equals(new HashSet<>(categoryIds))) {
-            throw ApiException.conflict("CATEGORY_SET_CHANGED", "分类列表已经变化，请刷新后重试。");
+            throw ApiException.localizedConflict("CATEGORY_SET_CHANGED", "error.category.changed");
         }
         if (!categoryIds.isEmpty()) {
             Long[] orders = new Long[categoryIds.size()];
@@ -161,14 +161,14 @@ public class CategoryRepository {
     public CategoryList replaceBookCategories(UUID bookId, List<UUID> categoryIds, UUID actorId) {
         List<UUID> distinct = categoryIds.stream().distinct().toList();
         if (distinct.size() != categoryIds.size()) {
-            throw ApiException.conflict("DUPLICATE_CATEGORY", "同一个分类不能重复选择。");
+            throw ApiException.localizedConflict("DUPLICATE_CATEGORY", "error.category.duplicate");
         }
         if (!distinct.isEmpty()) {
             List<UUID> existing = dsl.fetch("select id from categories where id = any(?::uuid[])",
                             (Object) distinct.toArray(UUID[]::new))
                     .getValues("id", UUID.class);
             if (existing.size() != distinct.size()) {
-                throw ApiException.notFound("CATEGORY_NOT_FOUND", "部分分类已不存在，请刷新后重试。");
+                throw ApiException.localizedNotFound("CATEGORY_NOT_FOUND", "error.category.partial_missing");
             }
         }
         dsl.execute("delete from book_categories where book_id = ?", bookId);
@@ -246,7 +246,7 @@ public class CategoryRepository {
     private void ensureExists(UUID id) {
         Record record = dsl.fetchOne("select exists(select 1 from categories where id = ?)", id);
         Boolean exists = record == null ? null : record.get(0, Boolean.class);
-        if (!Boolean.TRUE.equals(exists)) throw ApiException.notFound("CATEGORY_NOT_FOUND", "未找到这个分类。");
+        if (!Boolean.TRUE.equals(exists)) throw ApiException.localizedNotFound("CATEGORY_NOT_FOUND", "error.category.not_found");
     }
 
     private void ensureNameAvailable(String name, UUID excludedId) {
@@ -254,7 +254,7 @@ public class CategoryRepository {
                 select exists(select 1 from categories where lower(name) = lower(?) and (?::uuid is null or id <> ?))
                 """, name, excludedId, excludedId);
         Boolean exists = record == null ? null : record.get(0, Boolean.class);
-        if (Boolean.TRUE.equals(exists)) throw ApiException.conflict("CATEGORY_NAME_EXISTS", "已经存在同名分类。");
+        if (Boolean.TRUE.equals(exists)) throw ApiException.localizedConflict("CATEGORY_NAME_EXISTS", "error.category.name_exists");
     }
 
     private int offset(String cursor) {
@@ -264,7 +264,7 @@ public class CategoryRepository {
             if (value < 0) throw new NumberFormatException();
             return value;
         } catch (NumberFormatException exception) {
-            throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST, "INVALID_CATEGORY_CURSOR", "分类分页游标无效。");
+            throw ApiException.localizedBadRequest("INVALID_CATEGORY_CURSOR", "error.category.invalid_cursor");
         }
     }
 

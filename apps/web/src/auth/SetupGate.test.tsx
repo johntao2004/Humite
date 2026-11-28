@@ -47,7 +47,7 @@ describe("SetupGate", () => {
   });
 
   it("recovers a temporary-password 428 through sign-out and the login form", async () => {
-    const account = { id: "member", username: "member", displayName: "成员", role: "MEMBER" as const, mustChangePassword: true };
+    const account = { id: "member", username: "member", displayName: "成员", role: "MEMBER" as const, mustChangePassword: true, preferredLanguage: null };
     sessionStorage.setItem("humite-demo-session", JSON.stringify(account));
     let signedOut = false;
     vi.spyOn(api, "getSetupStatus").mockImplementation(async () => {
@@ -90,5 +90,11 @@ describe("SetupGate", () => {
     resolveStatus({ initialized: true });
     expect(await screen.findByText("business page")).toBeInTheDocument();
     expect(screen.getByTestId("location")).toHaveTextContent("/settings#users/roles");
+  });
+
+  it("localizes setup checking loading label in English", () => {
+    vi.spyOn(api, "getSetupStatus").mockReturnValue(new Promise(() => undefined));
+    render(<TestProviders locale="en"><SetupGate><Routes><Route path="*" element={<div>ok</div>} /></Routes></SetupGate></TestProviders>);
+    expect(screen.getByRole("status", { name: "Checking system setup status" })).toBeInTheDocument();
   });
 });

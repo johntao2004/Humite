@@ -1,5 +1,8 @@
 import type { Book } from '../domain/types';
 import { themaPath } from '../domain/thema';
+import { getActiveLocale } from '../i18n/active-locale';
+import { translate } from '../i18n/messages';
+import type { AppLocale } from '../i18n/types';
 
 export type MingLibraryCatalogBook = Pick<Book, "id" | "title" | "author" | "coverUrl" | "description" | "format" | "status" | "subjectCodes">;
 
@@ -16,7 +19,7 @@ export interface MingLibraryBook {
   quotes?: string[];
 }
 
-export function mingLibraryCatalog(books: readonly MingLibraryCatalogBook[], origin: string): MingLibraryBook[] {
+export function mingLibraryCatalog(books: readonly MingLibraryCatalogBook[], origin: string, locale: AppLocale = getActiveLocale()): MingLibraryBook[] {
   const seen = new Set<string>();
   return books.filter(book => {
     if (book.status !== 'AVAILABLE' || seen.has(book.id)) return false;
@@ -30,7 +33,7 @@ export function mingLibraryCatalog(books: readonly MingLibraryCatalogBook[], ori
     } catch { /* The scene can render a title cover when the stored cover is unavailable. */ }
     return {
       id: book.id, title: book.title, author: book.author, coverUrl,
-      category: book.subjectCodes?.[0] ? themaPath(book.subjectCodes[0]) : '未分类',
+      category: book.subjectCodes?.[0] ? themaPath(book.subjectCodes[0], locale) : translate(locale, 'catalog.virtualLibrary.uncategorized'),
       description: book.description, format: book.format,
       readUrl: `${origin}/reader/${encodeURIComponent(book.id)}`,
     };

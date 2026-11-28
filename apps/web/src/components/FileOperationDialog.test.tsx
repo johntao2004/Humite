@@ -80,7 +80,7 @@ describe("FileOperationDialog", () => {
 
   it("refreshes an expired check automatically before executing", async () => {
     const prepare = vi.spyOn(api, "previewFileOperation").mockResolvedValueOnce(renamePreview({ expiresAt: new Date(0).toISOString() })).mockResolvedValueOnce(renamePreview({ previewToken: "fresh-check" }));
-    const execute = vi.spyOn(api, "executeFileOperation").mockResolvedValue({ id: "renamed", type: "RENAME", status: "PLANNED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
+    const execute = vi.spyOn(api, "executeFileOperation").mockResolvedValue({ id: "renamed", type: "RENAME", status: "SUCCEEDED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
     render(<TestProviders><FileOperationDialog book={demoBooks[0]} type="RENAME" onClose={vi.fn()} onCompleted={vi.fn()} /></TestProviders>);
     fireEvent.change(screen.getByRole("textbox", { name: "新书名" }), { target: { value: "新书名" } });
     await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
@@ -93,7 +93,7 @@ describe("FileOperationDialog", () => {
   it("retries a timed-out execution with the same token even after its preview expires", async () => {
     const checked = renamePreview();
     const prepare = vi.spyOn(api, "previewFileOperation").mockResolvedValue(checked);
-    const execute = vi.spyOn(api, "executeFileOperation").mockRejectedValueOnce(new Error("请求超时")).mockResolvedValueOnce({ id: "renamed", type: "RENAME", status: "PLANNED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
+    const execute = vi.spyOn(api, "executeFileOperation").mockRejectedValueOnce(new Error("请求超时")).mockResolvedValueOnce({ id: "renamed", type: "RENAME", status: "SUCCEEDED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
     render(<TestProviders><FileOperationDialog book={demoBooks[0]} type="RENAME" onClose={vi.fn()} onCompleted={vi.fn()} /></TestProviders>);
     fireEvent.change(screen.getByRole("textbox", { name: "新书名" }), { target: { value: "新书名" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "确认重命名" })).toBeEnabled());
@@ -109,7 +109,7 @@ describe("FileOperationDialog", () => {
 
   it("discards a definitely rejected expired token and rechecks on the next confirmation", async () => {
     const prepare = vi.spyOn(api, "previewFileOperation").mockResolvedValueOnce(renamePreview()).mockResolvedValueOnce(renamePreview({ previewToken: "replacement-check" }));
-    const execute = vi.spyOn(api, "executeFileOperation").mockRejectedValueOnce(new ApiRequestError("预览已过期", 409, "PREVIEW_EXPIRED")).mockResolvedValueOnce({ id: "renamed", type: "RENAME", status: "PLANNED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
+    const execute = vi.spyOn(api, "executeFileOperation").mockRejectedValueOnce(new ApiRequestError("预览已过期", 409, "PREVIEW_EXPIRED")).mockResolvedValueOnce({ id: "renamed", type: "RENAME", status: "SUCCEEDED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
     render(<TestProviders><FileOperationDialog book={demoBooks[0]} type="RENAME" onClose={vi.fn()} onCompleted={vi.fn()} /></TestProviders>);
     fireEvent.change(screen.getByRole("textbox", { name: "新书名" }), { target: { value: "新书名" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "确认重命名" })).toBeEnabled());
@@ -139,13 +139,34 @@ describe("FileOperationDialog", () => {
 
   it("retries a failed automatic check when the user confirms", async () => {
     const prepare = vi.spyOn(api, "previewFileOperation").mockRejectedValueOnce(new Error("检查暂时失败")).mockResolvedValueOnce(renamePreview());
-    const execute = vi.spyOn(api, "executeFileOperation").mockResolvedValue({ id: "renamed", type: "RENAME", status: "PLANNED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
+    const execute = vi.spyOn(api, "executeFileOperation").mockResolvedValue({ id: "renamed", type: "RENAME", status: "SUCCEEDED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
     render(<TestProviders><FileOperationDialog book={demoBooks[0]} type="RENAME" onClose={vi.fn()} onCompleted={vi.fn()} /></TestProviders>);
     fireEvent.change(screen.getByRole("textbox", { name: "新书名" }), { target: { value: "新书名" } });
     expect(await screen.findByText("检查暂时失败")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认重命名" }));
     await waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
     expect(prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the rename dialog open and shows an error when rename does not succeed", async () => {
+    const prepare = vi.spyOn(api, "previewFileOperation").mockResolvedValueOnce(renamePreview()).mockResolvedValueOnce(renamePreview({ previewToken: "retry-check" }));
+    const execute = vi.spyOn(api, "executeFileOperation")
+      .mockResolvedValueOnce({ id: "failed-rename", type: "RENAME", status: "FAILED", sourcePath: "library/old.epub", createdAt: new Date().toISOString(), errorDetail: "目标路径已存在" })
+      .mockResolvedValueOnce({ id: "ok-rename", type: "RENAME", status: "SUCCEEDED", sourcePath: "library/old.epub", createdAt: new Date().toISOString() });
+    const closed = vi.fn();
+    const completed = vi.fn();
+    render(<TestProviders><FileOperationDialog book={demoBooks[0]} type="RENAME" onClose={closed} onCompleted={completed} /></TestProviders>);
+    fireEvent.change(screen.getByRole("textbox", { name: "新书名" }), { target: { value: "新书名" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "确认重命名" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "确认重命名" }));
+    expect(await screen.findByText("目标路径已存在")).toBeInTheDocument();
+    expect(closed).not.toHaveBeenCalled();
+    expect(completed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认重命名" }));
+    await waitFor(() => expect(completed).toHaveBeenCalledTimes(1));
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 
   it("automatically prepares the trash preview and waits for the second confirmation", async () => {
@@ -186,5 +207,17 @@ describe("FileOperationDialog", () => {
     expect(screen.getByRole("button", { name: "确认移入回收站" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "取消" })).toBeEnabled();
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders English trash dialog retention notice and confirmation button when locale is en", async () => {
+    render(
+      <TestProviders locale="en">
+        <FileOperationDialog book={demoBooks[0]} type="TRASH" onClose={() => undefined} onCompleted={vi.fn()} />
+      </TestProviders>,
+    );
+    expect(await screen.findByRole("dialog", { name: /Move to Recycle Bin/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/Files are kept for 30 days/)).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Confirm Move to Recycle Bin" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 });

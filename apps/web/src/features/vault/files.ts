@@ -1,4 +1,6 @@
 import { randomId } from "../../utils/random-id";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
 import JSZip from "jszip";
 import DOMPurify from "dompurify";
 import {
@@ -34,14 +36,14 @@ export async function importVaultFile(
     file.size === 0 ||
     file.size > 100 * 1024 * 1024
   )
-    throw new Error("请选择不超过 100 MB 的 EPUB 或 PDF。");
+    throw new Error(translate(getActiveLocale(), "vault.files.invalidFileSelection"));
   const format = /\.pdf$/i.test(file.name) ? "PDF" : "EPUB";
   const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
   if (
     (format === "PDF" && new TextDecoder().decode(head) !== "%PDF-") ||
     (format === "EPUB" && (head[0] !== 80 || head[1] !== 75))
   )
-    throw new Error("文件内容与格式不一致。");
+    throw new Error(translate(getActiveLocale(), "vault.files.formatMismatch"));
   const id = randomId(),
     chunks = Math.ceil(file.size / CHUNK_SIZE);
   const metadata: Manifest = {
@@ -103,7 +105,7 @@ export async function unlockObjects(master: Uint8Array) {
         metadata.chunks !== Math.ceil(metadata.size / CHUNK_SIZE) ||
         metadata.chunks !== x.chunk_count
       )
-        throw new Error("加密文件清单无效。");
+        throw new Error(translate(getActiveLocale(), "vault.files.invalidManifest"));
       return {
         ...x,
         metadata,
@@ -127,7 +129,7 @@ export async function decryptChunk(
       window.dispatchEvent(new Event("humite:vault-access-required"));
     if (response.status === 401)
       window.dispatchEvent(new Event("humite:session-expired"));
-    throw new Error("无法读取密文分块，请重新登录或重新导入。");
+    throw new Error(translate(getActiveLocale(), "vault.files.chunkReadFailed"));
   }
   const encryptedBytes = new Uint8Array(await response.arrayBuffer());
   const derived = await fileKey(master, item.id);
@@ -141,7 +143,7 @@ export async function decryptChunk(
       CHUNK_SIZE,
       item.metadata.size - index * CHUNK_SIZE,
     );
-    if (plain.length !== expected) throw new Error("密文长度校验失败。");
+    if (plain.length !== expected) throw new Error(translate(getActiveLocale(), "vault.files.chunkLengthMismatch"));
     return plain;
   } finally {
     derived.fill(0);
@@ -199,7 +201,7 @@ async function readZipEntryBounded(
       bytes.byteLength > MAX_EPUB_ENTRY_BYTES ||
       totalExpanded.value > MAX_EPUB_EXPANDED_BYTES
     ) {
-      throw new Error("EPUB 解压大小超限。");
+      throw new Error(translate(getActiveLocale(), "vault.files.epubSizeExceeded"));
     }
     return retainBytes ? bytes : null;
   }
@@ -217,7 +219,7 @@ async function readZipEntryBounded(
         // Ignore pause errors if the stream worker already terminated.
       }
       chunks.length = 0;
-      reject(reason instanceof Error ? reason : new Error("EPUB 解压失败。"));
+      reject(reason instanceof Error ? reason : new Error(translate(getActiveLocale(), "vault.files.epubDecompressFailed")));
     };
     stream.on("data", (chunk) => {
       if (settled) return;
@@ -227,7 +229,7 @@ async function readZipEntryBounded(
         entryBytes > MAX_EPUB_ENTRY_BYTES ||
         totalExpanded.value > MAX_EPUB_EXPANDED_BYTES
       ) {
-        fail(new Error("EPUB 解压大小超限。"));
+        fail(new Error(translate(getActiveLocale(), "vault.files.epubSizeExceeded")));
         return;
       }
       if (retainBytes) chunks.push(chunk);
@@ -257,7 +259,7 @@ async function readZipEntryBounded(
 export async function privateEpub(bytes: Uint8Array) {
   const zip = await JSZip.loadAsync(bytes);
   const entries = Object.values(zip.files).filter((x) => !x.dir);
-  if (entries.length > MAX_EPUB_ENTRIES) throw new Error("EPUB 文件数量过多。");
+  if (entries.length > MAX_EPUB_ENTRIES) throw new Error(translate(getActiveLocale(), "vault.files.epubTooManyEntries"));
   const totalExpanded = { value: 0 };
   const decoder = new TextDecoder();
   for (const entry of entries) {

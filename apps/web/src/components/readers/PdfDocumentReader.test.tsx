@@ -6,6 +6,7 @@ import { getDocument } from "pdfjs-dist";
 import { vi } from "vitest";
 import type { Annotation } from "../../domain/types";
 import { api } from "../../api/client";
+import { TestProviders } from "../../test/TestProviders";
 import { tokens } from "../../theme/tokens";
 import PdfDocumentReader, { PdfPagedText, PdfReadingClipFrame, groupPdfSourceBlocks, movePdfFootnotesToChapterEnd, pdfFootnoteTargetKey, pdfReferenceTargetKey, pdfSourcePositionAt, pdfSourceVirtualPageIndex, pdfTurnPositionAt, remapPdfSourceTarget } from "./PdfDocumentReader";
 
@@ -591,4 +592,26 @@ it("shows two scanned pages on wide screens and advances without skipping pages"
     context.mockRestore();
     if (descriptor) Object.defineProperty(HTMLElement.prototype, "clientWidth", descriptor);
   }
+});
+
+it("renders English PDF navigation, page status, and appendix headings when locale is en", async () => {
+  vi.mocked(getDocument).mockReturnValue({
+    promise: Promise.resolve({ numPages: 8, getPage: vi.fn(() => new Promise(() => undefined)) }),
+    destroy: vi.fn(),
+  } as unknown as ReturnType<typeof getDocument>);
+  render(
+    <TestProviders locale="en">
+      <PdfDocumentReader bookId="pdf-en" annotations={[]} theme={{ background: "white", foreground: "black", muted: "gray" }} fontSize={19} fontFamily="serif" readOnly onSelect={vi.fn()} onPosition={vi.fn()} />
+    </TestProviders>,
+  );
+  expect(screen.getByRole("navigation", { name: "PDF page navigation" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "PDF previous page" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "PDF next page" })).toBeInTheDocument();
+  expect(await screen.findByText("Page 1 of 8")).toBeInTheDocument();
+
+  const moved = movePdfFootnotesToChapterEnd([
+    { pageNumber: 1, block: { kind: "paragraph", text: "Text[1]" } },
+    { pageNumber: 1, block: { kind: "footnote", marker: "1", text: "Note text" } },
+  ], "en");
+  expect(moved.some(item => item.block?.kind === "heading" && item.block.text === "Notes")).toBe(true);
 });

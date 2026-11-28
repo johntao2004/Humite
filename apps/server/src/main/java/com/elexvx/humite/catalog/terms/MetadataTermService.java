@@ -2,8 +2,9 @@ package com.elexvx.humite.catalog.terms;
 
 import com.elexvx.humite.ai.AiMetadataService.KnowledgePoint;
 import com.elexvx.humite.auth.RolePermissionService;
-import com.elexvx.humite.common.ApiException;
 import com.elexvx.humite.catalog.BookMetadataRepository;
+import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,6 +13,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,18 +30,30 @@ public class MetadataTermService {
     private static final int MAX_WRITES_PER_MINUTE = 60;
     private final MetadataTermRepository repository;
     private final RolePermissionService permissions;
+    private final HumiteMessages messages;
     private final ConcurrentHashMap<UUID, RateWindow> writes = new ConcurrentHashMap<>();
 
     public MetadataTermService(MetadataTermRepository repository, RolePermissionService permissions) {
+        this(repository, permissions, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public MetadataTermService(MetadataTermRepository repository, RolePermissionService permissions,
+                               ObjectProvider<HumiteMessages> messagesProvider) {
+        this(repository, permissions, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    MetadataTermService(MetadataTermRepository repository, RolePermissionService permissions, HumiteMessages messages) {
         this.repository = repository;
         this.permissions = permissions;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
 
     public List<MetadataTerm> search(MetadataTermKind kind, String query, int limit, Principal principal) {
         requireManager(principal);
         if (kind == null || limit < 1 || limit > MAX_RESULTS || query == null || query.length() > 200
                 || query.codePoints().anyMatch(Character::isISOControl)) {
-            throw ApiException.badRequest("INVALID_METADATA_TERM_QUERY", "词库查询条件无效。");
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM_QUERY", "error.metadata_term.invalid_query");
         }
         return repository.search(kind, query.strip(), limit);
     }
@@ -48,7 +63,7 @@ public class MetadataTermService {
         requireManager(principal);
         UUID actorId = actorId(principal);
         rateLimit(actorId);
-        if (input == null) throw ApiException.badRequest("INVALID_METADATA_TERM", "词条内容无效。");
+        if (input == null) throw ApiException.localizedBadRequest("INVALID_METADATA_TERM", "error.metadata_term.invalid");
         return createTerm(kind, input);
     }
 
@@ -59,7 +74,7 @@ public class MetadataTermService {
         UUID actorId = actorId(principal);
         rateLimit(actorId);
         if (inputs == null || inputs.size() > MAX_BATCH) {
-            throw ApiException.badRequest("INVALID_METADATA_TERM_BATCH", "词条批量数量不能超过 50 项。");
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM_BATCH", "error.metadata_term.batch_limit");
         }
         List<MetadataTerm> result = new ArrayList<>(inputs.size());
         for (TermInput input : inputs) result.add(createTerm(kind, input));
@@ -81,7 +96,9 @@ public class MetadataTermService {
 
     public List<String> validateKnowledgeTermValues(List<String> values) {
         if (values == null) return null;
-        if (values.size() > MAX_BATCH) throw ApiException.badRequest("INVALID_METADATA_TERM_BATCH", "知识点数量不能超过 50 项。");
+        if (values.size() > MAX_BATCH) {
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM_BATCH", "error.metadata_term.knowledge_limit");
+        }
         List<String> result = new ArrayList<>();
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (String value : values) {
@@ -108,7 +125,7 @@ public class MetadataTermService {
     public void ensureLanguages(String serialized) {
         for (String raw : MetadataTermText.splitLanguages(serialized)) {
             MetadataTermText.LanguageValue language;
-            try { language = MetadataTermText.language(raw, raw); }
+            try { language = MetadataTermText.language(raw, raw, messages.currentLocale()); }
             catch (IllegalArgumentException invalid) { continue; }
             repository.ensure(MetadataTermKind.LANGUAGE, language.value(), language.label());
         }
@@ -144,7 +161,9 @@ public class MetadataTermService {
 
     private List<String> resolveCanonicalTags(List<String> raw) {
         if (raw == null) return null;
-        if (raw.size() > 50) throw ApiException.badRequest("INVALID_METADATA_TERM_BATCH", "标签数量不能超过 50 项。");
+        if (raw.size() > 50) {
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM_BATCH", "error.metadata_term.tag_limit");
+        }
         List<String> result = new ArrayList<>();
         HashSet<String> seen = new HashSet<>();
         for (String item : raw) {
@@ -158,10 +177,10 @@ public class MetadataTermService {
 
     public MetadataTerm previewLanguage(String value, String label) {
         try {
-            MetadataTermText.LanguageValue language = MetadataTermText.language(value, label);
+            MetadataTermText.LanguageValue language = MetadataTermText.language(value, label, messages.currentLocale());
             return new MetadataTerm("", MetadataTermKind.LANGUAGE, language.value(), language.label());
         } catch (IllegalArgumentException invalid) {
-            throw ApiException.badRequest("INVALID_METADATA_TERM", "语言候选内容无效。");
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM", "error.metadata_term.invalid_language_candidate");
         }
     }
 
@@ -173,17 +192,20 @@ public class MetadataTermService {
     }
 
     private MetadataTerm createTerm(MetadataTermKind kind, TermInput input) {
-        if (kind == null) throw ApiException.badRequest("INVALID_METADATA_TERM_KIND", "词条类型无效。");
-        if (input == null) throw ApiException.badRequest("INVALID_METADATA_TERM", "词条内容无效。");
+        if (kind == null) {
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM_KIND", "error.metadata_term.invalid_kind");
+        }
+        if (input == null) throw ApiException.localizedBadRequest("INVALID_METADATA_TERM", "error.metadata_term.invalid");
         try {
             if (kind == MetadataTermKind.LANGUAGE) {
-                MetadataTermText.LanguageValue value = MetadataTermText.language(input.value(), input.label());
+                MetadataTermText.LanguageValue value = MetadataTermText.language(
+                        input.value(), input.label(), messages.currentLocale());
                 return repository.ensure(kind, value.value(), value.label());
             }
             String value = clean(input.label() == null || input.label().isBlank() ? input.value() : input.label(), kind);
             return repository.ensure(kind, value, value);
         } catch (IllegalArgumentException invalid) {
-            throw ApiException.badRequest("INVALID_METADATA_TERM", "词条内容无效或超过该类型长度上限。");
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM", "error.metadata_term.invalid_exceeds_limit");
         }
     }
 
@@ -197,14 +219,14 @@ public class MetadataTermService {
     private String clean(String raw, MetadataTermKind kind) {
         try { return MetadataTermText.clean(raw, kind); }
         catch (IllegalArgumentException invalid) {
-            throw ApiException.badRequest("INVALID_METADATA_TERM", "词条内容无效或超过该类型长度上限。");
+            throw ApiException.localizedBadRequest("INVALID_METADATA_TERM", "error.metadata_term.invalid_exceeds_limit");
         }
     }
 
     private void requireManager(Principal principal) {
         var grants = permissions.snapshot(principal).grants();
         if (!grants.contains("library.upload") && !grants.contains("library.edit")) {
-            throw ApiException.forbidden("PERMISSION_DENIED", "当前角色没有管理共享元数据词库的权限。");
+            throw ApiException.localizedForbidden("PERMISSION_DENIED", "error.metadata_term.permission_denied");
         }
     }
 
@@ -216,7 +238,7 @@ public class MetadataTermService {
                 ? new RateWindow(now, 1) : new RateWindow(previous.startedAt(), previous.count() + 1));
         writes.entrySet().removeIf(entry -> now - entry.getValue().startedAt() > 120_000);
         if (updated.count() > MAX_WRITES_PER_MINUTE) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "METADATA_TERM_RATE_LIMIT", "词库修改过于频繁，请稍后再试。");
+            throw ApiException.localized(HttpStatus.TOO_MANY_REQUESTS, "METADATA_TERM_RATE_LIMIT", "error.metadata_term.rate_limited");
         }
     }
 }

@@ -1,3 +1,6 @@
+import type { AppLocale } from "../i18n/types";
+import { translate } from "../i18n/messages";
+
 type ParsedPublicationDate = {
   year: string;
   month?: string;
@@ -75,9 +78,12 @@ export function publicationMonth(value?: string | null): string {
 }
 
 /** Formats known publication precision for display and leaves unknown legacy text intact. */
-export function formatPublicationDate(value?: string | null): string {
+export function formatPublicationDate(value?: string | null, locale: AppLocale = "zh-CN"): string {
   if (value == null || !value.trim()) return "";
   const parsed = parsePublicationDate(value);
   if (!parsed) return value;
-  return parsed.month ? `${parsed.year}年${parsed.month}月` : `${parsed.year}年`;
+  if (locale === "en") {
+    return parsed.month ? `${parsed.year}-${parsed.month}` : translate(locale, "domain.publicationYearOnly", { year: parsed.year });
+  }
+  return parsed.month ? `${parsed.year}年${parsed.month}月` : translate(locale, "domain.publicationYearOnly", { year: parsed.year });
 }

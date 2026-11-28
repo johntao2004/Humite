@@ -57,8 +57,8 @@ public class LibraryRootController {
         return withLocationErrorMapping(() -> {
             capabilities.checkAll();
             if (!content.scanAll()) {
-                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-                        "CONTENT_SCAN_FAILED", "文章或加密书库目录扫描未完成，请检查目录可读性后重试。");
+                throw ApiException.localized(HttpStatus.SERVICE_UNAVAILABLE,
+                        "CONTENT_SCAN_FAILED", "error.library_root.content_scan_failed");
             }
             return new RootList(roots.findAll());
         });
@@ -68,8 +68,7 @@ public class LibraryRootController {
         try {
             return action.get();
         } catch (IllegalArgumentException error) {
-            String message = error.getMessage() == null || error.getMessage().isBlank() ? "书库路径无效。" : error.getMessage();
-            throw ApiException.badRequest("INVALID_LIBRARY_LOCATION", message);
+            throw ApiException.localizedBadRequest("INVALID_LIBRARY_LOCATION", "error.library_root.invalid_location");
         }
     }
 

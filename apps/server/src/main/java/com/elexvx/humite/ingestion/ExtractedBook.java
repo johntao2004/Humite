@@ -1,5 +1,6 @@
 package com.elexvx.humite.ingestion;
 
+import com.elexvx.humite.common.HumiteMessages;
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -30,8 +31,9 @@ public record ExtractedBook(
     }
 
     public ExtractedBook {
-        title = BookMetadataExtractor.isPlaceholderTitle(title) ? "未命名藏书" : title.strip();
-        authors = clean(authors).isEmpty() ? List.of("未知作者") : clean(authors);
+        HumiteMessages messages = HumiteMessages.defaultInstance();
+        title = BookMetadataExtractor.isPlaceholderTitle(title) ? messages.get("ingestion.book.untitled") : title.strip();
+        authors = clean(authors).isEmpty() ? List.of(messages.get("ingestion.book.unknown_author")) : clean(authors);
         translators = clean(translators);
         tags = clean(tags);
         subjectCodes = com.elexvx.humite.catalog.ThemaSubjects.extract(subjectCodes);

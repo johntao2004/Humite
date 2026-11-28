@@ -15,11 +15,14 @@ import { articleCollections } from "../features/article-collections/api";
 import { articles } from "../features/content/api";
 import { articleNotesApi } from "../features/notes/api";
 import { collectNotes, noteSourceHref } from "../features/notes/note-records";
-import { postHref, postLabels, readingPosts } from "../features/notes/posts-api";
+import { postHref, readingPosts } from "../features/notes/posts-api";
+import { useI18n } from "../i18n/I18nContext";
+import { toLocaleLower } from "../i18n/format";
 import { tokens } from "../theme/tokens";
 import { knowledgeKey } from "./knowledge-graph-model";
 
 export function SearchPage() {
+  const { t, locale } = useI18n();
   const { user, ready } = useAuth();
   const { can } = usePermissions();
   const canSearch = !user || can("library.search.view");
@@ -35,13 +38,14 @@ export function SearchPage() {
   const query = (params.get("q") ?? "").trim();
   const audience = user?.id ?? "anonymous";
   const enabled = ready && canSearch && Boolean(query);
+  const normalizedQuery = toLocaleLower(query, locale);
   const matches = (values: (string | null | undefined)[]) =>
-    values.filter(Boolean).join(" ").toLocaleLowerCase().includes(query.toLocaleLowerCase());
+    toLocaleLower(values.filter(Boolean).join(" "), locale).includes(normalizedQuery);
   // 各搜索源保留服务端可见性规则；匿名用户不请求私人目录或批注，且缓存键不得跨身份共用。
   // Every source keeps its server-side visibility rules. Never query the private
   // catalog or annotations for anonymous visitors, or share their cache keys.
   const books = useInfiniteQuery({
-    queryKey: ["global-search-books", audience, query], enabled: enabled && canQueryPrivateLibrary,
+    queryKey: ["global-search-books", audience, query, locale], enabled: enabled && canQueryPrivateLibrary,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }): Promise<BookPage | DisplayBookPage> => {
       const input = { q: query, cursor: pageParam, limit: 24, signal };
@@ -53,13 +57,13 @@ export function SearchPage() {
     },
     getNextPageParam: page => page.nextCursor,
   });
-  const articleResults = useQuery({ queryKey: ["global-search-articles", audience], queryFn: () => articles.list(), enabled: enabled && showArticles });
-  const articleCollectionResults = useQuery({ queryKey: ["global-search-article-collections", audience, query], queryFn: ({ signal }) => articleCollections.list({ q: query, signal }), enabled: enabled && showArticleCollections });
-  const notes = useQuery({ queryKey: ["global-search-notes", audience, query], queryFn: () => api.listAnnotations(undefined, query), enabled: enabled && showNotes });
-  const articleNotes = useQuery({ queryKey: ["global-search-article-notes", audience], queryFn: () => articleNotesApi.list(), enabled: enabled && showArticleNotes });
-  const posts = useQuery({ queryKey: ["global-search-posts", audience], queryFn: () => readingPosts.list("ALL"), enabled: enabled && showPosts });
-  const lists = useQuery({ queryKey: ["global-search-booklists", audience, query], queryFn: ({ signal }) => api.listBooklists({ q: query, signal }), enabled: enabled && showBooklists });
-  const knowledge = useQuery({ queryKey: ["global-search-knowledge", audience], queryFn: ({ signal }) => api.listBookKnowledge(signal), enabled: enabled && showKnowledge });
+  const articleResults = useQuery({ queryKey: ["global-search-articles", audience, locale], queryFn: () => articles.list(), enabled: enabled && showArticles });
+  const articleCollectionResults = useQuery({ queryKey: ["global-search-article-collections", audience, query, locale], queryFn: ({ signal }) => articleCollections.list({ q: query, signal }), enabled: enabled && showArticleCollections });
+  const notes = useQuery({ queryKey: ["global-search-notes", audience, query, locale], queryFn: () => api.listAnnotations(undefined, query), enabled: enabled && showNotes });
+  const articleNotes = useQuery({ queryKey: ["global-search-article-notes", audience, locale], queryFn: () => articleNotesApi.list(), enabled: enabled && showArticleNotes });
+  const posts = useQuery({ queryKey: ["global-search-posts", audience, locale], queryFn: () => readingPosts.list("ALL"), enabled: enabled && showPosts });
+  const lists = useQuery({ queryKey: ["global-search-booklists", audience, query, locale], queryFn: ({ signal }) => api.listBooklists({ q: query, signal }), enabled: enabled && showBooklists });
+  const knowledge = useQuery({ queryKey: ["global-search-knowledge", audience, locale], queryFn: ({ signal }) => api.listBookKnowledge(signal), enabled: enabled && showKnowledge });
   const bookItems = books.data?.pages.flatMap<Book | DisplayBook>(page => page.items) ?? [];
   const articleItems = showArticles
     ? (articleResults.data ?? []).filter(article => matches([article.title, article.author, article.source_url, article.tags, article.excerpt]))
@@ -107,87 +111,89 @@ export function SearchPage() {
     && !listItems.length && !knowledgeItems.length;
   const sectionSx = { gap: `${tokens.spacing[4]}px`, mt: `${tokens.spacing[8]}px` };
   return <PageContainer>
-    <PageHeader title="搜索" />
-    {!query ? <Typography color="text.secondary">在顶部搜索框输入关键词，按回车开始搜索。</Typography> : <>
-      <Typography color="text.secondary">“{query}”的搜索结果</Typography>
-      {user && !canQueryPrivateLibrary && <Alert severity="info">当前账号没有搜索书籍的权限。</Alert>}
-      {loading && <Typography role="status" sx={{ mt: `${tokens.spacing[4]}px` }}>正在搜索…</Typography>}
-      {failed && <Alert severity="warning" action={<Button onClick={() => { queries.forEach(result => { if (result.isError) void result.refetch(); }); }}>重试</Button>}>部分内容暂时无法搜索，已显示可用结果。</Alert>}
-      {!loading && !failed && empty && <EmptyState title="未找到相关内容" />}
+    <PageHeader title={t("catalog.search.title")} />
+    {!query ? <Typography color="text.secondary">{t("catalog.search.emptyQueryHint")}</Typography> : <>
+      <Typography color="text.secondary">{t("catalog.search.resultsFor", { query })}</Typography>
+      {user && !canQueryPrivateLibrary && <Alert severity="info">{t("catalog.search.noBookPermission")}</Alert>}
+      {loading && <Typography role="status" sx={{ mt: `${tokens.spacing[4]}px` }}>{t("catalog.search.searching")}</Typography>}
+      {failed && <Alert severity="warning" action={<Button onClick={() => { queries.forEach(result => { if (result.isError) void result.refetch(); }); }}>{t("common.retry")}</Button>}>{t("catalog.search.partialError")}</Alert>}
+      {!loading && !failed && empty && <EmptyState title={t("catalog.search.emptyTitle")} />}
       {Boolean(bookItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">书籍</Typography>
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.books")}</Typography>
         <Box sx={bookGridSx}>{bookItems.map(book => <BookCardPresentation key={book.id} book={book} />)}</Box>
-        {books.hasNextPage && <Button disabled={books.isFetchingNextPage} onClick={() => void books.fetchNextPage()}>加载更多</Button>}
+        {books.hasNextPage && <Button disabled={books.isFetchingNextPage} onClick={() => void books.fetchNextPage()}>{t("catalog.search.loadMore")}</Button>}
       </Stack>}
       {Boolean(articleItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">文章</Typography>
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.articles")}</Typography>
         <Box sx={articleGridSx}>{articleItems.map(article => <BookCardPresentation
           key={article.id}
           variant="article"
           href={`/articles/${encodeURIComponent(article.id)}`}
-          book={{ id: article.id, title: article.title, author: article.author || "未知作者", coverUrl: article.cover_url || undefined }}
+          book={{ id: article.id, title: article.title, author: article.author || t("catalog.search.unknownAuthor"), coverUrl: article.cover_url || undefined }}
           description={article.excerpt}
-          status={article.visibility === "PUBLIC" ? "书库成员可见" : "私密文章"}
+          status={article.visibility === "PUBLIC" ? t("catalog.search.articleMembersOnly") : t("catalog.search.articlePrivate")}
         />)}</Box>
       </Stack>}
       {Boolean(articleCollectionItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">文章合集</Typography>
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.collections")}</Typography>
         {articleCollectionItems.map(collection => <SearchResultItem
           key={collection.id}
           title={collection.title}
-          subtitle={`${collection.articleCount} 篇文章${collection.ownerDisplayName ? ` · ${collection.ownerDisplayName}` : ""}`}
+          subtitle={collection.ownerDisplayName
+            ? t("catalog.search.collectionArticleCountWithOwner", { count: collection.articleCount, owner: collection.ownerDisplayName })
+            : t("catalog.search.collectionArticleCount", { count: collection.articleCount })}
           excerpt={collection.description}
           to={`/article-collections/${encodeURIComponent(collection.id)}`}
-          actionLabel="查看合集"
+          actionLabel={t("catalog.search.viewCollection")}
         />)}
       </Stack>}
       {Boolean(noteItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">书籍笔记</Typography>
-        {noteItems.length >= 500 && <Typography color="text.secondary">匹配内容较多，当前显示前 500 条；请使用更具体的关键词。</Typography>}
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.bookNotes")}</Typography>
+        {noteItems.length >= 500 && <Typography color="text.secondary">{t("catalog.search.notesTruncatedHint")}</Typography>}
         {noteItems.map(note => <SearchResultItem
           key={note.id}
-          title={note.bookTitle ?? "阅读笔记"}
+          title={note.bookTitle ?? t("catalog.search.notesFallbackTitle")}
           subtitle={note.quote}
           excerpt={note.note}
           to={note.locator ? `/reader/${note.bookId}?locator=${encodeURIComponent(note.locator)}` : `/annotations?bookId=${note.bookId}`}
-          actionLabel="查看笔记"
+          actionLabel={t("catalog.search.viewNotes")}
         />)}
       </Stack>}
       {Boolean(articleNoteItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">文章笔记</Typography>
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.articleNotes")}</Typography>
         {articleNoteItems.map(note => <SearchResultItem
           key={`${note.sourceId}:${note.id}`}
           title={note.sourceTitle}
           subtitle={note.quote}
           excerpt={note.note}
           to={noteSourceHref(note)}
-          actionLabel="查看笔记"
+          actionLabel={t("catalog.search.viewNotes")}
         />)}
       </Stack>}
       {Boolean(postItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">阅读随笔</Typography>
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.posts")}</Typography>
         {postItems.map(post => <SearchResultItem
           key={`${post.kind}:${post.id}`}
           title={post.title}
-          subtitle={`${postLabels[post.kind]} · ${post.sourceTitle}${post.authorName ? ` · ${post.authorName}` : ""}`}
+          subtitle={`${post.kind === "BOOK" ? t("catalog.search.postKindBook") : t("catalog.search.postKindArticle")} · ${post.sourceTitle}${post.authorName ? ` · ${post.authorName}` : ""}`}
           excerpt={post.excerpt}
           to={postHref(post)}
-          actionLabel="查看随笔"
+          actionLabel={t("catalog.search.viewPost")}
         />)}
       </Stack>}
       {Boolean(listItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">书单</Typography>
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.booklists")}</Typography>
         {listItems.map(list => <Button key={list.id} component={Link} to={`/booklists/${list.id}`} sx={{ alignSelf: "flex-start" }}>{list.title}</Button>)}
       </Stack>}
       {Boolean(knowledgeItems.length) && <Stack component="section" sx={sectionSx}>
-        <Typography component="h2" variant="h4">知识点</Typography>
+        <Typography component="h2" variant="h4">{t("catalog.search.sections.knowledge")}</Typography>
         {knowledgeItems.map(point => <SearchResultItem
           key={point.key}
           title={point.name}
-          subtitle={`${point.bookIds.size} 本相关书籍`}
+          subtitle={t("catalog.search.knowledgeRelatedBooks", { count: point.bookIds.size })}
           excerpt={point.quote}
           to={knowledgeHref(point.name)}
-          actionLabel="在知识图谱中查看"
+          actionLabel={t("catalog.search.viewInKnowledgeGraph")}
         />)}
       </Stack>}
     </>}

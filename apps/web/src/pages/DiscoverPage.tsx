@@ -12,15 +12,19 @@ import { PageContainer, PageHeader } from "../components/PageHeader";
 import { articleCollections } from "../features/article-collections/api";
 import { ArticleCollectionFormDialog } from "../features/article-collections/ArticleCollectionFormDialog";
 import { tokens } from "../theme/tokens";
+import { useI18n } from "../i18n/I18nContext";
+import { Tabs } from "@/ui/antd";
 import { Button } from "@/ui/buttons";
 import { Alert, CircularProgress } from "@/ui/feedback";
-import { Box, Snackbar, Stack, Typography } from "@/ui/primitives";
-import { EMPTY_BOOKLISTS_TITLE } from "../ui/empty-state-copy";
+import { Snackbar, Stack, Typography } from "@/ui/primitives";
+import { useEmptyStateCopy } from "../ui/empty-state-copy";
 import { RequestErrorPage } from "./HttpErrorPage";
 
 type DiscoverTab = "all" | "booklists" | "collections";
 
 export function DiscoverPage() {
+  const { t, locale } = useI18n();
+  const emptyCopy = useEmptyStateCopy();
   const { user, ready } = useAuth();
   const { can, canVisit } = usePermissions();
   const location = useLocation();
@@ -45,9 +49,9 @@ export function DiscoverPage() {
         : "all";
 
   const tabs: Array<{ key: DiscoverTab; label: string }> = [
-    { key: "all", label: "全部" },
-    ...(canViewBooklists ? [{ key: "booklists" as const, label: "书单" }] : []),
-    ...(canViewCollections ? [{ key: "collections" as const, label: "文章合集" }] : []),
+    { key: "all", label: t("catalog.discover.tabs.all") },
+    ...(canViewBooklists ? [{ key: "booklists" as const, label: t("catalog.discover.tabs.booklists") }] : []),
+    ...(canViewCollections ? [{ key: "collections" as const, label: t("catalog.discover.tabs.collections") }] : []),
   ];
 
   const selectTab = (nextTab: DiscoverTab) => {
@@ -64,13 +68,13 @@ export function DiscoverPage() {
 
   const audienceKey = user?.id ?? "anonymous";
   const booklistsQuery = useQuery({
-    queryKey: ["booklists", audienceKey, ""],
+    queryKey: ["booklists", audienceKey, "", locale],
     queryFn: ({ signal }) => api.listBooklists({ signal }),
     enabled: ready && canViewBooklists,
   });
 
   const collectionsQuery = useQuery({
-    queryKey: ["article-collections", user?.id],
+    queryKey: ["article-collections", user?.id, locale],
     queryFn: ({ signal }) => articleCollections.list({ signal }),
     enabled: ready && canViewCollections,
   });
@@ -127,7 +131,7 @@ export function DiscoverPage() {
     <Stack direction="row" sx={{ gap: 1, flexWrap: "nowrap", alignItems: "center" }}>
       {canCreateBooklist ? (
         <Button variant="contained" size="small" sx={{ whiteSpace: "nowrap" }} onClick={() => setCreateBooklistOpen(true)}>
-          新建书单
+          {t("catalog.discover.createBooklist")}
         </Button>
       ) : null}
       {canCreateCollection ? (
@@ -137,7 +141,7 @@ export function DiscoverPage() {
           sx={{ whiteSpace: "nowrap" }}
           onClick={() => setCreateCollectionOpen(true)}
         >
-          新建合集
+          {t("catalog.discover.createCollection")}
         </Button>
       ) : null}
     </Stack>
@@ -145,69 +149,58 @@ export function DiscoverPage() {
 
   return (
     <PageContainer>
-      <PageHeader eyebrow="DISCOVER" title="发现" action={headerAction} />
+      <PageHeader title={t("catalog.discover.title")} action={headerAction} />
 
-      <Box role="tablist" aria-label="发现内容筛选" className="bk-discover-tabs">
-        {tabs.map((tab) => {
-          const selected = activeTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              className={`bk-discover-tab${selected ? " bk-discover-tab--active" : ""}`}
-              onClick={() => selectTab(tab.key)}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </Box>
+      <Tabs
+        activeKey={activeTab}
+        onChange={(nextKey) => selectTab(nextKey as DiscoverTab)}
+        aria-label={t("catalog.discover.tabsAriaLabel")}
+        items={tabs.map((tab) => ({ key: tab.key, label: tab.label }))}
+      />
 
       <Stack sx={{ gap: { xs: "28px", md: `${tokens.spacing[16]}px` } }}>
         {showBooklists ? (
           booklistsQuery.isPending ? (
-            <Stack role="status" aria-label="正在加载书单" sx={{ alignItems: "center", py: `${tokens.spacing[12]}px` }}>
+            <Stack role="status" aria-label={t("catalog.discover.loadingBooklistsAriaLabel")} sx={{ alignItems: "center", py: `${tokens.spacing[12]}px` }}>
               <CircularProgress />
-              <Typography color="text.secondary" sx={{ mt: 2 }}>正在展开书单…</Typography>
+              <Typography color="text.secondary" sx={{ mt: 2 }}>{t("catalog.discover.loadingBooklistsText")}</Typography>
             </Stack>
           ) : booklistsQuery.isError ? (
-            <Alert severity="error" action={<Button color="inherit" onClick={() => void booklistsQuery.refetch()}>重试</Button>}>
-              书单暂时无法读取。
+            <Alert severity="error" action={<Button color="inherit" onClick={() => void booklistsQuery.refetch()}>{t("common.retry")}</Button>}>
+              {t("catalog.discover.booklistsLoadError")}
             </Alert>
           ) : (
             <Stack sx={{ gap: { xs: "28px", md: `${tokens.spacing[16]}px` } }}>
-              {user ? <BooklistSection title="我的书单" items={mineBooklists} emptyTitle={EMPTY_BOOKLISTS_TITLE} /> : null}
-              {user ? <BooklistSection title="家庭共享" items={familyBooklists} emptyTitle="暂无家庭共享书单" /> : null}
-              <BooklistSection title="公开书单" items={publicBooklists} emptyTitle="暂无公开书单" />
+              {user ? <BooklistSection title={t("catalog.discover.myBooklists")} items={mineBooklists} emptyTitle={emptyCopy.booklists} /> : null}
+              {user ? <BooklistSection title={t("catalog.discover.familyBooklists")} items={familyBooklists} emptyTitle={t("catalog.discover.familyBooklistsEmpty")} /> : null}
+              <BooklistSection title={t("catalog.discover.publicBooklists")} items={publicBooklists} emptyTitle={t("catalog.discover.publicBooklistsEmpty")} />
             </Stack>
           )
         ) : null}
 
         {showCollections ? (
           collectionsQuery.isPending ? (
-            <Stack role="status" aria-label="正在加载合集" sx={{ alignItems: "center", py: `${tokens.spacing[12]}px` }}>
+            <Stack role="status" aria-label={t("catalog.discover.loadingCollectionsAriaLabel")} sx={{ alignItems: "center", py: `${tokens.spacing[12]}px` }}>
               <CircularProgress />
             </Stack>
           ) : collectionsQuery.isError ? (
-            <Alert severity="error" action={<Button color="inherit" onClick={() => void collectionsQuery.refetch()}>重试</Button>}>
-              暂时无法加载合集。
+            <Alert severity="error" action={<Button color="inherit" onClick={() => void collectionsQuery.refetch()}>{t("common.retry")}</Button>}>
+              {t("catalog.discover.collectionsLoadError")}
             </Alert>
           ) : (
             <Stack sx={{ gap: { xs: "24px", md: `${tokens.spacing[10]}px` } }}>
-              <CatalogSection title="我的私密合集">
+              <CatalogSection title={t("catalog.discover.myPrivateCollections")}>
                 {mineCollections.length ? (
                   <ArticleCollectionGrid items={mineCollections} returnTo={returnTo} />
                 ) : (
-                  <BookCatalogEmptyState title="还没有私密合集" />
+                  <BookCatalogEmptyState title={t("catalog.discover.myPrivateCollectionsEmpty")} />
                 )}
               </CatalogSection>
-              <CatalogSection title="成员共享合集">
+              <CatalogSection title={t("catalog.discover.sharedCollections")}>
                 {sharedCollections.length ? (
                   <ArticleCollectionGrid items={sharedCollections} returnTo={returnTo} />
                 ) : (
-                  <BookCatalogEmptyState title="还没有共享合集" />
+                  <BookCatalogEmptyState title={t("catalog.discover.sharedCollectionsEmpty")} />
                 )}
               </CatalogSection>
             </Stack>

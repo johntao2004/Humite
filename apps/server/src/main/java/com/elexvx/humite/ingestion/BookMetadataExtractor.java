@@ -1,6 +1,7 @@
 package com.elexvx.humite.ingestion;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.filemanagement.FileInspector;
 import java.awt.Color;
 import java.awt.Font;
@@ -24,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 import org.apache.pdfbox.Loader;
@@ -31,6 +33,8 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.xmpbox.xml.DomXmpParser;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -43,6 +47,20 @@ public class BookMetadataExtractor {
     private static final int MAX_COVER_BYTES = 25 * 1024 * 1024;
     private final com.elexvx.humite.filemanagement.infrastructure.BookBibliographyReader bibliography = new com.elexvx.humite.filemanagement.infrastructure.BookBibliographyReader();
     private static final long MAX_TEXT_BYTES = 100L * 1024 * 1024;
+    private final HumiteMessages messages;
+
+    public BookMetadataExtractor() {
+        this((HumiteMessages) null);
+    }
+
+    @Autowired
+    public BookMetadataExtractor(ObjectProvider<HumiteMessages> messagesProvider) {
+        this(messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    private BookMetadataExtractor(HumiteMessages messages) {
+        this.messages = messages == null ? HumiteMessages.defaultInstance() : messages;
+    }
 
     public ExtractedBook extract(Path file, BookFormat format, Path root, String cacheKey) throws IOException {
         return extract(file, format, root, cacheKey, filenameTitle(file));
@@ -66,7 +84,8 @@ public class BookMetadataExtractor {
             String opfPath = packagePath(zip);
             ZipEntry opfEntry = opfPath == null || opfPath.isBlank() ? null : zip.getEntry(opfPath);
             if (opfEntry == null || opfEntry.isDirectory()) {
-                throw new IOException("EPUB 缺少 OPF 文件");
+                throw new FileInspector.LocalizedIoException("error.extractor.epub_missing_opf",
+                        messages.get("error.extractor.epub_missing_opf"));
             }
             Document document = parseLimited(zip.getInputStream(opfEntry));
             Element metadata = (Element) document.getElementsByTagNameNS("*", "metadata").item(0);
@@ -87,10 +106,14 @@ public class BookMetadataExtractor {
                     language, publisher, published, isbn, series, seriesIndex, tags, cover, null, countEpubWords(zip), subjectCodes,
                     firstNonBlank(metaContent(metadata, "humite:authorBiography"), metaContent(metadata, "silvae:authorBiography")),
                     firstNonBlank(firstNonBlank(metaContent(metadata, "humite:tableOfContents"), metaContent(metadata, "silvae:tableOfContents")), bibliography.epubContents(zip, document, opfPath)));
+        } catch (ZipException exception) {
+            throw new FileInspector.LocalizedIoException("error.upload.invalid_epub_archive",
+                    messages.get("error.upload.invalid_epub_archive"), exception);
         } catch (IOException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new IOException("EPUB 元数据提取失败", exception);
+            throw new FileInspector.LocalizedIoException("error.extractor.epub_failed",
+                    messages.get("error.extractor.epub_failed"), exception);
         }
     }
 
@@ -322,7 +345,7 @@ public class BookMetadataExtractor {
     }
 
     private void drawWrapped(Graphics2D graphics, String value, int x, int y, int width, int lineHeight, int maxLines) {
-        String text = value == null ? "未命名藏书" : value;
+        String text = value == null ? messages.get("ingestion.book.untitled") : value;
         StringBuilder line = new StringBuilder();
         int lineNumber = 0;
         for (int offset = 0; offset < text.length() && lineNumber < maxLines;) {
@@ -341,10 +364,16 @@ public class BookMetadataExtractor {
 
     private String packagePath(ZipFile zip) throws Exception {
         var entry = zip.getEntry("META-INF/container.xml");
-        if (entry == null) throw new IOException("EPUB 缺少 container.xml");
+        if (entry == null) {
+            throw new FileInspector.LocalizedIoException("error.extractor.epub_missing_container",
+                    messages.get("error.extractor.epub_missing_container"));
+        }
         Document container = parseLimited(zip.getInputStream(entry));
         var nodes = container.getElementsByTagNameNS("*", "rootfile");
-        if (nodes.getLength() == 0) throw new IOException("EPUB 缺少 OPF 声明");
+        if (nodes.getLength() == 0) {
+            throw new FileInspector.LocalizedIoException("error.extractor.epub_missing_opf_ref",
+                    messages.get("error.extractor.epub_missing_opf_ref"));
+        }
         return ((Element) nodes.item(0)).getAttribute("full-path");
     }
 
@@ -376,7 +405,10 @@ public class BookMetadataExtractor {
         Files.createDirectories(target.getParent());
         try (InputStream input = zip.getInputStream(entry)) {
             byte[] bytes = input.readNBytes(MAX_COVER_BYTES + 1);
-            if (bytes.length > MAX_COVER_BYTES) throw new IOException("EPUB 封面超过安全限制");
+            if (bytes.length > MAX_COVER_BYTES) {
+                throw new FileInspector.LocalizedIoException("error.extractor.epub_cover_too_large",
+                        messages.get("error.extractor.epub_cover_too_large"));
+            }
             Files.write(target, bytes);
         }
         return relative(root, target);
@@ -393,7 +425,10 @@ public class BookMetadataExtractor {
     private Document parseLimited(InputStream input) throws Exception {
         try (input) {
             byte[] bytes = input.readNBytes(MAX_XML_BYTES + 1);
-            if (bytes.length > MAX_XML_BYTES) throw new IOException("XML 元数据超过安全限制");
+            if (bytes.length > MAX_XML_BYTES) {
+                throw new FileInspector.LocalizedIoException("error.extractor.xml_too_large",
+                        messages.get("error.extractor.xml_too_large"));
+            }
             return FileInspector.secureXmlFactory().newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
         }
     }

@@ -10,29 +10,32 @@ import { BookCardPresentation } from "../../components/BookCardPresentation";
 import { articleGridSx } from "../../components/bookGrid";
 import { PageBackAction, PageContainer, PageHeader } from "../../components/PageHeader";
 import { tokens } from "../../theme/tokens";
-import { Skeleton } from "../../ui/antd";
+import { Form, Input, Select, Skeleton } from "../../ui/antd";
 import { Button } from "../../ui/buttons";
 import { Alert, Chip } from "../../ui/feedback";
-import { Select, TextField } from "../../ui/forms";
 import { Drawer } from "../../ui/overlays";
-import { Box, MenuItem, Stack, Typography } from "../../ui/primitives";
+import { Box, Stack, Typography } from "../../ui/primitives";
 import { articles } from "../content/api";
 import { reviewMarkdownToHtml } from "../reviews/markdown";
 import { MarkdownEditor } from "../content/MarkdownEditor";
-import { postHref, postLabels, postSections, readingPosts, type PostDraft, type PostFilter, type PostKind, type ReadingPost } from "./posts-api";
+import { getPostLabels, postHref, postSections, readingPosts, type PostDraft, type PostFilter, type PostKind, type ReadingPost } from "./posts-api";
+import { formatDate, toLocaleLower } from "../../i18n/format";
+import { useI18n } from "../../i18n/I18nContext";
+import type { AppLocale } from "../../i18n/types";
 import "../content/content.css";
 import "./notes.css";
 
 const proseClass = "bk-content-prose bk-markdown-prose bk-article-markdown-preview";
-const date = (value: string) => new Date(value).toLocaleDateString("zh-CN");
-function plainExcerpt(markdown: string) {
-  return new DOMParser().parseFromString(reviewMarkdownToHtml(markdown), "text/html").body.textContent?.replace(/\s+/gu, " ").trim() ?? "";
+const UNAVAILABLE_SOURCE_TITLES = new Set(["原文不可用", "Source unavailable"]);
+function plainExcerpt(markdown: string, locale: AppLocale) {
+  return new DOMParser().parseFromString(reviewMarkdownToHtml(markdown, locale), "text/html").body.textContent?.replace(/\s+/gu, " ").trim() ?? "";
 }
 
 export function usePostCollection(kind: PostFilter, enabled = true) {
   const { user } = useAuth();
+  const { locale } = useI18n();
   return useInfiniteQuery({
-    queryKey: ["reading-posts", user?.id, kind],
+    queryKey: ["reading-posts", user?.id, kind, locale],
     queryFn: ({ pageParam }) => readingPosts.list(kind, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: page => page.nextCursor ?? undefined,
@@ -41,46 +44,52 @@ export function usePostCollection(kind: PostFilter, enabled = true) {
 }
 
 export function PostCard({ post }: { post: ReadingPost }) {
+  const { locale, t } = useI18n();
+  const labels = getPostLabels(locale);
   const { user } = useAuth();
-  const book = useQuery({ queryKey: ["book", post.sourceId, user?.id], queryFn: () => api.getBook(post.sourceId), enabled: post.kind === "BOOK" && post.sourceTitle !== "原文不可用", retry: false });
+  const sourceUnavailable = UNAVAILABLE_SOURCE_TITLES.has(post.sourceTitle) || post.sourceTitle === t("notes.posts.sourceUnavailable");
+  const book = useQuery({ queryKey: ["book", post.sourceId, user?.id, locale], queryFn: () => api.getBook(post.sourceId), enabled: post.kind === "BOOK" && !sourceUnavailable, retry: false });
   const articleList = useQuery({ queryKey: ["post-source-articles", user?.id], queryFn: articles.list, enabled: post.kind === "ARTICLE" });
   const coverUrl = post.kind === "BOOK" ? book.data?.coverUrl : articleList.data?.find(article => article.id === post.sourceId)?.cover_url;
-  return <BookCardPresentation variant="article" href={postHref(post)} book={{ id: post.id, title: post.title, author: `${postLabels[post.kind]} · ${post.sourceTitle}`, coverUrl: coverUrl || undefined }} description={plainExcerpt(post.excerpt)} />;
+  return <BookCardPresentation variant="article" href={postHref(post)} book={{ id: post.id, title: post.title, author: `${labels[post.kind]} · ${post.sourceTitle}`, coverUrl: coverUrl || undefined }} description={plainExcerpt(post.excerpt, locale)} />;
 }
 
 export function ReadingPosts({ kind }: { kind: PostFilter }) {
+  const { t } = useI18n();
   const query = usePostCollection(kind);
   const posts = query.data?.pages.flatMap(page => page.items) ?? [];
   return <>
-    {query.isPending ? <Skeleton active /> : query.isError ? <Stack spacing={2} sx={{ alignItems: "flex-start" }}><Alert severity="error">无法加载随笔</Alert><Button onClick={() => void query.refetch()}>重试</Button></Stack>
-      : posts.length === 0 ? <BookCatalogEmptyState title="暂无随笔" />
-        : <Box component="section" aria-label="随笔列表" sx={articleGridSx}>{posts.map(post => <PostCard key={`${post.kind}:${post.id}`} post={post} />)}</Box>}
-    {query.hasNextPage && <Button sx={{ mt: `${tokens.spacing[6]}px` }} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>加载更多</Button>}
+    {query.isPending ? <Skeleton active /> : query.isError ? <Stack spacing={2} sx={{ alignItems: "flex-start" }}><Alert severity="error">{t("notes.posts.loadError")}</Alert><Button onClick={() => void query.refetch()}>{t("common.retry")}</Button></Stack>
+      : posts.length === 0 ? <BookCatalogEmptyState title={t("notes.posts.empty")} />
+        : <Box component="section" aria-label={t("notes.posts.listAriaLabel")} sx={articleGridSx}>{posts.map(post => <PostCard key={`${post.kind}:${post.id}`} post={post} />)}</Box>}
+    {query.hasNextPage && <Button sx={{ mt: `${tokens.spacing[6]}px` }} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{t("notes.posts.loadMore")}</Button>}
   </>;
 }
 
 export function ReadingPostPage() {
+  const { locale, t } = useI18n();
+  const labels = getPostLabels(locale);
   const { can } = usePermissions();
   const { user } = useAuth();
   const { kind: routeKind, postId = "" } = useParams();
   const kind: PostKind = routeKind === "article" ? "ARTICLE" : "BOOK";
   const validKind = routeKind === "article" || routeKind === "book";
-  const query = useQuery({ queryKey: ["reading-post", user?.id, kind, postId], queryFn: () => readingPosts.get(kind, postId), enabled: Boolean(user) && validKind });
+  const query = useQuery({ queryKey: ["reading-post", user?.id, kind, postId, locale], queryFn: () => readingPosts.get(kind, postId), enabled: Boolean(user) && validKind });
   const [editing, setEditing] = useState(false);
-  const html = useMemo(() => reviewMarkdownToHtml(query.data?.markdown ?? ""), [query.data?.markdown]);
+  const html = useMemo(() => reviewMarkdownToHtml(query.data?.markdown ?? "", locale), [locale, query.data?.markdown]);
   const post = query.data;
   const failed = !validKind || query.isError || (!query.isPending && !post);
   const returnTo = failed ? "/annotations" : `/annotations/${postSections[kind]}?view=posts`;
   return <PageContainer>
-    {(!validKind || query.isPending || query.isError || !post) && <PageBackAction to={returnTo}>返回阅读笔记</PageBackAction>}
-    {!validKind ? <Alert severity="error">未找到随笔</Alert> : query.isPending ? <Skeleton active /> : query.isError || !post ? <Stack spacing={2} sx={{ alignItems: "flex-start" }}><PageHeader title="无法读取随笔" /></Stack> : <>
-      <PageHeader back={<PageBackAction inline to={returnTo}>返回阅读笔记</PageBackAction>} title={post.title} action={post.userId === user?.id && can("notes.edit") ? <Button variant="contained" onClick={() => setEditing(true)}>编辑</Button> : undefined} />
+    {(!validKind || query.isPending || query.isError || !post) && <PageBackAction to={returnTo}>{t("notes.posts.backToReadingNotes")}</PageBackAction>}
+    {!validKind ? <Alert severity="error">{t("notes.posts.notFound")}</Alert> : query.isPending ? <Skeleton active /> : query.isError || !post ? <Stack spacing={2} sx={{ alignItems: "flex-start" }}><PageHeader title={t("notes.posts.cannotRead")} /></Stack> : <>
+      <PageHeader back={<PageBackAction inline to={returnTo}>{t("notes.posts.backToReadingNotes")}</PageBackAction>} title={post.title} action={post.userId === user?.id && can("notes.edit") ? <Button variant="contained" onClick={() => setEditing(true)}>{t("notes.posts.editButton")}</Button> : undefined} />
       <Stack direction="row" sx={{ flexWrap: "wrap", alignItems: "center", gap: `${tokens.spacing[3]}px`, mb: `${tokens.spacing[6]}px` }}>
-        <Chip label={postLabels[kind]} size="small" variant="outlined" />
+        <Chip label={labels[kind]} size="small" variant="outlined" />
         <Button component={Link} to={kind === "BOOK" ? `/library/books/${post.sourceId}` : `/articles/${post.sourceId}`}>{post.sourceTitle}</Button>
-        <Typography color="text.secondary" variant="body2">{post.authorName} · {date(post.updatedAt)} · {post.visibility === "PRIVATE" ? "仅自己可见" : "书库成员可见"}</Typography>
+        <Typography color="text.secondary" variant="body2">{post.authorName} · {formatDate(post.updatedAt, locale)} · {post.visibility === "PRIVATE" ? t("notes.posts.visibilityPrivate") : t("notes.posts.visibilityLibrary")}</Typography>
       </Stack>
-      <Box component="article" aria-label="随笔正文" className={proseClass} sx={{ maxWidth: `${tokens.layout.readingMax}px`, minWidth: 0, mx: "auto" }} dangerouslySetInnerHTML={{ __html: html }} />
+      <Box component="article" aria-label={t("notes.posts.bodyAriaLabel")} className={proseClass} sx={{ maxWidth: `${tokens.layout.readingMax}px`, minWidth: 0, mx: "auto" }} dangerouslySetInnerHTML={{ __html: html }} />
       {editing && <PostEditor key={`${kind}:${post.id}`} saved={post} initialKind={kind} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
     </>}
   </PageContainer>;
@@ -90,6 +99,8 @@ export function PostEditor({ saved, initialKind, initialSourceId, sourceTitle, a
   saved?: ReadingPost; initialKind: PostKind; initialSourceId?: string; sourceTitle?: string; allowKindChange?: boolean; onClose: () => void; onSaved: (post: ReadingPost) => void;
   persist?: (draft: PostDraft) => Promise<ReadingPost>;
 }) {
+  const { locale, t } = useI18n();
+  const labels = getPostLabels(locale);
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const formId = useId();
@@ -101,51 +112,109 @@ export function PostEditor({ saved, initialKind, initialSourceId, sourceTitle, a
   const [search, setSearch] = useState("");
   const sourceSearch = useDeferredValue(search.trim());
   const fixedSource = Boolean(initialSourceId);
-  const selectedBook = useQuery({ queryKey: ["book", initialSourceId, user?.id], queryFn: () => api.getBook(initialSourceId!), enabled: fixedSource && !sourceTitle && initialKind === "BOOK" });
+  const selectedBook = useQuery({ queryKey: ["book", initialSourceId, user?.id, locale], queryFn: () => api.getBook(initialSourceId!), enabled: fixedSource && !sourceTitle && initialKind === "BOOK" });
   const selectedArticle = useQuery({ queryKey: ["post-source-article", initialSourceId, user?.id], queryFn: () => articles.get(initialSourceId!), enabled: fixedSource && !sourceTitle && initialKind === "ARTICLE" });
-  const sourceBooks = useQuery({ queryKey: ["post-source-books", user?.id, sourceSearch], queryFn: () => api.listBooks({ q: sourceSearch || undefined, limit: 30 }), enabled: !saved && !fixedSource && draft.kind === "BOOK" });
+  const sourceBooks = useQuery({ queryKey: ["post-source-books", user?.id, sourceSearch, locale], queryFn: () => api.listBooks({ q: sourceSearch || undefined, limit: 30 }), enabled: !saved && !fixedSource && draft.kind === "BOOK" });
   const sourceArticles = useQuery({ queryKey: ["post-source-articles", user?.id], queryFn: articles.list, enabled: !saved && !fixedSource && draft.kind === "ARTICLE" });
-  const sources = draft.kind === "BOOK" ? (sourceBooks.data?.items ?? []) : (sourceArticles.data ?? []).filter(article => `${article.title} ${article.author}`.toLocaleLowerCase().includes(sourceSearch.toLocaleLowerCase()));
+  const normalizedSearch = toLocaleLower(sourceSearch, locale);
+  const sources = draft.kind === "BOOK" ? (sourceBooks.data?.items ?? []) : (sourceArticles.data ?? []).filter(article => toLocaleLower(`${article.title} ${article.author}`, locale).includes(normalizedSearch));
   const sourceLoading = draft.kind === "BOOK" ? sourceBooks.isPending : sourceArticles.isPending;
   const sourceFailed = draft.kind === "BOOK" ? sourceBooks.isError : sourceArticles.isError;
   const change = (patch: Partial<PostDraft>) => setDraft(current => ({ ...current, ...patch }));
   const save = async () => {
     if (busy) return;
-    if (!draft.sourceId || !draft.title.trim() || !draft.markdown.trim()) { setFullscreen(false); setError("请选择一本书或一篇文章，并填写随笔标题和正文。"); return; }
+    if (!draft.sourceId || !draft.title.trim() || !draft.markdown.trim()) { setFullscreen(false); setError(t("notes.posts.editor.validationRequired")); return; }
+    const requestLocale = locale;
     setBusy(true); setError("");
     try {
       const post = persist ? await persist(draft) : saved ? await readingPosts.update(saved, draft) : await readingPosts.create(draft);
-      queryClient.setQueryData(["reading-post", user?.id, post.kind, post.id], post);
+      queryClient.setQueryData(["reading-post", user?.id, post.kind, post.id, requestLocale], post);
+      void queryClient.invalidateQueries({ queryKey: ["reading-post", user?.id, post.kind, post.id] });
       void queryClient.invalidateQueries({ queryKey: ["reading-posts", user?.id] });
       void queryClient.invalidateQueries({ queryKey: ["book-reviews", user?.id] });
       onSaved(post);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "随笔保存失败。"); }
+    } catch (failure) { setError(failure instanceof Error && failure.message.trim() ? failure.message : t("notes.posts.editor.saveFailed")); }
     finally { setBusy(false); }
   };
-  return <Drawer anchor="right" open title={saved ? "编辑随笔" : "写随笔"} closeLabel="关闭随笔编辑" destroyOnHidden onClose={() => !busy && onClose()}
+  return <Drawer anchor="right" open title={saved ? t("notes.posts.editor.editTitle") : t("notes.posts.editor.createTitle")} closeLabel={t("notes.posts.editor.closeLabel")} destroyOnHidden onClose={() => !busy && onClose()}
     className={`bk-post-editor${fullscreen ? " bk-post-editor-fullscreen" : ""}`}
     slotProps={{ paper: { sx: { width: fullscreen ? "100vw" : `min(100vw, ${tokens.layout.touchTarget * 16}px)` } } }}
-    footer={<Stack direction="row" sx={{ justifyContent: "flex-end", flexWrap: "wrap", gap: `${tokens.spacing[3]}px` }}><Button aria-pressed={fullscreen} onClick={() => setFullscreen(value => !value)}>{fullscreen ? "退出全屏" : "全屏"}</Button><Button variant="contained" type="submit" form={formId} loading={busy} aria-label="保存随笔">保存</Button></Stack>}>
-    <Box component="form" id={formId} noValidate onSubmit={(event: React.FormEvent) => { event.preventDefault(); void save(); }} sx={{ py: `${tokens.spacing[4]}px`, px: "var(--bk-drawer-gutter)", display: "flex", flexDirection: "column", gap: `${tokens.spacing[5]}px`, minWidth: 0, width: "100%", maxWidth: fullscreen ? `${tokens.layout.readingMax}px` : "none", mx: "auto", flex: 1 }}>
+    footer={<Stack direction="row" sx={{ justifyContent: "flex-end", flexWrap: "wrap", gap: `${tokens.spacing[3]}px` }}><Button aria-pressed={fullscreen} onClick={() => setFullscreen(value => !value)}>{fullscreen ? t("notes.posts.editor.exitFullscreen") : t("notes.posts.editor.fullscreen")}</Button><Button variant="contained" type="submit" form={formId} loading={busy} aria-label={t("notes.posts.editor.saveAriaLabel")}>{t("common.save")}</Button></Stack>}>
+    <Form
+      id={formId}
+      layout="vertical"
+      noValidate
+      onFinish={() => void save()}
+      style={{
+        paddingBlock: tokens.spacing[4],
+        paddingInline: "var(--bk-drawer-gutter)",
+        display: "flex",
+        flexDirection: "column",
+        gap: tokens.spacing[5],
+        minWidth: 0,
+        width: "100%",
+        maxWidth: fullscreen ? `${tokens.layout.readingMax}px` : "none",
+        marginInline: "auto",
+        flex: 1,
+      }}
+    >
       {error && <Alert severity="error">{error}</Alert>}
-      {fullscreen && <Typography color="text.secondary">{draft.title || "未命名随笔"} · {postLabels[draft.kind]}</Typography>}
-      <Box hidden={fullscreen} sx={{ display: fullscreen ? "none" : "grid", gap: `${tokens.spacing[5]}px` }}>
-      {saved || fixedSource ? <Typography color="text.secondary">来源：{postLabels[draft.kind]} · {saved?.sourceTitle || sourceTitle || selectedBook.data?.title || selectedArticle.data?.title || "正在加载"}</Typography> : <>
-        {allowKindChange && <Stack spacing={1}><Typography component="label">来源</Typography><Select label="来源" aria-label="来源" value={draft.kind} disabled={busy} onChange={event => { change({ kind: event.target.value as PostKind, sourceId: "" }); setSearch(""); }}><MenuItem value="BOOK">书籍</MenuItem><MenuItem value="ARTICLE">文章</MenuItem></Select></Stack>}
-        <TextField fullWidth label="搜索书名或文章标题" value={search} disabled={busy} onChange={event => { setSearch(event.target.value); change({ sourceId: "" }); }} />
-        <Stack spacing={1}><Typography component="label">关联{postLabels[draft.kind]}</Typography><Select label={`关联${postLabels[draft.kind]}`} aria-label={`关联${postLabels[draft.kind]}`} value={draft.sourceId} disabled={busy || sourceLoading || sourceFailed} onChange={event => change({ sourceId: event.target.value })}>
-          <MenuItem value="" disabled>请选择</MenuItem>{sources.map(source => <MenuItem key={source.id} value={source.id}>{source.title}</MenuItem>)}
-        </Select>
-          {sourceLoading && <Typography role="status" color="text.secondary">正在查找书籍和文章</Typography>}
-          {sourceFailed && <Alert severity="error">暂时无法搜索书籍或文章<Button onClick={() => void (draft.kind === "BOOK" ? sourceBooks.refetch() : sourceArticles.refetch())}>重试</Button></Alert>}
-          {!sourceLoading && !sourceFailed && sources.length === 0 && <Typography color="text.secondary">没有找到匹配的书籍或文章</Typography>}
-        </Stack>
+      {fullscreen && <Typography color="text.secondary">{draft.title || t("notes.posts.editor.untitled")} · {labels[draft.kind]}</Typography>}
+      <Box hidden={fullscreen} sx={{ display: fullscreen ? "none" : "grid", gap: `${tokens.spacing[2]}px` }}>
+      {saved || fixedSource ? <Typography color="text.secondary">{t("notes.posts.editor.sourceSummary", { kind: labels[draft.kind], title: saved?.sourceTitle || sourceTitle || selectedBook.data?.title || selectedArticle.data?.title || t("notes.posts.editor.loadingSource") })}</Typography> : <>
+        {allowKindChange && (
+          <Form.Item label={t("notes.posts.editor.sourceLabel")}>
+            <Select
+              aria-label={t("notes.posts.editor.sourceLabel")}
+              value={draft.kind}
+              disabled={busy}
+              onChange={(value) => { change({ kind: value as PostKind, sourceId: "" }); setSearch(""); }}
+              options={[
+                { value: "BOOK", label: t("notes.common.book") },
+                { value: "ARTICLE", label: t("notes.common.article") },
+              ]}
+            />
+          </Form.Item>
+        )}
+        <Form.Item label={t("notes.posts.editor.searchPlaceholder")} htmlFor={`${formId}-search`}>
+          <Input id={`${formId}-search`} value={search} disabled={busy} onChange={(event) => { setSearch(event.target.value); change({ sourceId: "" }); }} />
+        </Form.Item>
+        <Form.Item label={t("notes.posts.editor.relatedTarget", { kind: labels[draft.kind] })} htmlFor={`${formId}-source`}>
+          <Select
+            id={`${formId}-source`}
+            aria-label={t("notes.posts.editor.relatedTarget", { kind: labels[draft.kind] })}
+            value={draft.sourceId}
+            disabled={busy || sourceLoading || sourceFailed}
+            onChange={(value) => change({ sourceId: value })}
+            options={[
+              { value: "", label: t("notes.posts.editor.selectPlaceholder"), disabled: true },
+              ...sources.map((source) => ({ value: source.id, label: source.title })),
+            ]}
+          />
+          {sourceLoading && <Typography role="status" color="text.secondary">{t("notes.posts.editor.searchingSources")}</Typography>}
+          {sourceFailed && <Alert severity="error">{t("notes.posts.editor.searchSourcesError")}<Button onClick={() => void (draft.kind === "BOOK" ? sourceBooks.refetch() : sourceArticles.refetch())}>{t("common.retry")}</Button></Alert>}
+          {!sourceLoading && !sourceFailed && sources.length === 0 && <Typography color="text.secondary">{t("notes.posts.editor.noMatchingSources")}</Typography>}
+        </Form.Item>
       </>}
-      <TextField label="标题" fullWidth required disabled={busy} value={draft.title} slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => change({ title: event.target.value })} />
-      <Stack spacing={1}><Typography component="label">可见范围</Typography><Select label="可见范围" aria-label="可见范围" value={draft.visibility} disabled={busy} onChange={event => change({ visibility: event.target.value })}><MenuItem value="PRIVATE">仅自己可见</MenuItem><MenuItem value="LIBRARY">书库成员可见</MenuItem></Select></Stack>
+      <Form.Item label={t("notes.posts.editor.titleLabel")} htmlFor={`${formId}-title`} required>
+        <Input id={`${formId}-title`} disabled={busy} value={draft.title} maxLength={200} onChange={(event) => change({ title: event.target.value })} />
+      </Form.Item>
+      <Form.Item label={t("notes.posts.editor.visibilityLabel")} htmlFor={`${formId}-visibility`}>
+        <Select
+          id={`${formId}-visibility`}
+          aria-label={t("notes.posts.editor.visibilityLabel")}
+          value={draft.visibility}
+          disabled={busy}
+          onChange={(value) => change({ visibility: value })}
+          options={[
+            { value: "PRIVATE", label: t("notes.posts.visibilityPrivate") },
+            { value: "LIBRARY", label: t("notes.posts.visibilityLibrary") },
+          ]}
+        />
+      </Form.Item>
       </Box>
-      {draft.kind === "BOOK" && can("notes.edit") && <Box><AiAssistantButton source="NOTE_DRAFT" label="AI 写作辅助" draft={draft.markdown} disabled={busy} onApply={text => change({ markdown: text })} /></Box>}
-      <Stack spacing={1} sx={{ minHeight: 0, flex: 1 }}><Typography component="label">正文</Typography><MarkdownEditor label="随笔正文" mode="note" value={draft.markdown} onChange={markdown => change({ markdown })} disabled={busy} maxLength={500_000} placeholder="# 阅读感想" /></Stack>
-    </Box>
+      {draft.kind === "BOOK" && can("notes.edit") && <Box><AiAssistantButton source="NOTE_DRAFT" label={t("notes.posts.editor.aiWritingAssistant")} draft={draft.markdown} disabled={busy} onApply={text => change({ markdown: text })} /></Box>}
+      <Stack spacing={1} sx={{ minHeight: 0, flex: 1 }}><Typography component="label">{t("notes.posts.editor.bodyLabel")}</Typography><MarkdownEditor label={t("notes.posts.editor.bodyEditorLabel")} mode="note" value={draft.markdown} onChange={markdown => change({ markdown })} disabled={busy} maxLength={500_000} placeholder={t("notes.posts.editor.bodyPlaceholder")} /></Stack>
+    </Form>
   </Drawer>;
 }

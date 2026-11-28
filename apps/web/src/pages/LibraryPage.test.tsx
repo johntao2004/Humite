@@ -1,10 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { api } from "../api/client";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
 import type { Book, BookUpload } from "../domain/types";
 import { TestProviders } from "../test/TestProviders";
 import { LibraryPage } from "./LibraryPage";
+import { useI18n } from "../i18n/I18nContext";
 import * as permissionHooks from "../auth/permissions";
 function RouteSearch() { const location = useLocation(); return <output data-testid="route-search">{location.search}</output>; }
 function UploadDestination() { const location = useLocation(); return <output data-testid="upload-destination">{JSON.stringify({ pathname: location.pathname, state: location.state })}</output>; }
@@ -239,4 +241,48 @@ it("deletes a pending draft through its card menu and refreshes the list", async
   fireEvent.click(await screen.findByRole("button", { name: /^删\s*除$/ }));
   await waitFor(() => expect(remove).toHaveBeenCalledWith("draft-1"));
   await waitFor(() => expect(screen.queryByRole("heading", { name: "待完善资料" })).not.toBeInTheDocument());
+});
+
+it("renders English catalog and draft labels and switches live from zh-CN to en", async () => {
+  vi.spyOn(api, "listBooks").mockResolvedValue({ items: [makeBook()] });
+  vi.mocked(api.listBookUploads).mockResolvedValue([makeUpload()]);
+  function LocaleToggle() {
+    const { setLanguage } = useI18n();
+    return <button type="button" onClick={() => void setLanguage("en")}>Switch to English</button>;
+  }
+  render(<TestProviders initialPath="/library?format=PDF"><LocaleToggle /><LibraryPage /></TestProviders>);
+  expect(await screen.findByRole("heading", { name: "藏书楼", level: 1 })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "待完善资料" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch to English" }));
+  expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Drafts Pending Review" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "All Books", level: 2 })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Upload Book" })).toBeInTheDocument();
+  expect(screen.getByText("Draft")).toBeInTheDocument();
+  expect(screen.getByText("Loaded 1 books in library")).toBeInTheDocument();
+});
+
+it("unmounts cancelled draft delete confirmation portal without motion:false before live locale switch", async () => {
+  vi.spyOn(api, "listBooks").mockResolvedValue({ items: [] });
+  vi.mocked(api.listBookUploads).mockResolvedValue([makeUpload({ draftMetadata: { title: "Draft Book", authors: ["Author"], translators: [], tags: [], targetPath: "", sources: {} } })]);
+  render(
+    <TestProviders initialPath="/library">
+      <SiteLanguageMenu />
+      <LibraryPage />
+    </TestProviders>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Draft Book更多操作" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "删除草稿" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: /取\s*消/ }));
+  await waitFor(() => expect(document.body.querySelectorAll(".ant-modal-root")).toHaveLength(0));
+
+  fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+  await waitFor(() => {
+    expect(screen.getByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+    expect(document.body.querySelectorAll(".ant-modal-root")).toHaveLength(0);
+    expect(document.body.textContent?.replace(/简体中文/g, "")).not.toMatch(/[\u4e00-\u9fff]/);
+  });
 });

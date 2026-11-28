@@ -8,7 +8,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 // 集中校验相对路径与真实根边界；路径检查本身不提供文件锁。
@@ -21,18 +20,22 @@ public class PathPolicy {
     private static final Set<String> INTERNAL_DIRECTORIES = InternalPaths.DIRECTORIES;
 
     public String normalizeRelative(String raw) {
-        if (raw == null || raw.isBlank() || raw.indexOf('\0') >= 0) reject("路径不能为空或包含空字符。");
+        if (raw == null || raw.isBlank() || raw.indexOf('\0') >= 0) reject("error.path.empty_or_null_char");
         String portable = Normalizer.normalize(raw, Normalizer.Form.NFC).replace('\\', '/').strip();
-        if (portable.startsWith("/") || portable.matches("^[A-Za-z]:.*")) reject("目标路径必须是书库内的相对路径。");
+        if (portable.startsWith("/") || portable.matches("^[A-Za-z]:.*")) reject("error.path.relative_required");
         Path path = Path.of(portable).normalize();
-        if (path.isAbsolute() || path.startsWith("..")) reject("路径不能越过书库根目录。");
+        if (path.isAbsolute() || path.startsWith("..")) reject("error.path.outside_root");
         for (Path segment : path) {
             String value = segment.toString();
-            if (value.equals(".") || value.equals("..") || value.endsWith(".") || value.endsWith(" ")) reject("路径包含不安全的名称。");
+            if (value.equals(".") || value.equals("..") || value.endsWith(".") || value.endsWith(" ")) {
+                reject("error.path.unsafe_segment");
+            }
             String stem = value.contains(".") ? value.substring(0, value.indexOf('.')) : value;
-            if (WINDOWS_RESERVED.contains(stem.toUpperCase(Locale.ROOT))) reject("路径包含系统保留文件名。");
+            if (WINDOWS_RESERVED.contains(stem.toUpperCase(Locale.ROOT))) reject("error.path.reserved_name");
         }
-        if (path.getNameCount() == 0 || INTERNAL_DIRECTORIES.contains(path.getName(0).toString())) reject("该目录由Humite内部管理。");
+        if (path.getNameCount() == 0 || INTERNAL_DIRECTORIES.contains(path.getName(0).toString())) {
+            reject("error.path.internal_managed");
+        }
         return path.toString().replace('\\', '/');
     }
 
@@ -54,7 +57,7 @@ public class PathPolicy {
         ensureInside(canonicalRoot, candidate);
         Path parent = candidate.getParent();
         while (parent != null && !Files.exists(parent, LinkOption.NOFOLLOW_LINKS)) parent = parent.getParent();
-        if (parent == null) reject("无法确认目标目录边界。");
+        if (parent == null) reject("error.path.target_boundary_unknown");
         ensureInside(canonicalRoot, parent.toRealPath());
         return candidate;
     }
@@ -63,7 +66,7 @@ public class PathPolicy {
         Path current = root.toRealPath();
         for (Path segment : Path.of(normalizeRelative(relative))) {
             current = current.resolve(segment);
-            if (Files.isSymbolicLink(current)) reject("文件路径不能包含软链接。");
+            if (Files.isSymbolicLink(current)) reject("error.path.symlink_forbidden");
         }
     }
 
@@ -95,10 +98,10 @@ public class PathPolicy {
     }
 
     private void ensureInside(Path canonicalRoot, Path candidate) {
-        if (!candidate.normalize().startsWith(canonicalRoot)) reject("解析后的路径越过书库根目录。");
+        if (!candidate.normalize().startsWith(canonicalRoot)) reject("error.path.resolved_outside_root");
     }
 
-    private void reject(String message) {
-        throw new ApiException(HttpStatus.BAD_REQUEST, "UNSAFE_PATH", message);
+    private void reject(String messageKey) {
+        throw ApiException.localizedBadRequest("UNSAFE_PATH", messageKey);
     }
 }

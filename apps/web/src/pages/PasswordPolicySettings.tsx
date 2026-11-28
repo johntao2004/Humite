@@ -6,6 +6,7 @@ import { api, type PasswordPolicy } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { MAX_PASSWORD_LENGTH, usePasswordPolicy } from "../auth/password-policy";
 import { AutoSaveError, useAutoSaveForm } from "../hooks/useAutoSaveForm";
+import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
 import { Stack, Typography } from "../ui/primitives";
 import { TextField, Switch } from "../ui/forms";
 import { SectionHeader } from "../components/PageHeader";
@@ -16,22 +17,37 @@ interface PasswordPolicyDraft {
   minLengthText: string;
 }
 
-function validateMinLength(raw: string): { valid: boolean; value: number; error: string } {
+function validateMinLength(
+  raw: string,
+  t: I18nContextValue["t"],
+): { valid: boolean; value: number; error: string } {
   const trimmed = raw.trim();
   const parsed = Number(trimmed);
   if (!trimmed || !Number.isInteger(parsed) || parsed < 8 || parsed > MAX_PASSWORD_LENGTH) {
-    return { valid: false, value: 0, error: `最小长度需为 8–${MAX_PASSWORD_LENGTH} 的整数。` };
+    return {
+      valid: false,
+      value: 0,
+      error: t("settings.security.password.invalidMinLength", { max: MAX_PASSWORD_LENGTH }),
+    };
   }
   return { valid: true, value: parsed, error: "" };
 }
 
 export function PasswordPolicySettings() {
+  const { t } = useI18n();
   const query = usePasswordPolicy();
-  if (!query.data) return <Typography>{query.isError ? "密码规则读取失败，请刷新重试。" : "正在加载密码规则…"}</Typography>;
+  if (!query.data) {
+    return (
+      <Typography>
+        {query.isError ? t("settings.security.password.loadError") : t("settings.security.password.loading")}
+      </Typography>
+    );
+  }
   return <PolicyForm initial={query.data} />;
 }
 
 function PolicyForm({ initial }: { initial: PasswordPolicy }) {
+  const { t } = useI18n();
   const { user } = useAuth();
   const client = useQueryClient();
   const canEdit = user?.role === "OWNER";
@@ -43,38 +59,38 @@ function PolicyForm({ initial }: { initial: PasswordPolicy }) {
   const { form: draft, error, statusNode, update, handleBlur } = useAutoSaveForm<PasswordPolicyDraft, PasswordPolicy>({
     initial: initialDraft,
     canEdit,
-    validate: (current) => validateMinLength(current.minLengthText).error,
+    validate: (current) => validateMinLength(current.minLengthText, t).error,
     save: (current) => {
-      const check = validateMinLength(current.minLengthText);
+      const check = validateMinLength(current.minLengthText, t);
       return api.savePasswordPolicy({ ...current.policy, minLength: check.value });
     },
     mapSaved: (result) => ({ policy: result, minLengthText: String(result.minLength) }),
     onSaved: (result) => client.setQueryData(["password-policy"], result),
-    errorFallback: "保存失败",
+    errorFallback: t("settings.security.password.saveError"),
   });
 
   const options = [
-    ["requireUppercase", "要求大写字母"],
-    ["requireLowercase", "要求小写字母"],
-    ["requireDigit", "要求数字"],
-    ["requireSpecial", "要求英文标点或符号"],
+    ["requireUppercase", t("settings.security.password.requireUppercase")],
+    ["requireLowercase", t("settings.security.password.requireLowercase")],
+    ["requireDigit", t("settings.security.password.requireDigit")],
+    ["requireSpecial", t("settings.security.password.requireSpecial")],
   ] as const;
 
   return (
     <Stack className="bk-settings-card" spacing={2}>
-      <SectionHeader title="密码复杂度" action={statusNode} />
-      <Typography color="text.secondary">对新设置的密码生效，适用于注册、修改密码和邮件重置；已有密码仍可登录。</Typography>
+      <SectionHeader title={t("settings.security.password.title")} action={statusNode} />
+      <Typography color="text.secondary">{t("settings.security.password.description")}</Typography>
       <TextField
-        label="密码最小长度"
+        label={t("settings.security.password.minLengthLabel")}
         type="number"
         value={draft.minLengthText}
         disabled={!canEdit}
         error={Boolean(error)}
-        helperText={`可设置 8–${MAX_PASSWORD_LENGTH} 个字符。`}
+        helperText={t("settings.security.password.minLengthHelper", { max: MAX_PASSWORD_LENGTH })}
         onChange={(e: ChangeEvent<HTMLInputElement>) => {
           const nextRaw = e.target.value;
           update((prev) => {
-            const check = validateMinLength(nextRaw);
+            const check = validateMinLength(nextRaw, t);
             return {
               minLengthText: nextRaw,
               policy: check.valid ? { ...prev.policy, minLength: check.value } : prev.policy,

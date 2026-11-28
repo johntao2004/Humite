@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
+import { SiteLanguageMenu } from "../components/SiteLanguageMenu";
 import { demoBooks } from "../data/demo";
 import { TestProviders } from "../test/TestProviders";
 import { BooklistDetailPage } from "./BooklistDetailPage";
@@ -91,5 +92,43 @@ describe("BooklistDetailPage", () => {
     const confirmDialog = await screen.findByRole("dialog", { name: /删除/ });
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "删除书单" }));
     await waitFor(() => expect(screen.getByTestId("booklist-location")).toHaveTextContent("/discover?tab=booklists"));
+  });
+
+  it("renders English booklist detail, form, and organizer drawer when locale is en", async () => {
+    render(
+      <TestProviders locale="en" initialPath="/booklists/booklist-private">
+        <Routes><Route path="/booklists/:booklistId" element={<BooklistDetailPage />} /></Routes>
+      </TestProviders>,
+    );
+    expect(await screen.findByRole("heading", { name: "Nature Notes to Read" })).toBeInTheDocument();
+    expect(screen.getByText("Only me")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Booklists" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit Booklist" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Organize Booklist" }));
+    expect(await screen.findByRole("region", { name: "Current Order" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Add Books" })).toBeInTheDocument();
+  });
+
+  it("refetches and re-localizes BooklistOrganizerDrawer books on live locale switch", async () => {
+    render(
+      <TestProviders locale="zh-CN" initialPath="/booklists/booklist-private">
+        <SiteLanguageMenu />
+        <Routes><Route path="/booklists/:booklistId" element={<BooklistDetailPage />} /></Routes>
+      </TestProviders>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "整理书单" }));
+    const currentOrderZh = within(await screen.findByRole("region", { name: "当前顺序" }));
+    expect(await currentOrderZh.findByText("夏日植物学")).toBeInTheDocument();
+    expect(await screen.findByText("山川与灯火")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+
+    const currentOrderEn = within(await screen.findByRole("region", { name: "Current Order" }));
+    expect(await currentOrderEn.findByText("Summer Botany")).toBeInTheDocument();
+    expect(await screen.findByText("Mountains and Lanterns")).toBeInTheDocument();
+    expect(screen.queryByText("夏日植物学")).not.toBeInTheDocument();
+    expect(screen.queryByText("山川与灯火")).not.toBeInTheDocument();
   });
 });

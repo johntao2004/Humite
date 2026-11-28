@@ -315,7 +315,7 @@ describe("ReaderWorkspace independent source", () => {
       saved = [...saved, annotation];
       return annotation;
     });
-    vi.spyOn(api, "getSession").mockResolvedValue({ id: "owner", username: "owner", displayName: "站点所有者", role: "OWNER", mustChangePassword: false });
+    vi.spyOn(api, "getSession").mockResolvedValue({ id: "owner", username: "owner", displayName: "站点所有者", role: "OWNER", mustChangePassword: false, preferredLanguage: null });
     vi.spyOn(api, "replayReadingProgress").mockResolvedValue(undefined);
     vi.spyOn(api, "listReaderFonts").mockResolvedValue([]);
     vi.spyOn(api, "recordReadingTime").mockResolvedValue({ weekStart: "2026-10-19", weekEnd: "2026-10-25", totalSeconds: 0, previousWeekSeconds: 0, days: [] });

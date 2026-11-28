@@ -1,6 +1,7 @@
 // 把批注颜色标识映射到共享色值与背景透明度，未知值沿用既定回退。
 // Maps annotation color identifiers to shared colors/opacity with defined fallbacks for unknown values.
-import type { AnnotationColor, HighlightColor } from "./types";
+import { translate } from "../i18n/messages";
+import type { AnnotationColor, AppLocale, HighlightColor } from "./types";
 import { tokens } from "../theme/tokens";
 
 export const highlightColorPresets: ReadonlyArray<{ value: HighlightColor; label: string; hex: string }> = [
@@ -10,6 +11,13 @@ export const highlightColorPresets: ReadonlyArray<{ value: HighlightColor; label
   { value: "BLUE", label: "蓝色", hex: tokens.color.primitive.highlightBlue },
   { value: "ORANGE", label: "橙色", hex: tokens.color.primitive.highlightOrange },
 ];
+
+export function getHighlightColorPresets(locale: AppLocale = "zh-CN"): ReadonlyArray<{ value: HighlightColor; label: string; hex: string }> {
+  return highlightColorPresets.map((preset) => ({
+    ...preset,
+    label: translate(locale, `domain.annotationColors.${preset.value}`),
+  }));
+}
 
 export const READABLE_HIGHLIGHT_OPACITY = 0.34;
 

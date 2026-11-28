@@ -6,6 +6,7 @@ import { usePermissions } from "../auth/permissions";
 import { PageContainer, SectionHeader } from "../components/PageHeader";
 import type { MetadataProviderId, MetadataProviderSetting, MetadataProviderSettings } from "../domain/types";
 import { useAutoSaveForm } from "../hooks/useAutoSaveForm";
+import { useI18n } from "../i18n/I18nContext";
 import { Button } from "../ui/buttons";
 import { CircularProgress } from "../ui/feedback";
 import { Switch } from "../ui/forms";
@@ -20,12 +21,13 @@ function sourceLink(homepage: string) {
 }
 
 export function MetadataProviderSettingsPage() {
+  const { locale, t } = useI18n();
   const { user } = useAuth();
   const { can } = usePermissions();
   const canView = can("settings.metadata.view");
   const canEdit = can("settings.metadata.edit");
   const client = useQueryClient();
-  const key = useMemo(() => ["metadata-provider-settings", user?.id] as const, [user?.id]);
+  const key = useMemo(() => ["metadata-provider-settings", user?.id, locale] as const, [locale, user?.id]);
   const query = useQuery({ queryKey: key, queryFn: api.getMetadataProviderSettings, enabled: canView, retry: false });
 
   const { form: draft, error, statusNode, update, flush } = useAutoSaveForm<MetadataProviderSetting[], MetadataProviderSettings>({
@@ -37,7 +39,7 @@ export function MetadataProviderSettingsPage() {
       }),
     mapSaved: (result) => result.providers,
     onSaved: (result) => client.setQueryData(key, result),
-    errorFallback: "书目信息来源保存失败，请重试。",
+    errorFallback: t("settings.metadataProviders.saveError"),
   });
 
   const change = (id: MetadataProviderId, enabled: boolean) => {
@@ -53,20 +55,20 @@ export function MetadataProviderSettingsPage() {
       <Stack className="bk-settings-stack">
         <Stack className="bk-settings-card" spacing={2}>
           <SectionHeader
-            title="书目信息来源"
-            description="启用外部书目来源后，编辑书籍元信息时可联网补全封面、简介与出版资料。"
+            title={t("settings.metadataProviders.title")}
+            description={t("settings.metadataProviders.description")}
             action={statusNode}
           />
           {query.isError && (
             <Stack role="alert" spacing={1}>
-              <Typography color="error">无法读取书目信息来源设置。</Typography>
-              <Button disabled={query.isFetching} onClick={() => void query.refetch()}>重试</Button>
+              <Typography color="error">{t("settings.metadataProviders.loadError")}</Typography>
+              <Button disabled={query.isFetching} onClick={() => void query.refetch()}>{t("common.retry")}</Button>
             </Stack>
           )}
           {error && (
             <Stack role="alert" direction="row" spacing={1.5} sx={{ alignItems: "center", flexWrap: "wrap" }}>
               <Typography color="error">{error}</Typography>
-              <Button size="small" onClick={() => void flush().catch(() => undefined)}>重试保存</Button>
+              <Button size="small" onClick={() => void flush().catch(() => undefined)}>{t("settings.metadataProviders.retrySave")}</Button>
             </Stack>
           )}
           {!draft && query.isPending ? (
@@ -80,10 +82,10 @@ export function MetadataProviderSettingsPage() {
                     <Stack spacing={0.5} sx={{ minWidth: 0 }}>
                       <Typography sx={{ fontWeight: 500 }}>{provider.label}</Typography>
                       <Typography variant="body2" color="text.secondary">{provider.description}</Typography>
-                      {!provider.available && <Typography variant="body2" color="text.secondary">该来源当前不可用。</Typography>}
+                      {!provider.available && <Typography variant="body2" color="text.secondary">{t("settings.metadataProviders.unavailable")}</Typography>}
                       {homepage && (
                         <Typography variant="body2">
-                          <a href={homepage} target="_blank" rel="noopener noreferrer">查看来源</a>
+                          <a href={homepage} target="_blank" rel="noopener noreferrer">{t("settings.metadataProviders.viewSource")}</a>
                         </Typography>
                       )}
                     </Stack>

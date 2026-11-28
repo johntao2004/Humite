@@ -1,5 +1,6 @@
 import JSZip from "jszip";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setActiveLocale } from "../../i18n/active-locale";
 import { articleReaderTarget, buildArticleEpub } from "./article-document";
 
 async function generatedZip(html: string, title = "知 & <书>", author = '作者 "A" & B') {
@@ -17,6 +18,9 @@ async function xmlFile(zip: JSZip, path: string) {
 }
 
 describe("article EPUB adapter", () => {
+  afterEach(() => {
+    setActiveLocale("zh-CN");
+  });
   it("creates a valid EPUB package with escaped metadata, a real-title TOC, and preserved paragraph ids", async () => {
     const { blob, zip } = await generatedZip(
       '<p id="p-9">旧段落</p><p>新段落</p><h2>第二章 &amp; 后记</h2>',
@@ -123,5 +127,42 @@ describe("article EPUB adapter", () => {
     expect(preserved.querySelector("[data-bk-duplicate-title]")).toBeNull();
     expect(preserved.querySelector("h1")?.textContent).toBe("知与行");
     expect(preserved.querySelector("#chapter")?.textContent).toBe("知与行");
+  });
+
+  it("localizes EPUB lang, dc:language, and nav heading for zh-CN and en", async () => {
+    const zhBlob = await buildArticleEpub({ id: "art-1", title: "测试", author: "作者", html: "<p>正文</p>" }, "zh-CN");
+    const zhZip = await JSZip.loadAsync(await zhBlob.arrayBuffer());
+    const { parsed: zhOpf } = await xmlFile(zhZip, "EPUB/package.opf");
+    const { parsed: zhArticle } = await xmlFile(zhZip, "EPUB/article.xhtml");
+    const { parsed: zhNav } = await xmlFile(zhZip, "EPUB/nav.xhtml");
+    expect(zhOpf.querySelector("language")?.textContent).toBe("zh-CN");
+    expect(zhArticle.documentElement.getAttribute("lang")).toBe("zh-CN");
+    expect(zhNav.querySelector("nav h1")?.textContent).toBe("目录");
+
+    const enBlob = await buildArticleEpub({ id: "art-1", title: "Essay", author: "Author", html: "<p>Body</p>" }, "en");
+    const enZip = await JSZip.loadAsync(await enBlob.arrayBuffer());
+    const { parsed: enOpf } = await xmlFile(enZip, "EPUB/package.opf");
+    const { parsed: enArticle } = await xmlFile(enZip, "EPUB/article.xhtml");
+    const { parsed: enNav } = await xmlFile(enZip, "EPUB/nav.xhtml");
+    expect(enOpf.querySelector("language")?.textContent).toBe("en");
+    expect(enArticle.documentElement.getAttribute("lang")).toBe("en");
+    expect(enNav.querySelector("nav h1")?.textContent).toBe("Table of Contents");
+  });
+
+  it("propagates explicit locale to prepareArticleBody safeHtml pendingImageAlt even when active locale differs", async () => {
+    setActiveLocale("zh-CN");
+    const blob = await buildArticleEpub(
+      {
+        id: "a2",
+        title: "Img",
+        author: "Author",
+        html: '<p>Hi</p><img src="https://outside.invalid/pic.png">',
+      },
+      "en",
+    );
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const { parsed } = await xmlFile(zip, "EPUB/article.xhtml");
+    const img = parsed.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "img")[0];
+    expect(img?.getAttribute("alt")).toBe("Image will be imported automatically");
   });
 });

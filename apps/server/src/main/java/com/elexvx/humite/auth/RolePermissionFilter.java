@@ -1,5 +1,6 @@
 package com.elexvx.humite.auth;
 
+import com.elexvx.humite.common.SecurityProblemWriter;
 import com.elexvx.humite.users.UserRepository;
 import com.elexvx.humite.users.UserStatus;
 import jakarta.servlet.FilterChain;
@@ -9,6 +10,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -19,10 +21,19 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class RolePermissionFilter extends OncePerRequestFilter {
     private final UserRepository users;
     private final RolePermissionService permissions;
+    private final SecurityProblemWriter problemWriter;
 
     public RolePermissionFilter(UserRepository users, RolePermissionService permissions) {
+        this(users, permissions, SecurityProblemWriter.defaults());
+    }
+
+    public RolePermissionFilter(
+            UserRepository users,
+            RolePermissionService permissions,
+            SecurityProblemWriter problemWriter) {
         this.users = users;
         this.permissions = permissions;
+        this.problemWriter = problemWriter == null ? SecurityProblemWriter.defaults() : problemWriter;
     }
 
     @Override
@@ -45,7 +56,12 @@ public class RolePermissionFilter extends OncePerRequestFilter {
             if (session != null) {
                 session.invalidate();
             }
-            writeProblemJson(response, 401, "AUTH_REQUIRED", "请重新登录。");
+            problemWriter.write(
+                    response,
+                    HttpStatus.UNAUTHORIZED,
+                    "AUTH_REQUIRED",
+                    "error.title.unauthorized",
+                    "error.security.relogin_required");
             return;
         }
         var current = UsernamePasswordAuthenticationToken.authenticated(
@@ -61,19 +77,14 @@ public class RolePermissionFilter extends OncePerRequestFilter {
                 request.getRequestURI(),
                 request.getQueryString());
         if (!required.isEmpty() && Collections.disjoint(required, permissions.snapshot(current).grants())) {
-            writeProblemJson(response, 403, "PERMISSION_DENIED", "当前角色没有此功能的权限。");
+            problemWriter.write(
+                    response,
+                    HttpStatus.FORBIDDEN,
+                    "PERMISSION_DENIED",
+                    "error.title.forbidden",
+                    "error.security.permission_denied");
             return;
         }
         chain.doFilter(request, response);
-    }
-
-    private void writeProblemJson(
-            HttpServletResponse response,
-            int status,
-            String code,
-            String detail) throws IOException {
-        response.setStatus(status);
-        response.setContentType("application/problem+json;charset=UTF-8");
-        response.getWriter().write("{\"code\":\"" + code + "\",\"detail\":\"" + detail + "\"}");
     }
 }

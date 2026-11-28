@@ -22,14 +22,22 @@ import { safeHtml } from "../features/content/import";
 import { ReaderWorkspace } from "./ReaderPage";
 import type { Annotation } from "../domain/types";
 import { upsertArticleAnnotation } from "../domain/annotation-groups";
+import { getActiveLocale } from "../i18n/active-locale";
+import { useI18n } from "../i18n/I18nContext";
+import { translate } from "../i18n/messages";
+import type { AppLocale } from "../i18n/types";
 import { randomId } from "../utils/random-id";
 import "../features/content/content.css";
+
+type ReadingWarningKey =
+  | "content.reader.invalidStateWarning"
+  | "content.reader.corruptedStateWarning";
 
 interface LoadedArticle {
   article: Article;
   state: ReadingState;
   revision: number;
-  warning: string;
+  warningKey: ReadingWarningKey | null;
 }
 
 const entryTypes = new Set<Entry["type"]>(["NOTE", "HIGHLIGHT", "BOOKMARK"]);
@@ -71,14 +79,17 @@ function isReadingEntry(value: unknown): value is Entry {
 }
 
 function errorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
 }
 
-function parseReadingState(serialized: string) {
+function parseReadingState(serialized: string): {
+  state: ReadingState;
+  warningKey: ReadingWarningKey | null;
+} {
   try {
     const parsed: unknown = JSON.parse(serialized);
     if (!isRecord(parsed))
-      throw new Error("文章阅读记录格式无效");
+      throw new Error(translate(getActiveLocale(), "content.reader.invalidStateFormat"));
     let invalidField = false;
     const defaults = emptyReading();
     const locator = parsed.locator === undefined ? defaults.locator : parsed.locator;
@@ -119,14 +130,12 @@ function parseReadingState(serialized: string) {
             ? rawAnnotations
             : defaults.annotations,
       },
-      warning: invalidField
-        ? "文章阅读记录包含无法安全处理的数据，当前暂不能保存；原记录保持不变。"
-        : "",
+      warningKey: invalidField ? "content.reader.invalidStateWarning" : null,
     };
   } catch {
     return {
       state: emptyReading(),
-      warning: "文章阅读记录无法解析，当前暂不能保存；原记录保持不变。",
+      warningKey: "content.reader.corruptedStateWarning",
     };
   }
 }
@@ -151,8 +160,9 @@ function normalizedSelectionText(value: string) {
 
 export function createArticleAnnotationLocatorResolver(
   article: Pick<Article, "html">,
+  locale: AppLocale = getActiveLocale(),
 ) {
-  const document = new DOMParser().parseFromString(safeHtml(article.html), "text/html");
+  const document = new DOMParser().parseFromString(safeHtml(article.html, locale), "text/html");
   Array.from(document.body.querySelectorAll("p")).forEach((paragraph, index) => {
     if (!paragraph.id) paragraph.id = uniqueArticleId(document, `p-${index + 1}`);
   });
@@ -208,49 +218,88 @@ function toReaderAnnotation(
 }
 
 export function ArticleReaderPage() {
+  const { locale, t } = useI18n();
   const { user } = useAuth();
+  const userId = user?.id;
   const { articleId = "" } = useParams();
   const [loaded, setLoaded] = useState<LoadedArticle | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
+  const lastScopeRef = useRef<string | null>(null);
+  const hasLoadedRef = useRef(false);
+  const hasErrorRef = useRef(false);
+  const lastRetryRef = useRef(0);
+  const scopeKey = `${articleId}:${userId ?? "anonymous"}`;
 
   useEffect(() => {
+    const scopeChanged = lastScopeRef.current !== scopeKey;
+    const retryRequested = lastRetryRef.current !== retrySeq;
+    lastScopeRef.current = scopeKey;
+    lastRetryRef.current = retrySeq;
+    if (scopeChanged) {
+      hasLoadedRef.current = false;
+      hasErrorRef.current = false;
+      setLoaded(null);
+      setError(null);
+    } else if (hasLoadedRef.current && !retryRequested) {
+      return;
+    }
+
     let active = true;
-    setLoaded(null);
-    setError(null);
-    const reading = user
+    setRetrying(retryRequested || hasErrorRef.current);
+    const reading = userId
       ? articles.reading(articleId)
       : Promise.resolve({ state: "{}", revision: 0 });
     void Promise.all([articles.get(articleId), reading])
       .then(([article, readingState]) => {
         if (!active) return;
         const parsed = parseReadingState(readingState.state);
+        hasLoadedRef.current = true;
+        hasErrorRef.current = false;
+        setError(null);
         setLoaded({
           article,
           state: parsed.state,
           revision: readingState.revision,
-          warning: parsed.warning,
+          warningKey: parsed.warningKey,
         });
       })
       .catch((loadError: unknown) => {
-        if (active) setError(loadError);
+        if (!active) return;
+        hasLoadedRef.current = false;
+        hasErrorRef.current = true;
+        setError(loadError);
+      })
+      .finally(() => {
+        if (active) setRetrying(false);
       });
     return () => {
       active = false;
     };
-  }, [articleId, user?.id]);
+  }, [articleId, locale, retrySeq, scopeKey, userId]);
 
-  if (error) return <RequestErrorPage error={error} onRetry={() => window.location.reload()} back={<PageBackAction to="/articles">返回文章列表</PageBackAction>} />;
+  if (error) {
+    return (
+      <RequestErrorPage
+        error={error}
+        retrying={retrying}
+        onRetry={() => setRetrySeq((seq) => seq + 1)}
+        back={<PageBackAction to="/articles">{t("content.reader.backToArticles")}</PageBackAction>}
+      />
+    );
+  }
   if (!loaded) {
     return (
       <PageContainer>
-        <PageBackAction to="/articles">返回文章列表</PageBackAction>
+        <PageBackAction to="/articles">{t("content.reader.backToArticles")}</PageBackAction>
         <Skeleton active />
       </PageContainer>
     );
   }
   return (
     <ArticleReading
-      key={`${loaded.article.id}:${user?.id ?? "anonymous"}`}
+      key={`${loaded.article.id}:${userId ?? "anonymous"}`}
       {...loaded}
     />
   );
@@ -260,8 +309,9 @@ function ArticleReading({
   article,
   state: initialState,
   revision: initialRevision,
-  warning: initialWarning,
+  warningKey: initialWarningKey,
 }: LoadedArticle) {
+  const { locale, t } = useI18n();
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -274,21 +324,22 @@ function ArticleReading({
   const [epubError, setEpubError] = useState("");
   const [actionError, setActionError] = useState("");
   const [visibleSaveError, setVisibleSaveError] = useState("");
-  const [readingWarning, setReadingWarning] = useState(initialWarning);
+  const [readingWarningKey, setReadingWarningKey] = useState<ReadingWarningKey | null>(initialWarningKey);
+  const readingWarning = readingWarningKey ? t(readingWarningKey) : "";
   const {
     state,
     change,
     flush,
   } = useIndependentReading(initialState, async (nextState) => {
-    if (!user || readingWarning) return;
+    if (!user || readingWarningKey) return;
     try {
       await articles.saveReading(article.id, nextState, revision.current);
       revision.current += 1;
-      setReadingWarning("");
+      setReadingWarningKey(null);
       setVisibleSaveError("");
       setActionError("");
     } catch (saveFailure) {
-      setVisibleSaveError(errorMessage(saveFailure, "文章阅读记录保存失败。"));
+      setVisibleSaveError(errorMessage(saveFailure, t("content.reader.saveReadingFailed")));
       throw saveFailure;
     }
   });
@@ -298,7 +349,7 @@ function ArticleReading({
     let objectUrl: string | undefined;
     setContentUrl("");
     setEpubError("");
-    void buildArticleEpub(article)
+    void buildArticleEpub(article, locale)
       .then((epub) => {
         if (!active) return;
         objectUrl = URL.createObjectURL(epub);
@@ -306,13 +357,13 @@ function ArticleReading({
       })
       .catch((buildError: unknown) => {
         if (active)
-          setEpubError(errorMessage(buildError, "无法生成文章阅读文件。"));
+          setEpubError(errorMessage(buildError, translate(locale, "content.reader.buildEpubFailed")));
       });
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [article]);
+  }, [article, locale]);
 
   const initialLocatorRef = useRef<string | undefined>(undefined);
   if (initialLocatorRef.current === undefined) {
@@ -333,9 +384,9 @@ function ArticleReading({
 
   const createAnnotation = useCallback(
     async (draft: Parameters<IndependentReaderSource["createAnnotation"]>[0]) => {
-      if (!user) throw new Error("登录后可以保存文章批注。");
+      if (!user) throw new Error(t("content.reader.loginToAnnotate"));
       if (readingWarning)
-        throw new Error("文章阅读记录无法安全处理，暂不能保存批注。");
+        throw new Error(t("content.reader.cannotAnnotateWarning"));
       const entry: Entry = {
         id: randomId(),
         type: draft.type,
@@ -385,18 +436,18 @@ function ArticleReading({
           }
           return { ...previous, annotations };
         });
-        setActionError(errorMessage(saveFailure, "文章批注保存失败。"));
+        setActionError(errorMessage(saveFailure, t("content.reader.saveAnnotationFailed")));
         throw saveFailure;
       }
     },
-    [article, change, flush, readingWarning, resolveAnnotationLocator, user],
+    [article, change, flush, readingWarning, resolveAnnotationLocator, t, user],
   );
 
   const deleteAnnotation = useCallback(
     async (id: string) => {
-      if (!user) throw new Error("登录后可以删除文章批注。");
+      if (!user) throw new Error(t("content.reader.loginToDeleteAnnotation"));
       if (readingWarning)
-        throw new Error("文章阅读记录无法安全处理，暂不能删除批注。");
+        throw new Error(t("content.reader.cannotDeleteAnnotationWarning"));
       const removed = state.annotations.find(entry => entry.id === id);
       change((previous) => ({
         ...previous,
@@ -409,11 +460,11 @@ function ArticleReading({
           ...previous,
           annotations: previous.annotations.some(entry => entry.id === id) ? previous.annotations : [...previous.annotations, removed],
         }));
-        setActionError(errorMessage(saveFailure, "文章批注保存失败。"));
+        setActionError(errorMessage(saveFailure, t("content.reader.saveAnnotationFailed")));
         throw saveFailure;
       }
     },
-    [change, flush, readingWarning, state.annotations, user],
+    [change, flush, readingWarning, state.annotations, t, user],
   );
 
   const handleBack = useCallback(async () => {
@@ -421,9 +472,9 @@ function ArticleReading({
       await flush();
       navigate("/articles");
     } catch (saveFailure) {
-      setActionError(errorMessage(saveFailure, "阅读记录保存失败，文章仍保持打开。"));
+      setActionError(errorMessage(saveFailure, t("content.reader.saveBeforeLeaveFailed")));
     }
-  }, [flush, navigate]);
+  }, [flush, navigate, t]);
 
   const source = useMemo<IndependentReaderSource>(
     () => ({
@@ -434,8 +485,8 @@ function ArticleReading({
       flow: "scrolled-doc",
       contentUrl,
       annotationPermission: "articles.annotate",
-      label: "文章",
-      backLabel: "返回文章列表",
+      label: t("content.reader.articleLabel"),
+      backLabel: t("content.reader.backToArticles"),
       initialLocator,
       progress: state.progress,
       annotations: state.annotations.map((entry) =>
@@ -455,11 +506,14 @@ function ArticleReading({
       createAnnotation,
       deleteAnnotation,
       handleBack,
+      initialLocator,
       onPosition,
       readingWarning,
       resolveAnnotationLocator,
       state.annotations,
       state.progress,
+      t,
+      visibleSaveError,
     ],
   );
 
@@ -467,8 +521,7 @@ function ArticleReading({
     return (
       <PageContainer>
         <PageHeader
-          back={<PageBackAction inline to="/articles">返回文章列表</PageBackAction>}
-          eyebrow="ARTICLE"
+          back={<PageBackAction inline to="/articles">{t("content.reader.backToArticles")}</PageBackAction>}
           title={article.title}
         />
         <Alert type="error" title={epubError} />
@@ -478,7 +531,7 @@ function ArticleReading({
   if (!contentUrl) {
     return (
       <PageContainer>
-        <PageBackAction to="/articles">返回文章列表</PageBackAction>
+        <PageBackAction to="/articles">{t("content.reader.backToArticles")}</PageBackAction>
         <Skeleton active />
       </PageContainer>
     );

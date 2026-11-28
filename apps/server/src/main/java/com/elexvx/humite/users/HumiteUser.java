@@ -14,7 +14,21 @@ public record HumiteUser(
         UserStatus status,
         boolean mustChangePassword,
         OffsetDateTime createdAt,
-        OffsetDateTime lastLoginAt) {
+        OffsetDateTime lastLoginAt,
+        String preferredLanguage) {
+
+    public HumiteUser(
+            UUID id,
+            String username,
+            String displayName,
+            String passwordHash,
+            UserRole role,
+            UserStatus status,
+            boolean mustChangePassword,
+            OffsetDateTime createdAt,
+            OffsetDateTime lastLoginAt) {
+        this(id, username, displayName, passwordHash, role, status, mustChangePassword, createdAt, lastLoginAt, null);
+    }
 
     public boolean canManageFiles() {
         return role == UserRole.OWNER || role == UserRole.ADMIN;

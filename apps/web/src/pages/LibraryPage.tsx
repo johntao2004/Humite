@@ -24,17 +24,22 @@ import { PageContainer } from "../components/PageHeader";
 import { PublicLibraryPage } from "./PublicLibraryPage";
 import type { Book, BookUpload, FileOperationType } from "../domain/types";
 import { matchesThema } from "../domain/thema";
+import { useI18n } from "../i18n/I18nContext";
+import { compareLocaleText, toLocaleLower } from "../i18n/format";
 import { tokens } from "../theme/tokens";
-import { EMPTY_CATALOG_TITLE } from "../ui/empty-state-copy";
+import { useEmptyStateCopy } from "../ui/empty-state-copy";
 
 export function LibraryPage() {
+  const { t } = useI18n();
   const { user, ready } = useAuth();
   const [params] = useSearchParams();
-  if (!ready) return <PageContainer><BookGridSkeleton label="正在加载藏书" /></PageContainer>;
+  if (!ready) return <PageContainer><BookGridSkeleton label={t("catalog.library.loadingLabel")} /></PageContainer>;
   return user && params.get("scope") !== "public" ? <MemberLibraryPage key={user.id} /> : <PublicLibraryPage />;
 }
 
 function MemberLibraryPage() {
+  const { t, locale, messages } = useI18n();
+  const emptyCopy = useEmptyStateCopy();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -48,32 +53,32 @@ function MemberLibraryPage() {
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [notice, setNotice] = useState("");
   const confirmation = useConfirmation();
-  const deleteDraft = (id: string) => confirmation.confirm({
-    title: "删除这份待完善书籍？",
-    content: "上传文件和已填写的草稿资料将被删除。",
-    okText: "删除",
-    cancelText: "取消",
+  const deleteDraft = (id: string) => confirmation.confirm(({ t: liveT }) => ({
+    title: liveT("catalog.library.draftDeleteTitle"),
+    content: liveT("catalog.library.draftDeleteContent"),
+    okText: liveT("catalog.library.draftDeleteConfirm"),
+    cancelText: liveT("common.cancel"),
     okButtonProps: { danger: true },
     onOk: async () => {
       try {
         await api.cancelBookUpload(id);
-        queryClient.setQueryData<BookUpload[]>(["book-uploads", user?.id],
+        queryClient.setQueryData<BookUpload[]>(["book-uploads", user?.id, locale],
           current => current?.filter(upload => upload.id !== id));
         await queryClient.invalidateQueries({ queryKey: ["book-uploads"] });
-        setNotice("草稿已删除");
+        setNotice(t("catalog.library.draftDeletedNotice"));
       } catch (error) {
-        setNotice(error instanceof Error ? error.message : "草稿删除失败，请重试。");
+        setNotice(error instanceof Error ? error.message : t("catalog.library.draftDeleteFailed"));
         throw error;
       }
     },
-  });
-  const query = rawQuery.trim().toLocaleLowerCase("zh-CN");
+  }));
+  const query = toLocaleLower(rawQuery.trim(), locale);
   const deferredQuery = useDeferredValue(query);
   const { can } = usePermissions();
   const canUpload = can("library.upload");
   const canQuery = can("library.query");
   const uploadsQuery = useQuery({
-    queryKey: ["book-uploads", user?.id],
+    queryKey: ["book-uploads", user?.id, locale],
     queryFn: api.listBookUploads,
     enabled: Boolean(user?.id && canUpload),
     retry: false,
@@ -94,7 +99,7 @@ function MemberLibraryPage() {
     triggerRef,
     automaticLoadingSupported,
   } = useCatalogInfiniteQuery({
-    queryKey: ["books", deferredQuery, format, sort, categoryId, subjectCode, user?.id],
+    queryKey: ["books", deferredQuery, format, sort, categoryId, subjectCode, user?.id, locale],
     enabled: canQuery,
     queryFn: ({ pageParam, signal }) => api.listBooks({
       q: deferredQuery || undefined,
@@ -127,8 +132,11 @@ function MemberLibraryPage() {
     const matching = readyUploadDrafts.filter(upload => {
       const metadata = upload.draftMetadata ?? upload.detectedMetadata;
       const subjectCodes = upload.draftMetadata?.subjectCodes ?? upload.detectedMetadata?.subjectCodes;
-      const searchText = [upload.originalFilename, metadata?.title, metadata?.subtitle, ...(metadata?.authors ?? []), ...(metadata?.tags ?? []), metadata?.description]
-        .filter(Boolean).join(" ").toLocaleLowerCase("zh-CN");
+      const searchText = toLocaleLower(
+        [upload.originalFilename, metadata?.title, metadata?.subtitle, ...(metadata?.authors ?? []), ...(metadata?.tags ?? []), metadata?.description]
+          .filter(Boolean).join(" "),
+        locale,
+      );
       return (!deferredQuery || searchText.includes(deferredQuery))
         && (format === "ALL" || upload.format === format)
         && matchesThema(subjectCodes, subjectCode);
@@ -136,42 +144,42 @@ function MemberLibraryPage() {
     return matching.sort((left, right) => {
       const leftMetadata = left.draftMetadata ?? left.detectedMetadata;
       const rightMetadata = right.draftMetadata ?? right.detectedMetadata;
-      if (sort === "title") return (leftMetadata?.title ?? left.originalFilename).localeCompare(rightMetadata?.title ?? right.originalFilename, "zh-CN");
-      if (sort === "author") return (leftMetadata?.authors.join(" / ") ?? "").localeCompare(rightMetadata?.authors.join(" / ") ?? "", "zh-CN");
+      if (sort === "title") return compareLocaleText(leftMetadata?.title ?? left.originalFilename, rightMetadata?.title ?? right.originalFilename, locale);
+      if (sort === "author") return compareLocaleText(leftMetadata?.authors.join(" / ") ?? "", rightMetadata?.authors.join(" / ") ?? "", locale);
       return right.updatedAt.localeCompare(left.updatedAt);
     });
-  }, [canUpload, categoryId, deferredQuery, format, readyUploadDrafts, sort, subjectCode]);
+  }, [canUpload, categoryId, deferredQuery, format, locale, readyUploadDrafts, sort, subjectCode]);
 
   if (booksQuery.isError && !booksQuery.data) return <RequestErrorPage error={booksQuery.error} retrying={booksQuery.isFetching} onRetry={() => void booksQuery.refetch()} />;
 
   const emptyTitle = activeCount
-    ? (hasReadyUploadDrafts ? "未找到匹配的已入库书籍" : "未找到匹配的书籍")
-    : (hasReadyUploadDrafts || (canUpload && uploadsQuery.isError) ? "暂无已入库书籍" : EMPTY_CATALOG_TITLE);
+    ? (hasReadyUploadDrafts ? t("catalog.library.emptyFilteredWithDrafts") : t("catalog.library.emptyFiltered"))
+    : (hasReadyUploadDrafts || (canUpload && uploadsQuery.isError) ? t("catalog.library.emptyWithDrafts") : emptyCopy.catalog);
 
   return (
     <LibraryCatalogView
-      sectionTitle="全部藏书"
+      sectionTitle={t("catalog.library.sectionTitle")}
       canQuery={canQuery}
       filterParams={filterParams}
-      actions={can("library.upload") ? <Button variant="contained" onClick={() => setUploadOpen(true)} sx={{ whiteSpace: "nowrap" }}>上传书籍</Button> : undefined}
+      actions={can("library.upload") ? <Button variant="contained" onClick={() => setUploadOpen(true)} sx={{ whiteSpace: "nowrap" }}>{t("catalog.library.uploadButton")}</Button> : undefined}
       beforeSection={
         <>
           {canUpload && uploadsQuery.isError && (
             <Stack role="alert" sx={{ alignItems: "flex-start", gap: `${tokens.spacing[3]}px`, mb: `${tokens.spacing[4]}px` }}>
-              <Typography color="error.main">草稿暂时无法读取，已入库书籍仍可继续浏览。</Typography>
+              <Typography color="error.main">{t("catalog.library.draftsLoadError")}</Typography>
               <Button variant="outlined" disabled={uploadsQuery.isFetching} onClick={() => void uploadsQuery.refetch()}>
-                {uploadsQuery.isFetching ? "正在重试" : "重试"}
+                {uploadsQuery.isFetching ? t("common.retrying") : t("common.retry")}
               </Button>
             </Stack>
           )}
           {canUpload && uploadsQuery.isPending && (
-            <Stack role="status" aria-label="正在读取书籍草稿" sx={{ minHeight: `${tokens.spacing[16]}px`, alignItems: "center", justifyContent: "center", mb: `${tokens.spacing[4]}px` }}>
-              <CircularProgress aria-label="正在读取书籍草稿" />
+            <Stack role="status" aria-label={t("catalog.library.draftsLoadingAriaLabel")} sx={{ minHeight: `${tokens.spacing[16]}px`, alignItems: "center", justifyContent: "center", mb: `${tokens.spacing[4]}px` }}>
+              <CircularProgress aria-label={t("catalog.library.draftsLoadingAriaLabel")} />
             </Stack>
           )}
           {filteredUploadDrafts.length > 0 && (
-            <Stack component="section" aria-label="待完善资料" spacing={2} sx={{ mb: `${tokens.spacing[6]}px` }}>
-              <Typography variant="h5" component="h2">待完善资料</Typography>
+            <Stack component="section" aria-label={t("catalog.library.draftsSectionTitle")} spacing={2} sx={{ mb: `${tokens.spacing[6]}px` }}>
+              <Typography variant="h5" component="h2">{t("catalog.library.draftsSectionTitle")}</Typography>
               <Box sx={bookGridSx}>
                 {filteredUploadDrafts.map(upload => (
                   <BookUploadDraftCard
@@ -197,15 +205,15 @@ function MemberLibraryPage() {
       triggerRef={triggerRef}
       onLoadMore={loadNextPage}
       onRetryNextPage={() => void booksQuery.fetchNextPage()}
-      summaryText={activeCount > 0 ? (query ? `找到 ${books.length} 本已入库藏书` : `已加载 ${books.length} 本已入库藏书`) : undefined}
-      noQueryPermissionMessage="当前角色没有查询书籍目录的权限。可切换到公开藏书范围查询公开书籍。"
-      loadingLabel="正在加载藏书"
-      loadErrorMessage="书库暂时无法读取，请检查网络与书库连接。"
-      nextPageErrorMessage="更多藏书加载失败，已经显示的书籍不受影响。"
-      scrollHintText="继续向下浏览，将自动加载更多藏书"
+      summaryText={activeCount > 0 ? (query ? t("catalog.library.summaryFound", { count: books.length }) : t("catalog.library.summaryLoaded", { count: books.length })) : undefined}
+      noQueryPermissionMessage={t("catalog.library.noQueryPermission")}
+      loadingLabel={t("catalog.library.loadingLabel")}
+      loadErrorMessage={t("catalog.library.loadError")}
+      nextPageErrorMessage={t("catalog.library.nextPageError")}
+      scrollHintText={t("catalog.library.scrollHint")}
       emptyTitle={emptyTitle}
       suppressEmptyState={canUpload && uploadsQuery.isPending}
-      footerText={!booksQuery.hasNextPage && books.length > 36 ? `已加载全部 ${books.length} 本藏书` : undefined}
+      footerText={!booksQuery.hasNextPage && books.length > 36 ? t("catalog.library.footerAllLoaded", { count: books.length }) : undefined}
       renderBookCard={book => (
         <BookCard
           book={book}
@@ -230,7 +238,16 @@ function MemberLibraryPage() {
             type={operation?.type ?? null}
             onClose={() => setOperation(null)}
             onCompleted={(result) => {
-              setNotice(result.status === "SUCCEEDED" ? `任务已完成：${result.stage ?? result.status}` : "文件任务已提交，可在「文件操作记录」中查看进度");
+              const stageMap = messages.settings.fileOperations.stages;
+              const statusMap = messages.settings.fileOperations.statuses;
+              const stageLabel = result.stage && result.stage in stageMap
+                ? stageMap[result.stage as keyof typeof stageMap]
+                : result.status in statusMap
+                  ? statusMap[result.status as keyof typeof statusMap]
+                  : (result.stage ?? result.status);
+              setNotice(result.status === "SUCCEEDED"
+                ? t("catalog.library.fileTaskCompleted", { stage: stageLabel })
+                : t("catalog.library.fileTaskSubmitted"));
               void queryClient.invalidateQueries({ queryKey: ["books"] });
               void queryClient.invalidateQueries({ queryKey: ["recycle-bin"] });
             }}
@@ -242,11 +259,11 @@ function MemberLibraryPage() {
           />
           <Snackbar open={Boolean(notice)} autoHideDuration={4500} onClose={() => setNotice("")} message={notice} />
           {showBackToTop && (
-            <Tooltip title="回到顶部">
+            <Tooltip title={t("catalog.library.backToTop")}>
               <Fab
                 color="primary"
                 size="medium"
-                aria-label="回到顶部"
+                aria-label={t("catalog.library.backToTop")}
                 onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
                 sx={{
                   position: "fixed",

@@ -18,6 +18,12 @@ public class TwoFactorController {
     public TwoFactorService.Policy policy() { return service.policy(); }
     @PutMapping("/users/vault-policy") @PreAuthorize("hasRole('OWNER')")
     public TwoFactorService.Policy policy(@Valid @RequestBody Policy input,Principal principal) { return service.savePolicy(input.enabled(),input.revision(),principal); }
+    @GetMapping("/users/login-two-factor-policy") @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    public TwoFactorService.Policy loginPolicy() { return service.loginPolicy(); }
+    @PutMapping("/users/login-two-factor-policy") @PreAuthorize("hasRole('OWNER')")
+    public TwoFactorService.Policy loginPolicy(@Valid @RequestBody LoginPolicyInput input, Principal principal) {
+        return service.saveLoginPolicy(input.enabled(), input.revision(), principal);
+    }
     @GetMapping("/auth/two-factor/status")
     public TwoFactorService.Status status(Principal p,HttpServletRequest request) { return service.status(p,request.getSession(false)); }
     @PostMapping("/auth/two-factor/enrollment")
@@ -33,6 +39,7 @@ public class TwoFactorController {
     @PostMapping("/auth/two-factor/reset")
     public ResponseEntity<Void> reset(@Valid @RequestBody Reset input,Principal p,HttpServletRequest request) { service.reset(input.password(),input.code(),input.recovery(),p,request.getSession()); return ResponseEntity.noContent().build(); }
     public record Policy(@NotNull Boolean enabled,@Min(0) long revision) {}
+    public record LoginPolicyInput(@NotNull Boolean enabled, @Min(0) Long revision) {}
     public record Password(@NotBlank @Size(max=256) String password) {}
     public record Confirmation(@NotNull UUID id,@NotBlank @Pattern(regexp="[0-9]{6}") String code) {}
     public record Verification(@NotBlank @Size(max=80) String code,boolean recovery) {}

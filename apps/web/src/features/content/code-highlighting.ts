@@ -11,6 +11,9 @@ import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
+import { getActiveLocale } from "../../i18n/active-locale";
+import { translate } from "../../i18n/messages";
+import type { AppLocale } from "../../i18n/types";
 
 const highlighter = hljs.newInstance();
 const languages = { bash, cpp, css, go, java, javascript, json, python, sql, typescript, xml, yaml };
@@ -30,12 +33,19 @@ const tokenGroups: Record<string, Group> = {
 interface Segment { node: Text; start: number; end: number }
 interface Token { start: number; end: number; group: Group }
 const cache = new WeakMap<Element, { source: string; language: string; html: string; detectedLanguage?: string }>();
-const languageLabels: Record<string, string> = {
+const staticLanguageLabels: Record<string, string> = {
   bash: "Bash", shell: "Bash", sh: "Bash", zsh: "Bash", cpp: "C++", "c++": "C++", css: "CSS",
   go: "Go", golang: "Go", java: "Java", javascript: "JavaScript", js: "JavaScript", json: "JSON",
   python: "Python", py: "Python", sql: "SQL", typescript: "TypeScript", ts: "TypeScript",
-  xml: "XML", html: "HTML", yaml: "YAML", yml: "YAML", text: "纯文本", plaintext: "纯文本", none: "纯文本",
+  xml: "XML", html: "HTML", yaml: "YAML", yml: "YAML",
 };
+
+function resolveCodeLanguageLabel(language: string, locale: AppLocale): string {
+  if (language === "text" || language === "plaintext" || language === "none") {
+    return translate(locale, "content.markdown.plainText");
+  }
+  return staticLanguageLabels[language] ?? language;
+}
 
 // 保留捕获代码中的换行、空格与原节点；BR 仅在词法分析输入中代表换行。
 // Preserve captured text and nodes; BR contributes a newline only to the lexer input.
@@ -70,7 +80,7 @@ function highlighted(code: Element, source: string) {
 }
 
 // Header labels use attributes and CSS, preserving the nodes referenced by saved reading CFIs.
-function labelCodeBlocks(document: Document) {
+function labelCodeBlocks(document: Document, locale: AppLocale) {
   for (const pre of document.querySelectorAll("pre")) {
     const code = pre.querySelector(":scope > code");
     const target = code ?? pre;
@@ -79,7 +89,7 @@ function labelCodeBlocks(document: Document) {
     const classes = `${target.className} ${pre.className}`;
     const declared = /\b(?:language|lang)-([\w+-]+)/iu.exec(classes)?.[1].toLowerCase();
     const language = declared ?? (result !== undefined ? cache.get(target)?.detectedLanguage : undefined) ?? "plaintext";
-    pre.setAttribute("data-bk-code-language", languageLabels[language] ?? language);
+    pre.setAttribute("data-bk-code-language", resolveCodeLanguageLabel(language, locale));
     // Captured three-dot toolbar images precede the code in an otherwise empty wrapper.
     // Keep the original image/wrapper in the DOM; ordinary body and inline code images are untouched.
     const header = pre.firstElementChild;
@@ -113,9 +123,9 @@ function tokens(document: Document, html: string) {
 }
 
 /** Only call with already-sanitized display HTML; saved article HTML stays unchanged. */
-export function highlightSanitizedCodeHtml(html: string) {
+export function highlightSanitizedCodeHtml(html: string, locale: AppLocale = getActiveLocale()) {
   const document = new DOMParser().parseFromString(html, "text/html");
-  labelCodeBlocks(document);
+  labelCodeBlocks(document, locale);
   for (const code of document.querySelectorAll("pre > code")) {
     const result = highlighted(code, codeSource(code).source);
     if (result !== undefined) { code.innerHTML = result; code.classList.add("hljs"); }
@@ -125,8 +135,12 @@ export function highlightSanitizedCodeHtml(html: string) {
 
 // 阅读器使用原生范围着色，不插入 token 包装节点，避免改动已保存的 CFI 路径。
 // Native range painting keeps the reader DOM and saved CFI paths intact.
-export function highlightReaderCode(document: Document, excludedSelector?: string) {
-  labelCodeBlocks(document);
+export function highlightReaderCode(
+  document: Document,
+  excludedSelector?: string,
+  locale: AppLocale = getActiveLocale(),
+) {
+  labelCodeBlocks(document, locale);
   const view = document.defaultView as (Window & typeof globalThis) | null;
   const registry = view?.CSS?.highlights;
   const HighlightClass = view?.Highlight;

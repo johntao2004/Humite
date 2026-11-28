@@ -395,3 +395,35 @@ it('shows empty candidate fields as unavailable and preserves manual fields when
   expect(update.mock.calls.at(-1)?.[1].sources.title).toBe('MANUAL');
   expect(update.mock.calls.at(-1)?.[1].sources.publisher).toBe('MANUAL');
 });
+
+it('renders English word count, candidate dates/languages, and draft autosave status when locale is en', async () => {
+  const epubUpload: BookUpload = {
+    ...upload,
+    format: 'EPUB',
+    metadataCandidates: [{ id: 'cand-en', provider: 'WIKIDATA', title: 'Candidate En', publishedDate: '2025-03', language: 'zh,en' }],
+    draftMetadata: { title: 'Test Book', authors: ['Author'], translators: [], tags: [], targetPath: 'Test.epub', wordCount: 12345, sources: {} },
+  };
+  render(<TestProviders locale="en"><UploadReview upload={epubUpload} onChanged={vi.fn()} onCommitted={vi.fn()} /></TestProviders>);
+  expect(screen.getByText('12,345 words')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Draft auto-saved');
+  expect(screen.getByRole('button', { name: 'Add to Library' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Online Match (1)' }));
+  const dialog = resultDialog('Online Match Results');
+  expect(within(dialog).getByText('Published: 2025-03')).toBeInTheDocument();
+  expect(within(dialog).getByText('Language: Chinese, English')).toBeInTheDocument();
+});
+
+it('joins multiple protection labels cleanly in zh-CN and en', () => {
+  const protectedUpload: BookUpload = {
+    ...upload,
+    encrypted: true,
+    drmProtected: true,
+    digitallySigned: true,
+  };
+  const zhView = render(<TestProviders locale="zh-CN"><UploadReview upload={protectedUpload} onChanged={vi.fn()} onCommitted={vi.fn()} /></TestProviders>);
+  expect(screen.getByText('该文件包含加密、DRM、数字签名标记；可以入库，但默认禁止元数据写回原文件。')).toBeInTheDocument();
+  zhView.unmount();
+
+  render(<TestProviders locale="en"><UploadReview upload={protectedUpload} onChanged={vi.fn()} onCommitted={vi.fn()} /></TestProviders>);
+  expect(screen.getByText('This file has encryption, DRM, digital signature protection; it can be added to the library, but metadata writeback is disabled by default.')).toBeInTheDocument();
+});

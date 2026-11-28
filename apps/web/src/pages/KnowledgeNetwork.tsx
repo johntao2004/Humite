@@ -1,10 +1,12 @@
 import { G6, type NetworkGraphOptions } from '@ant-design/graphs';
 import { memo, useEffect, useRef, useState } from 'react';
 import { _AntAlert as Alert } from '@/ui/antd';
+import { useI18n } from '../i18n/I18nContext';
 
 // 即使 StrictMode 或路由清理发生，也要等异步布局结束再释放图实例。
 /** Keep async layout alive until it settles, even during StrictMode or route cleanup. */
 export const KnowledgeNetwork = memo(function KnowledgeNetwork({ options }: { options: NetworkGraphOptions }) {
+  const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -36,5 +38,5 @@ export const KnowledgeNetwork = memo(function KnowledgeNetwork({ options }: { op
       }
     };
   }, [options]);
-  return <div className="bk-knowledge-network">{failed && <Alert type="error" title="图谱画布加载失败，请刷新页面重试" />}<div ref={container} className="bk-knowledge-network-surface" /></div>;
+  return <div className="bk-knowledge-network">{failed && <Alert type="error" title={t('knowledge.network.renderError')} />}<div ref={container} className="bk-knowledge-network-surface" /></div>;
 });

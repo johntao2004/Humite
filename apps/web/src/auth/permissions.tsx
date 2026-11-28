@@ -5,12 +5,81 @@ import catalog from "../../../server/src/main/resources/role-permissions.json";
 import { api, request } from "../api/client";
 import { useAuth } from "./AuthContext";
 import type { UserRole } from "../domain/types";
+import { getActiveLocale } from "../i18n/active-locale";
+import { useI18n } from "../i18n/I18nContext";
+import { translate } from "../i18n/messages";
 import { AccessDeniedPage } from "../pages/AccessDeniedPage";
 import { Button } from "../ui/buttons";
 import { CircularProgress } from "../ui/feedback";
-import { HttpErrorPage, pageFailure, type PageFailure } from "../pages/HttpErrorPage";
+import { HttpErrorPage, pageFailure } from "../pages/HttpErrorPage";
+import { normalizeSettingsHash } from "../pages/settings-navigation";
 
-export interface PermissionDefinition { code: string; group: string; label: string; kind: string; roles: UserRole[]; requires: string[] }
+export interface PermissionDefinition {
+  code: string;
+  group: string;
+  groupKey?: string;
+  label: string;
+  kind: string;
+  roles: UserRole[];
+  requires: string[];
+}
+
+export type PermissionGroupKey =
+  | "library"
+  | "reader"
+  | "knowledge"
+  | "virtualLibrary"
+  | "articles"
+  | "booklists"
+  | "notes"
+  | "vault"
+  | "settingsRoots"
+  | "settingsOperations"
+  | "settingsRecycle"
+  | "settingsUsers"
+  | "settingsSessions"
+  | "settingsLogs"
+  | "settingsSecurity"
+  | "settingsFonts"
+  | "settingsAi"
+  | "settingsMetadata"
+  | "settingsSite"
+  | "settingsMail"
+  | "roles"
+  | "settingsUpdates";
+
+const codePrefixGroupKey: ReadonlyArray<readonly [string, PermissionGroupKey]> = [
+  ["library.", "library"],
+  ["reader.", "reader"],
+  ["knowledge.", "knowledge"],
+  ["virtual.", "virtualLibrary"],
+  ["articles.", "articles"],
+  ["booklists.", "booklists"],
+  ["notes.", "notes"],
+  ["vault.", "vault"],
+  ["settings.roots.", "settingsRoots"],
+  ["settings.operations.", "settingsOperations"],
+  ["settings.recycle.", "settingsRecycle"],
+  ["settings.users.", "settingsUsers"],
+  ["settings.sessions.", "settingsSessions"],
+  ["settings.logs.", "settingsLogs"],
+  ["settings.security.", "settingsSecurity"],
+  ["settings.fonts.", "settingsFonts"],
+  ["settings.ai.", "settingsAi"],
+  ["settings.metadata.", "settingsAi"],
+  ["settings.site.", "settingsSite"],
+  ["settings.mail.", "settingsMail"],
+  ["roles.", "roles"],
+  ["settings.updates.", "settingsUpdates"],
+];
+
+export function permissionGroupKey(permission: Pick<PermissionDefinition, "code" | "groupKey">): string {
+  if (permission.groupKey?.trim()) return permission.groupKey.trim();
+  const matched = codePrefixGroupKey.find(([prefix]) => permission.code.startsWith(prefix));
+  if (matched) return matched[1];
+  return permission.code.split(".")[0] || permission.code;
+}
+
 export const permissionCatalog = catalog as PermissionDefinition[];
 export interface RolePolicy { revision: number; grants: Record<UserRole, string[]> }
 interface PermissionSnapshot { role: UserRole; revision: number; grants: string[] }
@@ -25,7 +94,7 @@ export const rolePermissionApi = {
   save: async (policy: RolePolicy) => {
     const grants = { ADMIN: policy.grants.ADMIN, MEMBER: policy.grants.MEMBER };
     if (!api.isDemo) return request<RolePolicy>("/role-permissions", { method: "PUT", body: JSON.stringify({ revision: policy.revision, grants }) });
-    if (demoRolePolicy().revision !== policy.revision) throw new Error("权限配置已更新，请重新加载后再保存。");
+    if (demoRolePolicy().revision !== policy.revision) throw new Error(translate(getActiveLocale(), "permissions.demoRevisionConflict"));
     const result = { revision: policy.revision + 1, grants: { ...grants, OWNER: defaultGrants("OWNER") } };
     sessionStorage.setItem(demoKey, JSON.stringify(result)); return result;
   },
@@ -34,14 +103,19 @@ export const settingsPermissions: Record<string, string> = {
   "#catalog/library-roots": "settings.roots.view", "#catalog/operations": "settings.operations.view", "#catalog/recycle-bin": "settings.recycle.view",
   "#users": "settings.users.view", "#users/roles": "roles.manage", "#users/sessions": "settings.sessions.view", "#users/logins": "settings.logs.view", "#users/security": "settings.security.view",
   "#services/personalization": "settings.site.view", "#services/reader-fonts": "settings.fonts.view", "#services/mail": "settings.mail.view", "#services/ai": "settings.ai.view", "#services/metadata": "settings.metadata.view",
+  "#system/updates": "settings.updates.view",
 };
 export function routePermission(path: string, hash = ""): string | undefined {
-  if (path === "/settings") return settingsPermissions[hash];
+  if (path === "/settings") {
+    if (hash === "#recovery-email" || hash === "#display-books") return undefined;
+    return settingsPermissions[normalizeSettingsHash(hash)];
+  }
   if (path === "/admin/users") return "settings.users.view";
   if (path === "/admin/library-roots") return "settings.roots.view";
   if (path === "/admin/file-operations") return "settings.operations.view";
   if (path.includes("recycle-bin")) return "settings.recycle.view";
   if (path === "/admin/reader-fonts") return "settings.fonts.view";
+  if (path === "/admin/updates") return "settings.updates.view";
   if (path === "/library/overview") return "library.overview";
   if (path.startsWith("/library/uploads/")) return "library.view";
   if (/^\/library\/books\/[^/]+\/edit$/.test(path)) return "library.view";
@@ -65,9 +139,18 @@ export function routePermission(path: string, hash = ""): string | undefined {
   return undefined;
 }
 export function usePermissions() {
+  const { locale } = useI18n();
   const { user, ready: authReady } = useAuth();
-  const query = useQuery({ queryKey: ["role-permissions-current", user?.id], enabled: Boolean(user) && !api.isDemo,
-    queryFn: () => request<PermissionSnapshot>("/auth/permissions"), staleTime: 10_000, retry: false });
+  const query = useQuery({
+    queryKey: ["role-permissions-current", user?.id, locale],
+    enabled: Boolean(user) && !api.isDemo,
+    queryFn: () => request<PermissionSnapshot>("/auth/permissions"),
+    placeholderData: (previousData, previousQuery) => (
+      previousQuery?.queryKey[1] === user?.id ? previousData : undefined
+    ),
+    staleTime: 10_000,
+    retry: false,
+  });
   const demo = api.isDemo ? demoRolePolicy() : undefined;
   const grants = user ? (api.isDemo ? (user.role === "OWNER" ? defaultGrants("OWNER") : demo?.grants[user.role] ?? []) : query.isError ? [] : query.data?.grants ?? []) : [];
   const can = (code: string) => Boolean(user && grants.includes(code));
@@ -76,9 +159,15 @@ export function usePermissions() {
     if (pathname === "/discover" || pathname.startsWith("/discover/")) {
       return !user || can("booklists.view") || can("articles.collections.view");
     }
+    if (pathname === "/settings") {
+      if (hash === "#recovery-email" || hash === "#display-books") return true;
+      const normalized = normalizeSettingsHash(hash);
+      if (!normalized) return Object.values(settingsPermissions).some(can);
+      const sectionPermission = settingsPermissions[normalized];
+      return sectionPermission ? can(sectionPermission) : Object.values(settingsPermissions).some(can);
+    }
     const permission = routePermission(pathname, hash);
     if (!user) return ["/library", "/search", "/categories", "/booklists", "/reader", "/virtual-library"].some(p => pathname === p || pathname.startsWith(`${p}/`));
-    if (pathname === "/settings" && !hash) return Object.values(settingsPermissions).some(can);
     return !permission || can(permission);
   };
   return { can, canVisit, grants, role: query.data?.role ?? user?.role, ready: authReady && (!user || api.isDemo || query.isSuccess), error: query.isError,
@@ -86,12 +175,17 @@ export function usePermissions() {
 }
 /** Guard before children mount: hiding navigation alone cannot protect queries or a bookmarked route. */
 export function PermissionBoundary({ children }: PropsWithChildren) {
+  const { locale, t } = useI18n();
   const access = usePermissions(); const location = useLocation(); const client = useQueryClient();
-  const [lastFailure, setLastFailure] = useState<PageFailure | null>(null);
-  const failure = access.error ? pageFailure(access.requestError) : !access.ready ? lastFailure : null;
+  const [lastError, setLastError] = useState<{ error: unknown } | null>(null);
+  const failure = access.error
+    ? pageFailure(access.requestError, locale)
+    : !access.ready && lastError
+      ? pageFailure(lastError.error, locale)
+      : null;
   useEffect(() => {
-    if (access.error) setLastFailure(pageFailure(access.requestError));
-    else if (access.ready) setLastFailure(null);
+    if (access.error) setLastError({ error: access.requestError });
+    else if (access.ready) setLastError(null);
   }, [access.error, access.requestError, access.ready]);
   const recovering = failure !== null;
   useEffect(() => {
@@ -109,8 +203,8 @@ export function PermissionBoundary({ children }: PropsWithChildren) {
     }
     previous.current = signature;
   }, [access.ready, client, signature]);
-  if (failure !== null) return <HttpErrorPage failure={failure} title="无法确认功能权限"
-    actions={<Button disabled={access.fetching} onClick={() => void access.retry()}>{access.fetching ? "正在重试…" : "重试"}</Button>} />;
+  if (failure !== null) return <HttpErrorPage failure={failure} title={t("permissions.loadErrorTitle")}
+    actions={<Button disabled={access.fetching} onClick={() => void access.retry()}>{access.fetching ? t("common.retrying") : t("common.retry")}</Button>} />;
   if (!access.ready) return <CircularProgress />;
   if (!access.canVisit(location.pathname, location.hash)) return <AccessDeniedPage reason="INSUFFICIENT_ROLE" returnTo={`${location.pathname}${location.search}${location.hash}`} />;
   return children;

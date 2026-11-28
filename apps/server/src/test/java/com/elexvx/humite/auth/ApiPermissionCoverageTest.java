@@ -67,7 +67,21 @@ class ApiPermissionCoverageTest {
         assertThat(ApiPermissionPolicy.required("GET", "/api/v1/vault/objects/00000000-0000-0000-0000-000000000001/chunks/0")).isEqualTo(Set.of("vault.read"));
         assertThat(ApiPermissionPolicy.required("PUT", "/api/v1/vault/objects/00000000-0000-0000-0000-000000000001/state")).isEqualTo(Set.of("vault.read"));
         assertThat(ApiPermissionPolicy.required("DELETE", "/api/v1/vault/objects/00000000-0000-0000-0000-000000000001")).isEqualTo(Set.of("vault.delete"));
-        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/two-factor/vault/verify")).isEqualTo(Set.of("vault.use"));
+        assertThat(ApiPermissionPolicy.required("GET", "/api/v1/auth/two-factor/status")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/two-factor/enrollment")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/two-factor/confirm")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/two-factor/verify")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/two-factor/lock")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/two-factor/renew")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/two-factor/reset")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("GET", "/api/v1/auth/recovery/options")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/recovery/two-factor/reset")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/login/two-factor/verify")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/login/two-factor/enrollment")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/login/two-factor/confirm")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/auth/login/two-factor/cancel")).isEmpty();
+        assertThat(ApiPermissionPolicy.required("GET", "/api/v1/users/login-two-factor-policy")).isEqualTo(Set.of("settings.security.view"));
+        assertThat(ApiPermissionPolicy.required("PUT", "/api/v1/users/login-two-factor-policy")).isEqualTo(Set.of("settings.security.edit"));
     }
     @Test void articleProgressEndpointKeepsReadGrantWhileAnnotationDeltaHasItsOwnGrant() {
         assertThat(ApiPermissionPolicy.required("GET", "/api/v1/articles/00000000-0000-0000-0000-000000000001/reading")).isEqualTo(Set.of("articles.read"));
@@ -99,6 +113,14 @@ class ApiPermissionCoverageTest {
         assertThat(searchedBooks).isEqualTo(Set.of("library.query"));
         assertThat(Collections.disjoint(searchedBooks, Set.of("library.search.view"))).isTrue();
         assertThat(ApiPermissionPolicy.required("GET", "/api/v1/display-books", "q=needle")).isEqualTo(Set.of("library.query"));
+    }
+    @Test void systemUpdatesRequireViewForReadsAndManageForMutations() {
+        assertThat(ApiPermissionPolicy.required("GET", "/api/v1/system-updates/status")).isEqualTo(Set.of("settings.updates.view"));
+        assertThat(ApiPermissionPolicy.required("GET", "/api/v1/system-updates/upgrade/current")).isEqualTo(Set.of("settings.updates.view"));
+        assertThat(ApiPermissionPolicy.required("PUT", "/api/v1/system-updates/settings")).isEqualTo(Set.of("settings.updates.manage"));
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/system-updates/check")).isEqualTo(Set.of("settings.updates.manage"));
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/system-updates/dismiss")).isEqualTo(Set.of("settings.updates.manage"));
+        assertThat(ApiPermissionPolicy.required("POST", "/api/v1/system-updates/upgrade")).isEqualTo(Set.of("settings.updates.manage"));
     }
     @Test void everyActualApiEndpointHasAnExplicitPermissionClassification() throws Exception {
         var catalog = new RolePermissionService(mock(org.jooq.DSLContext.class),mock(UserRepository.class),mock(AuditService.class));

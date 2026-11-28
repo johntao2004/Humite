@@ -53,7 +53,7 @@ class RolePermissionsNativePersistenceTest {
         var input=without(UserRole.ADMIN,"knowledge.generate"); var saved=permissions.update(input,owner);
         assertThat(saved.revision()).isEqualTo(1);
         assertThat(db.fetchOne("select grants->>'_permissionModelVersion' as version from role_permission_policy where id = 1")
-            .get("version", String.class)).isEqualTo("4");
+            .get("version", String.class)).isEqualTo("5");
         assertThat(new RolePermissionService(db,users,new AuditService(db)).snapshot(admin).grants()).doesNotContain("knowledge.generate");
         assertThat(assertThrows(ApiException.class,()->permissions.update(input,owner)).code()).isEqualTo("ROLE_POLICY_CONFLICT");
         assertThat(db.fetchCount(db.selectFrom("audit_events").where("event_type = 'ROLE_PERMISSIONS_UPDATED'"))).isEqualTo(1);

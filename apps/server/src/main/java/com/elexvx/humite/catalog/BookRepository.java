@@ -1,15 +1,20 @@
 package com.elexvx.humite.catalog;
 
 import com.elexvx.humite.common.ApiException;
+import com.elexvx.humite.common.HumiteMessages;
+import com.elexvx.humite.common.RequestLocaleResolver;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,9 +23,20 @@ import org.springframework.transaction.annotation.Transactional;
 // Cross-module book/file gateway; listings include user progress, while file-row updates do not move filesystem content.
 public class BookRepository {
     private final DSLContext dsl;
+    private final HumiteMessages messages;
 
     public BookRepository(DSLContext dsl) {
+        this(dsl, (HumiteMessages) null);
+    }
+
+    @Autowired
+    public BookRepository(DSLContext dsl, ObjectProvider<HumiteMessages> messagesProvider) {
+        this(dsl, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+    }
+
+    BookRepository(DSLContext dsl, HumiteMessages messages) {
         this.dsl = dsl;
+        this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
 
     /** Mirrors the ordinary catalog's AVAILABLE-file boundary; callers enforce library.view. */
@@ -266,7 +282,7 @@ public class BookRepository {
                 record.get("primary_author", String.class), record.get("series_name", String.class), record.get("description", String.class),
                 BookFormat.valueOf(record.get("format", String.class)), coverUrl(bookId, record.get("updated_at", OffsetDateTime.class)),
                 progress == null ? 0 : progress.multiply(java.math.BigDecimal.valueOf(100)).intValue(),
-                formatWordCount(record.get("word_count", Long.class)),
+                formatWordCount(record.get("word_count", Long.class), messages.currentLocale()),
                 record.get("created_at", OffsetDateTime.class), record.get("root_name", String.class),
                 record.get("relative_path", String.class), record.get("fingerprint", String.class),
                 BookFileStatus.valueOf(record.get("status", String.class)), tags == null ? List.of() : Arrays.asList(tags),
@@ -281,10 +297,24 @@ public class BookRepository {
     public record CatalogRevision(UUID userId, long revision, OffsetDateTime readingUpdatedAt) {}
     public record CoverLocation(String relativePath, String configuredRoot, String canonicalRoot) {}
 
-    private String formatWordCount(Long value) {
+    public static String formatWordCount(Long value) {
+        return formatWordCount(value, HumiteMessages.defaultInstance().currentLocale());
+    }
+
+    public static String formatWordCount(Long value, Locale locale) {
         if (value == null) return null;
-        if (value >= 10_000) return String.format(java.util.Locale.ROOT, "%.1f 万字", value / 10_000.0);
-        return value + " 字";
+        Locale target = locale != null && RequestLocaleResolver.EN.getLanguage().equalsIgnoreCase(locale.getLanguage())
+                ? RequestLocaleResolver.EN
+                : RequestLocaleResolver.ZH_CN;
+        HumiteMessages resolver = HumiteMessages.defaultInstance();
+        if (value >= 10_000) {
+            double divisor = RequestLocaleResolver.EN.equals(target) ? 1_000.0 : 10_000.0;
+            return resolver.get(target, "catalog.word_count.compact", String.format(Locale.ROOT, "%.1f", value / divisor));
+        }
+        if (value == 1L) {
+            return resolver.get(target, "catalog.word_count.singular", String.valueOf(value));
+        }
+        return resolver.get(target, "catalog.word_count.exact", String.valueOf(value));
     }
 
     private String coverUrl(UUID bookId, OffsetDateTime updatedAt) {
@@ -302,7 +332,7 @@ public class BookRepository {
                 if (expectedSort == BookSort.RECENT) OffsetDateTime.parse(key);
                 return new Cursor(key, UUID.fromString(parts[2]));
             } catch (RuntimeException exception) {
-                throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "分页游标无效。");
+                throw ApiException.localizedBadRequest("INVALID_CURSOR", "error.catalog.invalid_cursor");
             }
         }
 

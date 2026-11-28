@@ -4,14 +4,24 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PropsWithChildren } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../auth/AuthContext";
+import type { AppLocale } from "../domain/types";
+import { I18nProvider } from "../i18n/I18nContext";
 import { HumiteThemeProvider } from "../theme/HumiteThemeProvider";
 
-export function TestProviders({ children, initialPath = "/" }: PropsWithChildren<{ initialPath?: string }>) {
+export function TestProviders({
+  children,
+  initialPath = "/",
+  locale = "zh-CN",
+}: PropsWithChildren<{ initialPath?: string; locale?: AppLocale | "auto" }>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[initialPath]}>
-        <AuthProvider><HumiteThemeProvider>{children}</HumiteThemeProvider></AuthProvider>
+        <AuthProvider>
+          <I18nProvider browserLanguagesOverride={locale === "auto" ? undefined : [locale]}>
+            <HumiteThemeProvider>{children}</HumiteThemeProvider>
+          </I18nProvider>
+        </AuthProvider>
       </MemoryRouter>
     </QueryClientProvider>
   );

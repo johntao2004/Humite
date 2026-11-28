@@ -72,8 +72,8 @@ public class KnowledgeDraftService {
         List<AiMetadataService.KnowledgePoint> points;
         int sampled = 0;
         int total = 0;
-        if (draft == null) throw ApiException.badRequest("INVALID_KNOWLEDGE_DRAFT", "知识点草稿格式无效。");
-        if (draft.points() == null) throw ApiException.badRequest("INVALID_KNOWLEDGE_POINTS", "知识点列表格式无效。");
+        if (draft == null) throw ApiException.localizedBadRequest("INVALID_KNOWLEDGE_DRAFT", "error.knowledge.invalid_draft");
+        if (draft.points() == null) throw ApiException.localizedBadRequest("INVALID_KNOWLEDGE_POINTS", "error.knowledge.invalid_points");
         requireFingerprint(draft.fingerprint(), before.fingerprint());
         if (draft.points().isEmpty()) {
             points = List.of();
@@ -102,11 +102,11 @@ public class KnowledgeDraftService {
     public List<AiMetadataService.KnowledgePoint> validateUpload(KnowledgeDraft draft, String expectedFingerprint,
                                                                    BookTextSampler.Sample sample) {
         if (draft == null) return null;
-        if (draft.points() == null) throw ApiException.badRequest("INVALID_KNOWLEDGE_POINTS", "知识点列表格式无效。");
+        if (draft.points() == null) throw ApiException.localizedBadRequest("INVALID_KNOWLEDGE_POINTS", "error.knowledge.invalid_points");
         requireFingerprint(draft.fingerprint(), expectedFingerprint);
         if (draft.points().isEmpty()) return List.of();
         if (sample == null || sample.passages().isEmpty()) {
-            throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "当前正文不再包含可验证的知识点证据，请重新分析。");
+            throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.evidence_unavailable");
         }
         return verifyPoints(draft.points(), sample);
     }
@@ -115,7 +115,7 @@ public class KnowledgeDraftService {
                                                                        BookTextSampler.Sample sample) {
         requireFingerprint(draft.fingerprint(), fingerprint);
         if (sample.passages().isEmpty()) {
-            throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "当前正文不再包含可验证的知识点证据，请重新分析。");
+            throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.evidence_unavailable");
         }
         return verifyPoints(draft.points(), sample);
     }
@@ -133,7 +133,7 @@ public class KnowledgeDraftService {
         } catch (ApiException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "无法读取当前正文，请重新打开书目后重试。");
+            throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.source_unreadable");
         }
     }
 
@@ -143,15 +143,15 @@ public class KnowledgeDraftService {
         } catch (ApiException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "无法验证当前正文文件，请重新打开书目后重试。");
+            throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.source_unverifiable");
         }
     }
 
     private BookFile currentFile(UUID bookId) {
-        if (!books.exists(bookId)) throw ApiException.notFound("BOOK_NOT_FOUND", "书籍不存在。");
+        if (!books.exists(bookId)) throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found_short");
         return books.findPreferredFile(bookId)
                 .filter(file -> file.bookId().equals(bookId) && file.status() == BookFileStatus.AVAILABLE)
-                .orElseThrow(() -> ApiException.notFound("BOOK_FILE_NOT_FOUND", "没有可读取的普通书籍文件。"));
+                .orElseThrow(() -> ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.catalog.book_file_readable_not_found"));
     }
 
     private void authorizeBook(Principal principal) {
@@ -166,14 +166,14 @@ public class KnowledgeDraftService {
 
     private void requireFingerprint(String supplied, String expected) {
         if (supplied == null || supplied.isBlank() || expected == null || !supplied.equals(expected)) {
-            throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "正文已变化，请重新分析知识点后再保存。");
+            throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.source_changed");
         }
     }
 
     private void sameFile(BookFile before, BookFile after) {
         if (after == null || after.status() != BookFileStatus.AVAILABLE || !before.id().equals(after.id())
                 || !before.fingerprint().equals(after.fingerprint())) {
-            throw ApiException.conflict("KNOWLEDGE_SOURCE_CHANGED", "正文已变化，请重新分析知识点后再保存。");
+            throw ApiException.localizedConflict("KNOWLEDGE_SOURCE_CHANGED", "error.knowledge.source_changed");
         }
     }
 }

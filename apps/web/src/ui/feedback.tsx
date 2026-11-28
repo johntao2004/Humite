@@ -8,6 +8,7 @@ import AntSpin from "antd/es/spin";
 import AntTag from "antd/es/tag";
 import AntTooltip from "antd/es/tooltip";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
+import { useI18n } from "../i18n/I18nContext";
 import { cssVarPath, mergeClassNames, sxClassName, useTheme, type BoxProps, type SxProps } from "./primitives";
 
 export function Alert({
@@ -44,7 +45,8 @@ export function Alert({
 }
 
 export function CircularProgress({ size = 32, color, ...props }: { size?: number | string; color?: string; sx?: SxProps } & Record<string, unknown>) {
-  return <span role="progressbar" aria-label="加载中" className="bk-circular-progress" {...props}><AntSpin size={typeof size === "number" && size < 28 ? "small" : "medium"} style={{ color: color ? cssVarPath(color) : undefined }} /></span>;
+  const { t } = useI18n();
+  return <span role="progressbar" aria-label={t("common.loading")} className="bk-circular-progress" {...props}><AntSpin size={typeof size === "number" && size < 28 ? "small" : "medium"} style={{ color: color ? cssVarPath(color) : undefined }} /></span>;
 }
 
 export function LinearProgress({ value = 0, variant = "determinate", sx, ...props }: { value?: number; variant?: "determinate" | "indeterminate"; sx?: SxProps } & Record<string, unknown>) {
