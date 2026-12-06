@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "repository": "johntao2004/Humite",
+  "generatedAt": "2026-12-06T20:04:38.345Z",
+  "stable": {
+    "tagName": "v1.1.2",
+    "version": "1.1.2",
+    "name": "Humite v1.1.2",
+    "body": "**Full Changelog**: https://github.com/johntao2004/Humite/compare/v1.1.1...v1.1.2",
+    "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.1.2",
+    "prerelease": false,
+    "publishedAt": "2026-12-06T20:04:37Z",
+    "dockerTags": [
+      "1.1.2",
+      "v1.1.2",
+      "latest"
+    ]
+  },
+  "prerelease": {
+    "tagName": "v1.1.2",
+    "version": "1.1.2",
+    "name": "Humite v1.1.2",
+    "body": "**Full Changelog**: https://github.com/johntao2004/Humite/compare/v1.1.1...v1.1.2",
+    "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.1.2",
+    "prerelease": false,
+    "publishedAt": "2026-12-06T20:04:37Z",
+    "dockerTags": [
+      "1.1.2",
+      "v1.1.2",
+      "latest"
+    ]
+  },
+  "releases": [
+    {
+      "tagName": "v1.1.2",
+      "version": "1.1.2",
+      "name": "Humite v1.1.2",
+      "body": "**Full Changelog**: https://github.com/johntao2004/Humite/compare/v1.1.1...v1.1.2",
+      "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.1.2",
+      "prerelease": false,
+      "publishedAt": "2026-12-06T20:04:37Z",
+      "dockerTags": [
+        "1.1.2",
+        "v1.1.2",
+        "latest"
+      ]
+    },
+    {
+      "tagName": "v1.1.1",
+      "version": "1.1.1",
+      "name": "Humite v1.1.1",
+      "body": "**Full Changelog**: https://github.com/johntao2004/Humite/compare/v1.1.0...v1.1.1",
+      "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.1.1",
+      "prerelease": false,
+      "publishedAt": "2026-12-06T19:39:51Z",
+      "dockerTags": [
+        "1.1.1",
+        "v1.1.1",
+        "latest"
+      ]
+    },
+    {
+      "tagName": "v1.1.0",
+      "version": "1.1.0",
+      "name": "Humite v1.1.0",
+      "body": "**Full Changelog**: https://github.com/johntao2004/Humite/compare/v1.0.0...v1.1.0",
+      "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.1.0",
+      "prerelease": false,
+      "publishedAt": "2026-12-06T19:13:48Z",
+      "dockerTags": [
+        "1.1.0",
+        "v1.1.0",
+        "latest"
+      ]
+    },
+    {
+      "tagName": "v1.0.0",
+      "version": "1.0.0",
+      "name": "Humite v1.0.0",
+      "body": "## Humite v1.0.0 首个正式发行版\n\nHumite（书林）是一座面向家庭与个人的自托管 NAS 数字藏书阁，内置三维明式藏书楼「观文藏阁」、EPUB / PDF 双引擎纸感阅读器、Thema 1.6 国际标准分类、网页文章采集与动态验证码加密书库。\n\n### 核心亮点\n- **观文藏阁（Three.js 二层明式三维书楼）**：真实馆藏 1:1 上架陈列、第一人称漫游、四时天色切换与每日读书签卡保存。\n- **双引擎阅读与笔记体系**：EPUB / PDF 自适应阅读、自定义字体上传、全站统一纸张 / 亮白 / 夜间三套主题、个人隔离多色高亮批注与阅读随笔。\n- **发现与编目整合**：书单与文章合集统一 `1:1` 正方形卡片网格、受控 NAS 文件事务、Open Library / Wikidata 元数据补全与按需动态拉取模型的 AI 辅助（无硬编码模型预设）。\n- **安全与权限边界**：基于 PostgreSQL 18 + Flyway 持久化，支持细粒度角色权限矩阵、密码策略与会期控制、2FA TOTP 加密书库与登录审计日志。\n- **全端体验统一**：桌面端与移动端顶部栏、返回控件、设置卡片与自适应书目资料排版全部对齐通过全站自动化视觉核验。\n\n### 快速部署（Docker Compose）\n```bash\ngit clone https://github.com/johntao2004/Silvae.git humite\ncd humite\nbash docker/deploy.sh\n```\n就绪后访问 `http://localhost:8080/setup` 创建首个 Owner 管理员账号，详细参数与手动部署方式见 [README.md](README.md)。",
+      "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.0.0",
+      "prerelease": false,
+      "publishedAt": "2026-11-23T08:54:07Z",
+      "dockerTags": [
+        "1.0.0",
+        "v1.0.0",
+        "latest"
+      ]
+    }
+  ]
+}
