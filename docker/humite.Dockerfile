@@ -22,8 +22,6 @@ RUN cd apps/server && ./mvnw -q -DskipTests package \
     && cp "${JAR_PATH}" /tmp/humite.jar
 
 FROM eclipse-temurin:21-jre-noble
-ARG HUMITE_VERSION=""
-LABEL org.opencontainers.image.version="${HUMITE_VERSION}"
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends curl ca-certificates openssl \
     && rm -rf /var/lib/apt/lists/* \
@@ -33,8 +31,10 @@ RUN apt-get update \
 WORKDIR /app
 COPY --chmod=0755 docker/entrypoint.sh /app/entrypoint.sh
 COPY --chmod=0644 --from=server-build /tmp/humite.jar /app/humite.jar
+ARG HUMITE_VERSION=""
+LABEL org.opencontainers.image.version="${HUMITE_VERSION}"
+RUN if [ -n "${HUMITE_VERSION}" ]; then printf '%s\n' "${HUMITE_VERSION}" > /app/VERSION && chmod 0644 /app/VERSION; fi
 EXPOSE 8080
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -Djava.io.tmpdir=/tmp/humite" \
-    HUMITE_UPDATES_CURRENT_VERSION="${HUMITE_VERSION}"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -Djava.io.tmpdir=/tmp/humite"
 USER 1000:1000
 ENTRYPOINT ["/app/entrypoint.sh"]

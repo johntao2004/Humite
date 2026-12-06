@@ -3,9 +3,12 @@ package com.elexvx.humite.updates;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.elexvx.humite.config.HumiteProperties;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.info.BuildProperties;
 
 class AppVersionProviderTest {
@@ -39,6 +42,17 @@ class AppVersionProviderTest {
         var leadingZeroOverride = new AppVersionProvider(propsWithVersion("v01.2.3"), buildProperties, "1.2.0");
         assertThat(leadingZeroOverride.currentVersion()).isEqualTo("1.4.0-SNAPSHOT");
         assertThat(SemVer.isNewer("v2.0.0", leadingZeroOverride.currentVersion())).isTrue();
+    }
+
+    @Test
+    void imageVersionFileSupersedesInheritedContainerEnvOverride(@TempDir Path tempDir) throws Exception {
+        Path versionFile = tempDir.resolve("VERSION");
+        Files.writeString(versionFile, "v1.1.2\n");
+        String baked = AppVersionProvider.readImageVersion(versionFile);
+
+        var provider = new AppVersionProvider(propsWithVersion("1.1.0"), null, "1.0.0", baked);
+        assertThat(provider.currentVersion()).isEqualTo("1.1.2");
+        assertThat(AppVersionProvider.readImageVersion(tempDir.resolve("MISSING"))).isNull();
     }
 
     private static HumiteProperties propsWithVersion(String version) {

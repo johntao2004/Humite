@@ -558,7 +558,7 @@ final class DockerSocketUpgradeRunner {
         JsonNode config = inspect.path("Config");
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("Image", targetImage);
-        copyIfPresent(config, "Env", payload);
+        copyEnvFilteringVersionOverride(config, payload);
         copyIfPresent(config, "Cmd", payload);
         copyIfPresent(config, "Entrypoint", payload);
         copyIfPresent(config, "Labels", payload);
@@ -771,6 +771,21 @@ final class DockerSocketUpgradeRunner {
             }
         }
         return configuredSocketPath;
+    }
+
+    private static void copyEnvFilteringVersionOverride(JsonNode config, Map<String, Object> target) {
+        JsonNode envNode = config.get("Env");
+        if (envNode == null || !envNode.isArray()) {
+            return;
+        }
+        List<String> filtered = new ArrayList<>();
+        for (JsonNode item : envNode) {
+            String entry = item.asString("");
+            if (!entry.startsWith("HUMITE_UPDATES_CURRENT_VERSION=")) {
+                filtered.add(entry);
+            }
+        }
+        target.put("Env", filtered);
     }
 
     private static void copyIfPresent(JsonNode source, String field, Map<String, Object> target) {

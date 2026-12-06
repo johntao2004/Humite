@@ -731,7 +731,7 @@ class SystemUpdateUpgradeTest {
                 }
                 if (methodTarget.equals("GET /containers/app123/json")) {
                     return http200("""
-                            {"Id":"app123","Name":"/humite-app","Mounts":[{"Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock"}],"Config":{"User":"1000:1000","Env":["HUMITE_UPDATES_DOCKER_SOCKET_PATH=http://docker-proxy:2375"],"Labels":{"com.docker.compose.project":"humite","com.docker.compose.service":"app"}},"HostConfig":{"Binds":[]},"NetworkSettings":{"Networks":{"humite_default":{"Aliases":["app"]},"humite_docker-proxy":{"Aliases":["app"]}}}}
+                            {"Id":"app123","Name":"/humite-app","Mounts":[{"Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock"}],"Config":{"User":"1000:1000","Env":["HUMITE_UPDATES_CURRENT_VERSION=1.1.0","HUMITE_UPDATES_DOCKER_SOCKET_PATH=http://docker-proxy:2375"],"Labels":{"com.docker.compose.project":"humite","com.docker.compose.service":"app"}},"HostConfig":{"Binds":[]},"NetworkSettings":{"Networks":{"humite_default":{"Aliases":["app"]},"humite_docker-proxy":{"Aliases":["app"]}}}}
                             """);
                 }
                 if (methodTarget.startsWith("POST /images/create")) {
@@ -765,6 +765,7 @@ class SystemUpdateUpgradeTest {
             assertThat(helperJson.path("HostConfig").has("GroupAdd")).isFalse();
             assertThat(helperJson.path("NetworkingConfig").path("EndpointsConfig").has("humite_docker-proxy")).isTrue();
             assertThat(helperJson.path("Env").toString()).contains("DOCKER_API_URL=" + endpoint);
+            assertThat(helperJson.path("Env").toString()).doesNotContain("HUMITE_UPDATES_CURRENT_VERSION=");
             assertThat(helperJson.path("Cmd").get(0).asString("")).contains("DOCKER_API_URL");
         }
     }
