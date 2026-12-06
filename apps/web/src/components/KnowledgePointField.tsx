@@ -12,10 +12,11 @@ import { Box, InputLabel, Stack, Typography } from "../ui/primitives";
 import { BookContentSuggestionButton, type ContentMetadataSource } from "./BookContentSuggestionButton";
 
 /** Manual vocabulary associations and excerpt-backed points share a picker; evidence stays with its book. */
-export function KnowledgePointField({ id, value, onChange, source, disabled, aiEnabled = true, loading, error, onRetry, terms: selectedTerms = [], onTermsChange }: {
+export function KnowledgePointField({ id, sectionHeadingId, value, onChange, source, disabled, aiEnabled = true, loading, error, onRetry, terms: selectedTerms = [], onTermsChange }: {
   terms?: string[];
   onTermsChange?: (terms: string[]) => void;
   id: string;
+  sectionHeadingId?: string;
   value?: BookKnowledgeDraft;
   onChange?: (draft: BookKnowledgeDraft) => void;
   source?: ContentMetadataSource;
@@ -45,8 +46,10 @@ export function KnowledgePointField({ id, value, onChange, source, disabled, aiE
       setSearch(""); vocabulary.search("");
     });
   };
-  return <Stack spacing={1} sx={{ minWidth: 0 }}>
-    <InputLabel htmlFor={id}>{t("metadata.terms.knowledgeLabel")}</InputLabel>
+  return <Stack spacing={sectionHeadingId ? 1.5 : 1} sx={{ minWidth: 0 }}>
+    {sectionHeadingId
+      ? <Typography id={sectionHeadingId} variant="h5" component="h3">{t("metadata.terms.knowledgeLabel")}</Typography>
+      : <InputLabel htmlFor={id}>{t("metadata.terms.knowledgeLabel")}</InputLabel>}
     <InputActionGroup>
       <Box sx={{ flex: "1 1 0", minWidth: 0 }}>
         <AntSelect id={id} aria-label={t("metadata.terms.knowledgeLabel")} className="bk-select" style={{ width: "100%" }}

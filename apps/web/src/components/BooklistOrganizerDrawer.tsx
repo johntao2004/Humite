@@ -164,7 +164,7 @@ export function BooklistOrganizerDrawer({ open, booklist, onClose, onChanged }: 
                     <BookCover src={book.coverUrl} alt="" sx={{ width: `${tokens.spacing[10]}px` }} />
                     <ListItemText primary={book.title} secondary={book.author} sx={{ minWidth: 0 }} />
                     <Stack direction="row" spacing={0} sx={{ gridColumn: { xs: "1 / -1", sm: "auto" }, justifySelf: "end", flexShrink: 0 }}>
-                      <Tooltip title={t("catalog.booklists.organizer.removeTooltip")}><span><IconButton size="small" color="error" disabled={Boolean(busyId)} onClick={() => void remove(book)} aria-label={t("catalog.booklists.organizer.removeAriaLabel", { title: book.title })}><DeleteOutlineRounded fontSize="small" /></IconButton></span></Tooltip>
+                      <Tooltip title={t("catalog.booklists.organizer.removeTooltip")}><span><IconButton size="small" color="error" disabled={Boolean(busyId)} onClick={() => void remove(book)} aria-label={t("catalog.booklists.organizer.removeAriaLabel", { title: book.title })}><DeleteOutlineRounded /></IconButton></span></Tooltip>
                     </Stack>
                   </ListItem>
                 ))}

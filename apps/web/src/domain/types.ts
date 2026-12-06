@@ -1,4 +1,4 @@
-export type UserRole = "OWNER" | "ADMIN" | "MEMBER";
+export type UserRole = "OWNER" | "ADMIN" | "MEMBER" | "GUEST";
 export type UserStatus = "ACTIVE" | "DISABLED";
 export type BookFormat = "EPUB" | "PDF";
 export type BookFileStatus = "AVAILABLE" | "OPERATING" | "TRASHED" | "MISSING" | "DELETED";
@@ -87,6 +87,8 @@ export interface Book {
   // 持久化的国际学科分类代码，使用 Thema 1.6。
   /** Persisted international subject codes (Thema 1.6). */
   subjectCodes?: string[];
+  isRead?: boolean;
+  archived?: boolean;
 }
 
 export interface BookPage {
@@ -178,12 +180,32 @@ export interface BookKnowledgeDraft {
   providerId?: string | null;
 }
 
+export interface BookIdentifier {
+  type: string;
+  value: string;
+}
+
+export interface BookStatusInput {
+  isRead?: boolean;
+  archived?: boolean;
+  publiclyVisible?: boolean;
+}
+
+export interface BookStatus {
+  bookId: string;
+  isRead: boolean;
+  archived: boolean;
+  publiclyVisible: boolean;
+}
+
 export interface BookMetadata {
   knowledgeTerms?: string[];
   knowledgeDraft?: BookKnowledgeDraft;
   authorBiography?: string;
   tableOfContents?: string;
   publiclyVisible?: boolean;
+  isRead?: boolean;
+  archived?: boolean;
   id: string;
   title: string;
   subtitle?: string;
@@ -193,6 +215,8 @@ export interface BookMetadata {
   publisher?: string;
   publishedDate?: string;
   isbn?: string;
+  identifiers?: BookIdentifier[];
+  rating?: number;
   description?: string;
   series?: string;
   seriesIndex?: number;
@@ -206,7 +230,7 @@ export interface BookMetadata {
 }
 
 /** Public bibliographic fields; storage identifiers and user reading data are excluded. */
-export type PublicBookMetadata = Omit<BookMetadata, "coverCacheKey" | "publiclyVisible" | "knowledgeDraft">;
+export type PublicBookMetadata = Omit<BookMetadata, "coverCacheKey" | "publiclyVisible" | "knowledgeDraft" | "isRead" | "archived">;
 
 export interface BookMetadataDraft {
   knowledgeTerms?: string[];
@@ -223,6 +247,8 @@ export interface BookMetadataDraft {
   publisher?: string;
   publishedDate?: string;
   isbn?: string;
+  identifiers?: BookIdentifier[];
+  rating?: number;
   description?: string;
   series?: string;
   seriesIndex?: number;
@@ -363,7 +389,18 @@ export interface BookUpload {
 }
 
 export interface FileConflict {
-  code: "TARGET_EXISTS" | "SOURCE_CHANGED" | "ROOT_READ_ONLY" | "INSUFFICIENT_SPACE" | "ACTIVE_LEASE";
+  code:
+    | "TARGET_EXISTS"
+    | "SOURCE_CHANGED"
+    | "ROOT_READ_ONLY"
+    | "INSUFFICIENT_SPACE"
+    | "ACTIVE_LEASE"
+    | "WRITEBACK_PROTECTED"
+    | "ROOT_OFFLINE"
+    | "BOOK_FILE_UNAVAILABLE"
+    | "VERSION_CHANGED"
+    | "VERSION_UNAVAILABLE"
+    | (string & {});
   message: string;
   path?: string;
 }

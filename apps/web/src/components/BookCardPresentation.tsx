@@ -82,7 +82,7 @@ export function BookCardPresentation({ book, variant = "book", href, description
           {variant === "article" && description ? <Typography variant="body2" color="text.secondary" className="bk-catalog-card__description" sx={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, minHeight: "2lh", overflow: "hidden", overflowWrap: "anywhere", mt: `${tokens.spacing[2]}px` }}>{description}</Typography> : null}
           {!available && <Typography variant="caption" color="warning.main" className="bk-catalog-card__unavailable">{t("catalog.card.fileUnavailable")}</Typography>}
         </Box>
-        <IconButton className="bk-catalog-card__menu" aria-label={t("catalog.card.moreActionsAriaLabel", { title: book.title })} onClick={(event: MouseEvent<HTMLButtonElement>) => setAnchor(event.currentTarget)}><MoreVert fontSize="small" /></IconButton>
+        <IconButton className="bk-catalog-card__menu" aria-label={t("catalog.card.moreActionsAriaLabel", { title: book.title })} onClick={(event: MouseEvent<HTMLButtonElement>) => setAnchor(event.currentTarget)}><MoreVert /></IconButton>
       </Box>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         {showReadAction && <MenuItem disabled={!available} onClick={() => { setAnchor(null); if (available) { if (onRead) onRead(); else if (variant === "article" && onOpen) onOpen(); else navigate(destination); } }}>{primaryActionLabel ?? (variant === "article" ? t("catalog.card.openArticle") : t("catalog.card.startReading"))}</MenuItem>}

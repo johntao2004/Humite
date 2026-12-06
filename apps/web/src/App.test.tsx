@@ -118,10 +118,48 @@ describe("App route permissions", () => {
     vi.spyOn(api, "listBooks").mockResolvedValue({ items: [] });
     render(<TestProviders initialPath="/library"><App /></TestProviders>);
     expect(await screen.findByRole("heading", { name: "全部藏书" }, { timeout: 15_000 })).toBeInTheDocument();
-    expect(Boolean(screen.queryByRole("button", { name: "上传书籍" }))).toBe(role !== "MEMBER");
+    expect(screen.getByRole("button", { name: "上传书籍" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "知识图谱" })).not.toBeInTheDocument();
     fireEvent.mouseEnter(screen.getByRole("link", { name: "藏书楼" }));
     expect(await screen.findByRole("link", { name: "知识图谱" })).toHaveAttribute("href", "/knowledge-graph");
+  });
+
+  it("allows members into upload draft review while keeping stored-book metadata editing restricted", async () => {
+    sessionStorage.setItem("humite-demo-session", JSON.stringify(member));
+    vi.spyOn(api, "getBookUpload").mockResolvedValue({
+      id: "draft-member",
+      libraryRootId: "root",
+      libraryRootName: "主书库",
+      originalFilename: "member-upload.pdf",
+      format: "PDF",
+      declaredSizeBytes: 1024,
+      receivedBytes: 1024,
+      status: "READY_FOR_REVIEW",
+      encrypted: false,
+      drmProtected: false,
+      digitallySigned: false,
+      metadataCandidates: [],
+      similarBookIds: [],
+      createdAt: "",
+      updatedAt: "",
+      expiresAt: "",
+      coverUrl: "",
+      draftMetadata: {
+        title: "成员上传的书",
+        authors: ["作者"],
+        translators: [],
+        tags: [],
+        sources: {},
+        targetPath: "member-upload.pdf",
+        publiclyVisible: true,
+      },
+    });
+    const uploadView = render(<TestProviders initialPath="/library/uploads/draft-member"><App /></TestProviders>);
+    expect(await screen.findByDisplayValue("成员上传的书", {}, { timeout: 15_000 })).toBeEnabled();
+    uploadView.unmount();
+
+    render(<TestProviders initialPath="/library/books/book-1/edit"><App /></TestProviders>);
+    expect(await screen.findByRole("heading", { name: "权限受限" })).toBeInTheDocument();
   });
 
   it("blocks anonymous overview access before private requests mount", async () => {

@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.*;
 public class UserRoleController {
     private final UserRoleService roles;
     public UserRoleController(UserRoleService roles) { this.roles = roles; }
-    @PatchMapping("/{id}/role") @PreAuthorize("hasRole('OWNER')")
+    @PatchMapping("/{id}/role") @PreAuthorize("isAuthenticated()")
     public UserController.ManagedUser change(@PathVariable UUID id, @Valid @RequestBody Change input, Principal principal) {
         return UserController.ManagedUser.from(roles.change(id, input.expectedRole(), input.role(), principal));
     }

@@ -32,12 +32,20 @@ it.each([true, false])('defaults to public, respects the per-book switch (%s), a
   expect(Boolean(cover.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   const authors = screen.getByRole('textbox', {name: '作者'});
   const commitAction = screen.getByRole('button', {name: '确认入库'});
-  expect(screen.getByRole('region', {name: '书目资料'})).toBeInTheDocument();
+  const bibliography = screen.getByRole('region', {name: '书目资料'});
+  expect(bibliography).toBeInTheDocument();
+  expect(within(bibliography).getByRole('group', {name: '书号'})).toBeInTheDocument();
+  expect(within(bibliography).getByRole('button', {name: '添加书号'})).toBeInTheDocument();
+  expect(within(bibliography).getByRole('combobox', {name: '丛书'})).toBeInTheDocument();
+  expect(within(bibliography).getByRole('spinbutton', {name: '丛书/系列编号'})).toBeInTheDocument();
+  expect(within(bibliography).getAllByRole('radio')).toHaveLength(5);
   expect(screen.getAllByRole('button', {name: '确认入库'})).toHaveLength(1);
   expect(Boolean(authors.compareDocumentPosition(commitAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-  expect(Boolean(screen.getByRole('textbox', {name: '作者介绍'}).compareDocumentPosition(commitAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-  expect(screen.getByRole('textbox', {name: '内容简介'})).toBeInTheDocument();
-  expect(screen.getByRole('textbox', {name: '作者介绍'})).toBeInTheDocument();
+  const description = screen.getByRole('textbox', {name: '简介'});
+  expect(Boolean(description.compareDocumentPosition(commitAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(screen.getByRole('combobox', {name: '知识条目'})).toBeInTheDocument();
+  expect(screen.queryByRole('textbox', {name: '作者介绍'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('textbox', {name: '作者简介'})).not.toBeInTheDocument();
   expect(screen.queryByRole('textbox', {name: '目录'})).not.toBeInTheDocument();
   if (!visible) fireEvent.click(toggle);
   expect(screen.queryByText('文件内置')).not.toBeInTheDocument();
@@ -175,7 +183,7 @@ it('persists the selected knowledge draft before committing an upload', async ()
   render(<TestProviders><UploadReview upload={knowledgeUpload} onChanged={vi.fn()} onCommitted={onCommitted} /></TestProviders>);
 
   await screen.findByText(first.name);
-  const knowledgeSelect = screen.getByRole('combobox', {name: '知识点'}).closest('.ant-select')!;
+  const knowledgeSelect = screen.getByRole('combobox', {name: '知识条目'}).closest('.ant-select')!;
   const firstChip = [...knowledgeSelect.querySelectorAll('.ant-select-selection-item')].find(item => item.textContent?.includes(first.name));
   const remove = firstChip?.querySelector('.ant-select-selection-item-remove');
   expect(remove).toBeTruthy();
@@ -318,8 +326,16 @@ it('compares multiple editions without changing the draft, then adopts and immed
   expect(within(dialog).getAllByRole('button', {name: /使用此版本/})[0]).toBeEnabled();
   fireEvent.click(within(dialog).getAllByRole('button', {name: /使用此版本/})[0]!);
 
-  await waitFor(() => expect(update).toHaveBeenCalledWith('upload-review', expect.objectContaining({title: '远端匹配候选', language: '中文', isbn: '9780000000001', publiclyVisible: false}), undefined));
+  await waitFor(() => expect(update).toHaveBeenCalledWith('upload-review', expect.objectContaining({
+    title: '远端匹配候选',
+    language: '中文',
+    isbn: '9780000000001',
+    identifiers: [{ type: 'ISBN', value: '9780000000001' }],
+    publiclyVisible: false,
+  }), undefined));
   await waitFor(() => expect(screen.getByLabelText('书名')).toHaveValue('远端匹配候选'));
+  expect(screen.getByRole('textbox', {name: '类型'})).toHaveValue('ISBN');
+  expect(screen.getByRole('textbox', {name: '编号'})).toHaveValue('9780000000001');
   expect(screen.getByRole('switch', {name: '公开展示'})).toHaveAttribute('aria-checked', 'false');
   expect(update.mock.calls.at(-1)?.[1].sources.title).toBe('OPEN_LIBRARY');
   expect(screen.queryByRole('heading', {name: '在线匹配结果'})).not.toBeInTheDocument();
@@ -426,4 +442,30 @@ it('joins multiple protection labels cleanly in zh-CN and en', () => {
 
   render(<TestProviders locale="en"><UploadReview upload={protectedUpload} onChanged={vi.fn()} onCommitted={vi.fn()} /></TestProviders>);
   expect(screen.getByText('This file has encryption, DRM, digital signature protection; it can be added to the library, but metadata writeback is disabled by default.')).toBeInTheDocument();
+});
+
+it('omits incomplete 书号 rows from draft autosave and blocks commit until completed or removed', async () => {
+  const update = vi.spyOn(api, 'updateBookUploadMetadata').mockImplementation(async (_id, draft) => ({ ...upload, draftMetadata: draft }));
+  const commit = vi.spyOn(api, 'commitBookUpload');
+  render(<TestProviders><UploadReview upload={{
+    ...upload,
+    draftMetadata: {
+      ...upload.draftMetadata!,
+      identifiers: [{ type: 'ISBN', value: '9787100000017' }],
+      isbn: '9787100000017',
+    },
+  }} onChanged={vi.fn()} onCommitted={vi.fn()} /></TestProviders>);
+
+  fireEvent.click(screen.getByRole('button', { name: '添加书号' }));
+  const types = screen.getAllByRole('textbox', { name: '类型' });
+  fireEvent.change(types[1]!, { target: { value: 'DOI' } });
+
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+  expect(update.mock.calls[0]?.[1].identifiers).toEqual([{ type: 'ISBN', value: '9787100000017' }]);
+  expect(update.mock.calls[0]?.[1].isbn).toBe('9787100000017');
+
+  fireEvent.click(screen.getByRole('button', { name: '确认入库' }));
+  const incompleteAlerts = await screen.findAllByText('请完整填写书号的类型和编号，或移除未填完整的条目。');
+  expect(incompleteAlerts.length).toBeGreaterThanOrEqual(2);
+  expect(commit).not.toHaveBeenCalled();
 });

@@ -9,10 +9,10 @@ public class RolePermissionController {
     private final RolePermissionService permissions;
     public RolePermissionController(RolePermissionService permissions) { this.permissions = permissions; }
     @GetMapping("/auth/permissions") public RolePermissionService.Snapshot current(Principal principal) { return permissions.snapshot(principal); }
-    @GetMapping("/role-permissions") @PreAuthorize("hasRole('OWNER')")
+    @GetMapping("/role-permissions") @PreAuthorize("isAuthenticated()")
     public RolePermissionService.Policy policy() { return permissions.policy(); }
-    @GetMapping("/role-permissions/definitions") @PreAuthorize("hasRole('OWNER')")
+    @GetMapping("/role-permissions/definitions") @PreAuthorize("isAuthenticated()")
     public List<RolePermissionService.Definition> definitions() { return permissions.definitions(); }
-    @PutMapping("/role-permissions") @PreAuthorize("hasRole('OWNER')")
+    @PutMapping("/role-permissions") @PreAuthorize("isAuthenticated()")
     public RolePermissionService.Policy update(@RequestBody RolePermissionService.Policy input, Principal principal) { return permissions.update(input, principal); }
 }

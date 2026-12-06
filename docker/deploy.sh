@@ -32,6 +32,97 @@ read_env_val() {
     | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
 }
 
+upsert_env_val() {
+  local key="$1"
+  local val="$2"
+  local tmp_file=".env.tmp.$$"
+  umask 077
+  awk -v k="$key" -v v="$val" '
+    BEGIN { updated = 0 }
+    $0 ~ "^[[:space:]]*" k "=" {
+      if (!updated) {
+        print k "=" v
+        updated = 1
+      }
+      next
+    }
+    { print }
+    END {
+      if (!updated) {
+        print k "=" v
+      }
+    }
+  ' .env > "$tmp_file"
+  chmod 600 "$tmp_file"
+  mv "$tmp_file" .env
+}
+
+detect_docker_gid() {
+  local sock="${1:-/var/run/docker.sock}"
+  if [[ -S "$sock" ]]; then
+    if stat -c '%g' "$sock" >/dev/null 2>&1; then
+      stat -c '%g' "$sock"
+      return 0
+    fi
+    if stat -f '%g' "$sock" >/dev/null 2>&1; then
+      stat -f '%g' "$sock"
+      return 0
+    fi
+  fi
+  if command -v getent >/dev/null 2>&1; then
+    local group_line
+    group_line="$(getent group docker 2>/dev/null || true)"
+    if [[ -n "$group_line" ]]; then
+      echo "${group_line##*:}" | cut -d: -f3
+      return 0
+    fi
+  fi
+  return 1
+}
+
+print_usage() {
+  cat <<'EOF'
+用法：bash docker/deploy.sh [选项]
+
+选项：
+  --build                从本地源码重新构建全栈镜像后启动
+  --self-update-proxy    启用受限 docker-socket-proxy 边车并开启应用内一键升级（推荐）
+  --self-update          启用受控 /var/run/docker.sock 挂载（自动探测宿主机 docker 组 GID）
+  --disable-self-update  恢复默认最小权限模式，关闭应用内一键升级
+  -h, --help             显示帮助信息
+EOF
+}
+
+FORCE_BUILD=false
+SELF_UPDATE_ARG=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --build)
+      FORCE_BUILD=true
+      ;;
+    --self-update)
+      SELF_UPDATE_ARG="socket"
+      ;;
+    --self-update-proxy)
+      SELF_UPDATE_ARG="proxy"
+      ;;
+    --disable-self-update)
+      SELF_UPDATE_ARG="off"
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    *)
+      echo "未知参数：$1" >&2
+      print_usage >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
+
 if [[ ! -f .env ]]; then
   umask 077
   DB_PASS="$(rand_hex 16)"
@@ -62,16 +153,49 @@ mkdir -p "$LIB_DIR"
 HTTP_PORT="$(read_env_val "HUMITE_HTTP_PORT")"
 HTTP_PORT="${HTTP_PORT:-8080}"
 
-if [[ "${1:-}" == "--build" ]]; then
+SELF_UPDATE_MODE="${SELF_UPDATE_ARG:-$(read_env_val "HUMITE_SELF_UPDATE")}"
+SELF_UPDATE_MODE="${SELF_UPDATE_MODE:-off}"
+if [[ -n "$SELF_UPDATE_ARG" ]]; then
+  upsert_env_val "HUMITE_SELF_UPDATE" "$SELF_UPDATE_MODE"
+fi
+
+COMPOSE_ARGS=(-f compose.yaml)
+case "$SELF_UPDATE_MODE" in
+  proxy)
+    COMPOSE_ARGS+=(-f docker/compose.socket-proxy.yaml)
+    echo "已启用隔离式 docker-socket-proxy 边车（支持应用内一键升级，主容器不直接挂载 docker.sock）。"
+    ;;
+  socket)
+    if [[ ! -S /var/run/docker.sock ]]; then
+      echo "警告：未检测到 /var/run/docker.sock，若通过非默认路径挂载请手动调整 compose 文件。" >&2
+    fi
+    DOCKER_GID="$(detect_docker_gid "/var/run/docker.sock" || true)"
+    if [[ -n "$DOCKER_GID" ]]; then
+      upsert_env_val "HUMITE_DOCKER_GID" "$DOCKER_GID"
+      echo "已自动识别宿主机 Docker Socket GID=${DOCKER_GID} 并启用应用内一键升级。"
+    else
+      echo "警告：未能自动识别 docker 组 GID，将继续使用 .env 或默认 GID=999。" >&2
+    fi
+    COMPOSE_ARGS+=(-f docker/compose.self-update.yaml)
+    ;;
+  off)
+    ;;
+  *)
+    echo "错误：无效的 HUMITE_SELF_UPDATE=${SELF_UPDATE_MODE}（仅支持 off / proxy / socket）。" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$FORCE_BUILD" == true ]]; then
   echo "正在从本地构建全栈镜像并启动 Humite 容器栈..."
-  docker compose up -d --build
+  docker compose "${COMPOSE_ARGS[@]}" up -d --build --remove-orphans
 else
   echo "正在启动 Humite 容器栈（如本地无预构建镜像将自动构建）..."
-  if ! docker compose pull app 2>/dev/null; then
+  if ! docker compose "${COMPOSE_ARGS[@]}" pull app 2>/dev/null; then
     echo "远程镜像尚未拉取，正在自动切换为本地多阶段构建..."
-    docker compose up -d --build
+    docker compose "${COMPOSE_ARGS[@]}" up -d --build --remove-orphans
   else
-    docker compose up -d
+    docker compose "${COMPOSE_ARGS[@]}" up -d --remove-orphans
   fi
 fi
 

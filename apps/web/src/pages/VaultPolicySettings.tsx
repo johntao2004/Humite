@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { vaultAccessApi } from "../features/vault/access-api";
 import { useAuth } from "../auth/AuthContext";
+import { usePermissions } from "../auth/permissions";
 import { AutoSaveError, AutoSaveStatus, type AutoSaveState } from "../hooks/useAutoSaveForm";
 import { useI18n } from "../i18n/I18nContext";
 import { Alert } from "../ui/feedback";
@@ -19,6 +20,7 @@ type VaultSaveError =
 export function VaultPolicySettings() {
   const { t } = useI18n();
   const { user } = useAuth();
+  const { can } = usePermissions();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["vault-policy"], queryFn: vaultAccessApi.policy });
   const [saveState, setSaveState] = useState<AutoSaveState>("idle");
@@ -34,7 +36,7 @@ export function VaultPolicySettings() {
           <AutoSaveStatus state={saveState} />
           <Switch
             checked={query.data.enabled}
-            disabled={saveState === "saving" || user?.role !== "OWNER" || (!query.data.configured && !query.data.enabled)}
+            disabled={saveState === "saving" || !can("settings.security.edit") || (!query.data.configured && !query.data.enabled)}
             slotProps={{ input: { "aria-label": t("settings.security.vault.ariaLabel") } }}
             onChange={async (_, enabled) => {
               setSaveState("saving");

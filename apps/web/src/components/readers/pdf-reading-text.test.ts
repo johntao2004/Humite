@@ -209,6 +209,59 @@ describe("pdfTextToParagraphs", () => {
       { kind: "footnote-reference", marker: "[2]" },
     ]);
   });
+
+  it("keeps inline superscripts and following punctuation in one paragraph despite pdf.js hasEOL flags", () => {
+    const blocks = pdfTextToReadingBlocks([
+      item("(一)有步骤有秩序地进行土地改革工作", 122, 307.6, { width: 272, height: 16, hasEOL: false }),
+      item("[3]", 394, 315.6, { width: 12, height: 8, hasEOL: true }),
+      item("。", 406, 307.6, { width: 16, height: 16, hasEOL: false }),
+      item("因为战争已经", 417, 307.6, { width: 96, height: 16, hasEOL: true }),
+      item("在大陆上基本结束。", 90, 284.7, { width: 144, height: 16, hasEOL: true }),
+      item("从清末的“十九信条”", 90, 169.5, { width: 160, height: 16, hasEOL: true }),
+      item("[1]", 248.3, 177.6, { width: 12, height: 8, hasEOL: false }),
+      item("起，到民国元年。", 260.3, 169.6, { width: 128, height: 16, hasEOL: true }),
+    ]);
+
+    expect(blocks).toEqual([
+      { kind: "paragraph", text: "(一)有步骤有秩序地进行土地改革工作[3]。因为战争已经在大陆上基本结束。" },
+      { kind: "paragraph", text: "从清末的“十九信条”[1]起，到民国元年。" },
+    ]);
+  });
+
+  it("keeps hanging-indented footnotes intact and separates notes headings from following lines", () => {
+    const blocks = pdfTextToReadingBlocks([
+      item("正文第一行。", 90, 500, { width: 200, height: 16, hasEOL: true }),
+      item("正文第二行。", 90, 477, { width: 200, height: 16, hasEOL: true }),
+      item("正文第三行。", 90, 454, { width: 200, height: 16, hasEOL: true }),
+      item("注", 114, 236, { width: 12, height: 12 }),
+      item("释", 147, 236, { width: 14, height: 14 }),
+      item("*", 124.9, 158.9, { width: 7, height: 14 }),
+      item("这是第一行注释内容", 146.2, 158.9, { width: 366.8, height: 14, hasEOL: true }),
+      item("这是第二行延续内容。", 145.9, 135.9, { width: 200, height: 14 }),
+    ]);
+
+    expect(blocks).toEqual([
+      { kind: "paragraph", text: "正文第一行。正文第二行。正文第三行。" },
+      { kind: "heading", text: "注 释", notesSection: true },
+      { kind: "footnote", marker: "*", text: "这是第一行注释内容这是第二行延续内容。" },
+    ]);
+  });
+
+  it("keeps parenthesized body list items as paragraphs while still parsing notes-section parenthesized footnotes", () => {
+    const blocks = pdfTextToReadingBlocks([
+      item("(1)这是正文中的第一项条目。", 122, 470, { width: 220, height: 16, hasEOL: true }),
+      item("(2)这是正文中的第二项条目。", 122, 447, { width: 220, height: 16, hasEOL: true }),
+      item("注 释", 114, 300, { width: 48, height: 14, hasEOL: true }),
+      item("（1）这是注释区内的第一条注释。", 114, 278, { width: 220, height: 12, hasEOL: true }),
+    ]);
+
+    expect(blocks).toEqual([
+      { kind: "paragraph", text: "(1)这是正文中的第一项条目。" },
+      { kind: "paragraph", text: "(2)这是正文中的第二项条目。" },
+      { kind: "heading", text: "注 释", notesSection: true },
+      { kind: "footnote", marker: "[1]", text: "这是注释区内的第一条注释。" },
+    ]);
+  });
 });
 
 describe("PDF page-boundary paragraph joining", () => {
@@ -217,6 +270,14 @@ describe("PDF page-boundary paragraph joining", () => {
       { kind: "paragraph", text: "诸位代表先生们：我们有一个共同的感觉，这就是我们" },
       { kind: "paragraph", text: "的工作将写在人类的历史上。" },
     )).toBe(true);
+    expect(shouldJoinPdfPageBoundaryParagraphs(
+      { kind: "paragraph", text: "改革工作[3]" },
+      { kind: "paragraph", text: "。因为战争已经在大陆上基本结束。" },
+    )).toBe(true);
+    expect(shouldJoinPdfPageBoundaryParagraphs(
+      { kind: "paragraph", text: "上一句已经结束。”[3]" },
+      { kind: "paragraph", text: "下一段另起。" },
+    )).toBe(false);
     expect(shouldJoinPdfPageBoundaryParagraphs(
       { kind: "paragraph", text: "上一句已经结束。" },
       { kind: "paragraph", text: "下一段另起。" },

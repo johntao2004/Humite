@@ -75,11 +75,33 @@ public class ArticleService {
         return users.findByUsername(principal.getName()).orElseThrow(() -> ApiException.localizedForbidden("AUTH_REQUIRED","error.article.auth_required"));
     }
     private HumiteUser manager(Principal principal) {
-        var user=actor(principal);if(!user.canManageFiles())throw ApiException.localizedForbidden("MANAGER_REQUIRED","error.article.manager_required");return user;
+        var user=actor(principal);
+        if (permissions != null) {
+            permissions.require(principal, "articles.edit");
+            return user;
+        }
+        if(!user.canManageFiles())throw ApiException.localizedForbidden("MANAGER_REQUIRED","error.article.manager_required");
+        return user;
+    }
+    private boolean canManageArticles(Principal principal, HumiteUser user) {
+        if (user == null) return false;
+        return permissions != null ? permissions.snapshot(principal).grants().contains("articles.edit") : user.canManageFiles();
+    }
+    private HumiteUser requireArticleActor(Principal principal, String... guestGrants) {
+        if (principal != null) return actor(principal);
+        if (permissions != null) {
+            var grants = permissions.snapshot(null).grants();
+            for (var code : guestGrants) {
+                if (grants.contains(code)) return null;
+            }
+        }
+        throw ApiException.localizedForbidden("AUTH_REQUIRED", "error.article.auth_required");
     }
     public List<Map<String,Object>> list(Principal principal) {
-        var user=actor(principal);
-        var rows=db.fetch("select a.id,a.title,a.author,a.source_url,a.published_at,a.visibility,a.tags,a.created_at,a.updated_at,a.owner_id,a.html,a.cover_asset_id from articles a where a.visibility='PUBLIC' or a.owner_id=? or ? order by a.created_at desc limit 500",user.id(),user.canManageFiles()).intoMaps();
+        var user=requireArticleActor(principal,"articles.view");
+        var rows=user==null
+                ? db.fetch("select a.id,a.title,a.author,a.source_url,a.published_at,a.visibility,a.tags,a.created_at,a.updated_at,a.owner_id,a.html,a.cover_asset_id from articles a where a.visibility='PUBLIC' order by a.created_at desc limit 500").intoMaps()
+                : db.fetch("select a.id,a.title,a.author,a.source_url,a.published_at,a.visibility,a.tags,a.created_at,a.updated_at,a.owner_id,a.html,a.cover_asset_id from articles a where a.visibility='PUBLIC' or a.owner_id=? or ? order by a.created_at desc limit 500",user.id(),canManageArticles(principal,user)).intoMaps();
         var cards=new ArrayList<Map<String,Object>>(rows.size());
         for(var row:rows) {
             var card=new LinkedHashMap<String,Object>(row);
@@ -101,8 +123,10 @@ public class ArticleService {
         return codePoints<=200?text:text.substring(0,text.offsetByCodePoints(0,200));
     }
     public Map<String,Object> get(UUID id,Principal principal) {
-        var user=actor(principal);
-        var row=db.fetchOne("select * from articles where id=? and (visibility='PUBLIC' or owner_id=? or ?)",id,user.id(),user.canManageFiles());
+        var user=requireArticleActor(principal,"articles.read");
+        var row=user==null
+                ? db.fetchOne("select * from articles where id=? and visibility='PUBLIC'",id)
+                : db.fetchOne("select * from articles where id=? and (visibility='PUBLIC' or owner_id=? or ?)",id,user.id(),canManageArticles(principal,user));
         if(row==null)throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND","error.article.not_found");
         var article=new LinkedHashMap<String,Object>(row.intoMap());
         article.remove("duplicate_source_key");
@@ -116,7 +140,7 @@ public class ArticleService {
     public ArticleReference reference(UUID id, Principal principal) {
         var user = actor(principal);
         var row = db.fetchOne("select id,title from articles where id=? and (visibility='PUBLIC' or owner_id=? or ?)",
-                id, user.id(), user.canManageFiles());
+                id, user.id(), canManageArticles(principal, user));
         if (row == null) throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND", "error.article.not_found");
         return new ArticleReference(row.get("id", UUID.class), row.get("title", String.class));
     }
@@ -125,7 +149,7 @@ public class ArticleService {
         var user = actor(principal);
         List<UUID> distinct = ids.stream().distinct().toList();
         return db.fetch("select id,title from articles where id = any(?::uuid[]) and (visibility='PUBLIC' or owner_id=? or ?)",
-                        distinct.toArray(UUID[]::new), user.id(), user.canManageFiles()).stream()
+                        distinct.toArray(UUID[]::new), user.id(), canManageArticles(principal, user)).stream()
                 .collect(java.util.stream.Collectors.toMap(
                         row -> row.get("id", UUID.class),
                         row -> row.get("title", String.class)));
@@ -133,7 +157,7 @@ public class ArticleService {
     private HumiteUser requireAccessible(UUID id, Principal principal) {
         var user = actor(principal);
         var exists = db.fetchExists(db.selectOne().from("articles").where("id=? and (visibility='PUBLIC' or owner_id=? or ?)",
-                id, user.id(), user.canManageFiles()));
+                id, user.id(), canManageArticles(principal, user)));
         if (!exists) throw ApiException.localizedNotFound("ARTICLE_NOT_FOUND", "error.article.not_found");
         return user;
     }
@@ -591,8 +615,10 @@ public class ArticleService {
         }
     }
     public org.springframework.core.io.Resource image(UUID id,Principal principal)throws IOException {
-        var user=actor(principal);
-        var row=db.fetchOne("select owner_id from article_assets where id=? and (owner_id=? or exists(select 1 from article_asset_links l join articles a on a.id=l.article_id where l.asset_id=? and (a.visibility='PUBLIC' or a.owner_id=? or ?)))",id,user.id(),id,user.id(),user.canManageFiles());
+        var user=requireArticleActor(principal,"articles.read","articles.view");
+        var row=user==null
+                ? db.fetchOne("select owner_id from article_assets where id=? and exists(select 1 from article_asset_links l join articles a on a.id=l.article_id where l.asset_id=? and a.visibility='PUBLIC')",id,id)
+                : db.fetchOne("select owner_id from article_assets where id=? and (owner_id=? or exists(select 1 from article_asset_links l join articles a on a.id=l.article_id where l.asset_id=? and (a.visibility='PUBLIC' or a.owner_id=? or ?)))",id,user.id(),id,user.id(),canManageArticles(principal,user));
         if(row==null)throw ApiException.localizedNotFound("ASSET_NOT_FOUND","error.article.asset_not_found");return files.resource("articles",row.get("owner_id",UUID.class),id);
     }
     public Map<String, Object> save(UUID id, Draft input, Principal principal) {
@@ -737,7 +763,7 @@ public class ArticleService {
         }
     }
     public List<Map<String,Object>> knowledge(Principal p) {
-        var user=actor(p);return db.fetch("select id,title,knowledge::text as points from articles where visibility='PUBLIC' or owner_id=? or ?",user.id(),user.canManageFiles()).intoMaps();
+        var user=actor(p);return db.fetch("select id,title,knowledge::text as points from articles where visibility='PUBLIC' or owner_id=? or ?",user.id(),canManageArticles(p,user)).intoMaps();
     }
     public void generate(UUID id,Principal p) throws Exception {
         throw ApiException.localized(HttpStatus.GONE,"ARTICLE_AI_DISABLED","error.article.ai_disabled");

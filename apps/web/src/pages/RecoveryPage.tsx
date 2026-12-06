@@ -218,7 +218,7 @@ export function RecoveryPage() {
                                 className="bk-field-hint-trigger"
                                 aria-label={t("auth.recovery.mailDisabledInfo")}
                               >
-                                <InfoOutlined fontSize="14px" />
+                                <InfoOutlined fontSize="small" />
                               </button>
                             </Tooltip>
                           )}

@@ -36,11 +36,11 @@ public class RecycleBinRepository {
     public List<RecycleView> listActive() {
         return dsl.fetch("""
                 select r.*, b.id as book_id, b.title as book_title, b.primary_author as book_author, b.updated_at as book_updated_at,
-                       bf.format, u.display_name as deleted_by_name, lr.name as root_name
+                       bf.format, coalesce(u.display_name, '') as deleted_by_name, lr.name as root_name
                   from recycle_bin_entries r
                   join book_files bf on bf.id = r.book_file_id
                   join books b on b.id = bf.book_id
-                  join app_users u on u.id = r.deleted_by
+                  left join app_users u on u.id = r.deleted_by
                   join library_roots lr on lr.id = r.library_root_id
                  where r.restored_at is null and r.purged_at is null
                  order by r.deleted_at desc

@@ -38,29 +38,27 @@ public class KnowledgeRepository {
     }
 
     public List<KnowledgeBook> list() {
+        return queryKnowledge(false);
+    }
+
+    public List<KnowledgeBook> listPublic() {
+        return queryKnowledge(true);
+    }
+
+    private List<KnowledgeBook> queryKnowledge(boolean publicOnly) {
+        String publicJoin = publicOnly
+                ? " join display_catalog_entries de on de.catalog_id = 1 and de.book_id = k.book_id "
+                : "";
         return dsl.fetch("""
                 select k.*, k.points::text as points_text from book_knowledge k
                 join book_files f on f.id = k.file_id and f.book_id = k.book_id
+                """ + publicJoin + """
                 where f.status = 'AVAILABLE' and f.fingerprint = k.fingerprint
                   and f.id = (select preferred.id from book_files preferred
                     where preferred.book_id = k.book_id and preferred.status = 'AVAILABLE'
                     order by case preferred.format when 'EPUB' then 0 else 1 end, preferred.id limit 1)
                 order by k.book_id
-                """).map(row -> {
-            var points = new ArrayList<KnowledgePoint>();
-            try {
-                for (var point : json.readTree(row.get("points_text", String.class))) {
-                    points.add(new KnowledgePoint(point.path("name").asText(), point.path("quote").asText(), point.path("locator").asText()));
-                }
-            } catch (Exception invalid) {
-                throw new IllegalStateException(messages.get("error.knowledge.storage_format_invalid"), invalid);
-            }
-            String status = row.get("status", String.class);
-            if ("GENERATING".equals(status) && row.get("started_at", OffsetDateTime.class).isBefore(OffsetDateTime.now().minusMinutes(5))) status = "FAILED";
-            return new KnowledgeBook(row.get("book_id", UUID.class), status,
-                    row.get("provider_id", String.class), row.get("sampled_sections", Integer.class),
-                    row.get("total_sections", Integer.class), row.get("generated_at", OffsetDateTime.class), List.copyOf(points));
-        });
+                """).map(this::mapKnowledge);
     }
 
     /** Returns points only when they belong to this exact current file identity and fingerprint. */

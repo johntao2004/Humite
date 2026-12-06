@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Profile("api")
 @RequestMapping("/api/v1/system-updates")
-@PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+@PreAuthorize("isAuthenticated()")
 public class SystemUpdateController {
     private final SystemUpdateService service;
     private final RolePermissionService permissions;

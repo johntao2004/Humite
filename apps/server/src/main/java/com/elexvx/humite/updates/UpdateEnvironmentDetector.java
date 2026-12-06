@@ -120,7 +120,7 @@ public class UpdateEnvironmentDetector {
             HumiteProperties.Updates cfg,
             String runtime,
             String displayTag) {
-        SocketProbeStatus socketStatus = socketProbe.probe(Path.of(cfg.dockerSocketPath()));
+        SocketProbeStatus socketStatus = probeEndpoint(cfg.dockerSocketPath());
         if (socketStatus == SocketProbeStatus.OK) {
             return new UpgradeCapability(true, MODE_DOCKER_SOCKET, runtime, null, null, List.of());
         }
@@ -148,7 +148,7 @@ public class UpdateEnvironmentDetector {
             String runtime,
             String displayTag) {
         if (RUNTIME_DOCKER.equals(runtime)) {
-            SocketProbeStatus socketStatus = socketProbe.probe(Path.of(cfg.dockerSocketPath()));
+            SocketProbeStatus socketStatus = probeEndpoint(cfg.dockerSocketPath());
             if (socketStatus == SocketProbeStatus.OK) {
                 return new UpgradeCapability(true, MODE_DOCKER_SOCKET, runtime, null, null, List.of());
             }
@@ -283,13 +283,28 @@ public class UpdateEnvironmentDetector {
         }
     }
 
+    private SocketProbeStatus probeEndpoint(String dockerSocketPath) {
+        if (UnixSocketDockerClient.isRemoteEndpoint(dockerSocketPath)) {
+            return defaultDockerSocketProbe(dockerSocketPath);
+        }
+        return socketProbe.probe(Path.of(dockerSocketPath));
+    }
+
     static SocketProbeStatus defaultDockerSocketProbe(Path socketPath) {
-        if (socketPath == null || !Files.exists(socketPath)) {
+        return socketPath == null ? SocketProbeStatus.MISSING : defaultDockerSocketProbe(socketPath.toString());
+    }
+
+    static SocketProbeStatus defaultDockerSocketProbe(String socketEndpoint) {
+        if (socketEndpoint == null || socketEndpoint.isBlank()) {
+            return SocketProbeStatus.MISSING;
+        }
+        boolean remote = UnixSocketDockerClient.isRemoteEndpoint(socketEndpoint);
+        if (!remote && !Files.exists(Path.of(socketEndpoint))) {
             return SocketProbeStatus.MISSING;
         }
         UnixSocketDockerClient client = new UnixSocketDockerClient();
         try {
-            UnixSocketDockerClient.DockerHttpResponse response = client.get(socketPath, "/_ping", SOCKET_PING_TIMEOUT);
+            UnixSocketDockerClient.DockerHttpResponse response = client.get(socketEndpoint, "/_ping", SOCKET_PING_TIMEOUT);
             if (response.statusCode() == 200 && "OK".equalsIgnoreCase(response.bodyText().strip())) {
                 return SocketProbeStatus.OK;
             }

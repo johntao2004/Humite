@@ -481,7 +481,7 @@ class SystemUpdateServiceTest {
                     eq("GitHub API returned HTTP 502"),
                     eq(null));
             assertThat(checkedZh.checkState().errorDetail())
-                    .isEqualTo("GitHub Releases 返回了异常状态码（HTTP 502）。");
+                    .isEqualTo("更新源返回了异常状态（HTTP 502），请稍后重试。");
 
             // Blank raw errorDetail falls back to errorStatus.name() when persisting
             when(releaseClient.fetchLatest(UpdateChannel.STABLE, "\"e0\""))
@@ -505,7 +505,7 @@ class SystemUpdateServiceTest {
                     eq("TIMEOUT"),
                     eq(null));
             assertThat(timeoutZh.checkState().errorDetail())
-                    .isEqualTo("连接 GitHub Releases 服务超时，请检查网络后重试。");
+                    .isEqualTo("连接更新源超时，请检查网络连接或镜像配置后重试。");
 
             record ErrorCase(
                     CheckStatus status,
@@ -519,74 +519,74 @@ class SystemUpdateServiceTest {
                             CheckStatus.RATE_LIMITED,
                             "GITHUB_RATE_LIMITED",
                             "stale text",
-                            "GitHub API rate limit reached. Please try again later.",
-                            "GitHub API 请求达到限流上限，请稍后再试。"),
+                            "Update service is temporarily busy. Checks will resume automatically after cooldown.",
+                            "更新检查服务暂时繁忙，系统将在冷却后自动重试。"),
                     new ErrorCase(
                             CheckStatus.TIMEOUT,
                             "GITHUB_TIMEOUT",
                             "stale text",
-                            "Timed out connecting to GitHub Releases. Please check network connectivity and retry.",
-                            "连接 GitHub Releases 服务超时，请检查网络后重试。"),
+                            "Timed out connecting to the update source. Please check network connectivity and retry.",
+                            "连接更新源超时，请检查网络连接或镜像配置后重试。"),
                     new ErrorCase(
                             CheckStatus.INVALID_RESPONSE,
                             "GITHUB_INVALID_JSON",
                             "stale text",
-                            "GitHub Releases returned malformed JSON that could not be parsed.",
-                            "GitHub Releases 返回了无法解析的响应格式。"),
+                            "Failed to parse the update manifest. Please try again later.",
+                            "更新清单解析失败，请稍后重试。"),
                     new ErrorCase(
                             CheckStatus.INVALID_RESPONSE,
                             "GITHUB_RESPONSE_TOO_LARGE",
                             "stale text",
-                            "GitHub Releases response exceeded the safety size limit.",
-                            "GitHub Releases 响应体积超出安全限制。"),
+                            "Update manifest exceeded the safety size limit.",
+                            "更新清单体积超出安全限制，已安全忽略。"),
                     new ErrorCase(
                             CheckStatus.INVALID_RESPONSE,
                             "GITHUB_INVALID_PAYLOAD",
                             "stale text",
-                            "GitHub Releases returned an unexpected payload structure.",
-                            "GitHub Releases 返回的数据结构不符合预期。"),
+                            "Update manifest format was unexpected. Please try again later.",
+                            "更新清单格式不符合预期，请稍后重试。"),
                     new ErrorCase(
                             CheckStatus.INVALID_RESPONSE,
                             null,
                             "stale text",
-                            "GitHub Releases returned an unexpected payload structure.",
-                            "GitHub Releases 返回的数据结构不符合预期。"),
+                            "Update manifest format was unexpected. Please try again later.",
+                            "更新清单格式不符合预期，请稍后重试。"),
                     new ErrorCase(
                             CheckStatus.UNAVAILABLE,
                             "GITHUB_HTTP_502",
                             "GitHub API returned HTTP 502",
-                            "GitHub Releases returned an unexpected HTTP status (502).",
-                            "GitHub Releases 返回了异常状态码（HTTP 502）。"),
+                            "Update source returned an unexpected status (HTTP 502). Please try again later.",
+                            "更新源返回了异常状态（HTTP 502），请稍后重试。"),
                     new ErrorCase(
                             CheckStatus.UNAVAILABLE,
                             "GITHUB_CONFIG_INVALID",
                             "stale text",
-                            "Unable to reach GitHub Releases right now. Please try again later.",
-                            "暂时无法访问 GitHub Releases 服务，请稍后重试。"),
+                            "Unable to reach the update source right now. Automatic checks will retry later.",
+                            "暂时无法连接更新源，系统将按计划自动重试。"),
                     new ErrorCase(
                             CheckStatus.UNAVAILABLE,
                             "GITHUB_INTERRUPTED",
                             "stale text",
-                            "Unable to reach GitHub Releases right now. Please try again later.",
-                            "暂时无法访问 GitHub Releases 服务，请稍后重试。"),
+                            "Unable to reach the update source right now. Automatic checks will retry later.",
+                            "暂时无法连接更新源，系统将按计划自动重试。"),
                     new ErrorCase(
                             CheckStatus.UNAVAILABLE,
                             "GITHUB_UNREACHABLE",
                             "stale text",
-                            "Unable to reach GitHub Releases right now. Please try again later.",
-                            "暂时无法访问 GitHub Releases 服务，请稍后重试。"),
+                            "Unable to reach the update source right now. Automatic checks will retry later.",
+                            "暂时无法连接更新源，系统将按计划自动重试。"),
                     new ErrorCase(
                             CheckStatus.UNAVAILABLE,
                             "GITHUB_UNAVAILABLE",
                             "stale text",
-                            "Unable to reach GitHub Releases right now. Please try again later.",
-                            "暂时无法访问 GitHub Releases 服务，请稍后重试。"),
+                            "Unable to reach the update source right now. Automatic checks will retry later.",
+                            "暂时无法连接更新源，系统将按计划自动重试。"),
                     new ErrorCase(
                             CheckStatus.UNAVAILABLE,
                             "GITHUB_HTTP_",
                             "stale text",
-                            "Unable to reach GitHub Releases right now. Please try again later.",
-                            "暂时无法访问 GitHub Releases 服务，请稍后重试。"),
+                            "Unable to reach the update source right now. Automatic checks will retry later.",
+                            "暂时无法连接更新源，系统将按计划自动重试。"),
                     new ErrorCase(CheckStatus.IDLE, "GITHUB_RATE_LIMITED", "stale leak", null, null),
                     new ErrorCase(CheckStatus.UP_TO_DATE, "GITHUB_TIMEOUT", "stale leak", null, null),
                     new ErrorCase(CheckStatus.UPDATE_AVAILABLE, "GITHUB_UNAVAILABLE", "stale leak", null, null)

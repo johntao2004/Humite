@@ -51,9 +51,12 @@ public class BookRepository {
     public CatalogRevision catalogRevision(UUID userId) {
         var record = dsl.fetchOne("""
                 select c.revision,
-                       (select max(updated_at) from reading_positions where user_id = ?) as reading_updated_at
+                       greatest(
+                         (select max(updated_at) from reading_positions where user_id = ?),
+                         (select max(updated_at) from user_book_states where user_id = ?)
+                       ) as reading_updated_at
                   from catalog_state c where c.id = 1
-                """, userId);
+                """, userId, userId);
         return new CatalogRevision(userId, record.get("revision", Long.class),
                 record.get("reading_updated_at", OffsetDateTime.class));
     }
@@ -74,6 +77,8 @@ public class BookRepository {
                        bf.id as file_id, bf.format, bf.status, bf.relative_path, bf.fingerprint, bf.word_count,
                        lr.id as root_id, lr.name as root_name,
                        coalesce(rp.progress, 0) as progress,
+                       coalesce(ubs.is_read, false) as is_read,
+                       coalesce(ubs.archived, false) as archived,
                        coalesce(array(select t.name from book_tags bt join tags t on t.id = bt.tag_id where bt.book_id = b.id order by t.name), array[]::text[]) as tags,
                        coalesce(b.subject_codes, array[]::text[]) as subject_codes
                   from books b left join series s on s.id = b.series_id
@@ -84,6 +89,7 @@ public class BookRepository {
                   ) bf on true
                   join library_roots lr on lr.id = bf.library_root_id
                   left join reading_positions rp on rp.book_id = b.id and rp.user_id = ?
+                  left join user_book_states ubs on ubs.book_id = b.id and ubs.user_id = ?
                  where (?::text is null or b.title % ? or b.primary_author % ? or b.title ilike ? or b.primary_author ilike ?
                    or exists (select 1 from book_tags bt join tags t on t.id = bt.tag_id where bt.book_id = b.id and t.name ilike ?))
                    and (?::uuid is null or exists (select 1 from book_categories bc where bc.book_id = b.id and bc.category_id = ?))
@@ -93,19 +99,19 @@ public class BookRepository {
             case RECENT -> dsl.fetch(base + """
                      and (?::timestamptz is null or (b.created_at, b.id) < (?::timestamptz, ?::uuid))
                      order by b.created_at desc, b.id desc limit ?
-                    """, formatName, formatName, userId, normalizedQuery, rawQuery, rawQuery, normalizedQuery,
+                    """, formatName, formatName, userId, userId, normalizedQuery, rawQuery, rawQuery, normalizedQuery,
                     normalizedQuery, normalizedQuery, categoryId, categoryId, subject, subject, decoded == null ? null : decoded.key(),
                     decoded == null ? null : decoded.key(), decoded == null ? null : decoded.id(), limit + 1);
             case TITLE -> dsl.fetch(base + """
                      and (?::text is null or (b.sort_title, b.id) > (?::text, ?::uuid))
                      order by b.sort_title, b.id limit ?
-                    """, formatName, formatName, userId, normalizedQuery, rawQuery, rawQuery, normalizedQuery,
+                    """, formatName, formatName, userId, userId, normalizedQuery, rawQuery, rawQuery, normalizedQuery,
                     normalizedQuery, normalizedQuery, categoryId, categoryId, subject, subject, decoded == null ? null : decoded.key(),
                     decoded == null ? null : decoded.key(), decoded == null ? null : decoded.id(), limit + 1);
             case AUTHOR -> dsl.fetch(base + """
                      and (?::text is null or (lower(b.primary_author), b.id) > (?::text, ?::uuid))
                      order by lower(b.primary_author), b.id limit ?
-                    """, formatName, formatName, userId, normalizedQuery, rawQuery, rawQuery, normalizedQuery,
+                    """, formatName, formatName, userId, userId, normalizedQuery, rawQuery, rawQuery, normalizedQuery,
                     normalizedQuery, normalizedQuery, categoryId, categoryId, subject, subject, decoded == null ? null : decoded.key(),
                     decoded == null ? null : decoded.key(), decoded == null ? null : decoded.id(), limit + 1);
         };
@@ -129,22 +135,25 @@ public class BookRepository {
                        bf.id as file_id, bf.format, bf.status, bf.relative_path, bf.fingerprint, bf.word_count,
                        lr.id as root_id, lr.name as root_name,
                        coalesce(rp.progress, 0) as progress,
+                       coalesce(ubs.is_read, false) as is_read,
+                       coalesce(ubs.archived, false) as archived,
                        coalesce(array(select t.name from book_tags bt join tags t on t.id = bt.tag_id where bt.book_id = b.id order by t.name), array[]::text[]) as tags,
                        coalesce(b.subject_codes, array[]::text[]) as subject_codes
                   from books b left join series s on s.id = b.series_id
                   join lateral (select f.* from book_files f where f.book_id = b.id and f.status = 'AVAILABLE' order by f.id limit 1) bf on true
                   join library_roots lr on lr.id = bf.library_root_id
                   left join reading_positions rp on rp.book_id = b.id and rp.user_id = ?
+                  left join user_book_states ubs on ubs.book_id = b.id and ubs.user_id = ?
             """;
 
     public Optional<BookSummary> findSummary(UUID userId, UUID bookId) {
-        return dsl.fetchOptional(SUMMARY_SELECT + " where b.id = ?", userId, bookId).map(this::mapSummary);
+        return dsl.fetchOptional(SUMMARY_SELECT + " where b.id = ?", userId, userId, bookId).map(this::mapSummary);
     }
 
     public java.util.Map<UUID, BookSummary> findSummaries(UUID userId, List<UUID> bookIds) {
         if (bookIds.isEmpty()) return java.util.Map.of();
         List<UUID> distinct = bookIds.stream().distinct().toList();
-        return dsl.fetch(SUMMARY_SELECT + " where b.id = any(?::uuid[])", userId, distinct.toArray(UUID[]::new)).stream()
+        return dsl.fetch(SUMMARY_SELECT + " where b.id = any(?::uuid[])", userId, userId, distinct.toArray(UUID[]::new)).stream()
                 .map(this::mapSummary)
                 .collect(java.util.stream.Collectors.toMap(
                         summary -> UUID.fromString(summary.id()),
@@ -286,13 +295,23 @@ public class BookRepository {
                 record.get("created_at", OffsetDateTime.class), record.get("root_name", String.class),
                 record.get("relative_path", String.class), record.get("fingerprint", String.class),
                 BookFileStatus.valueOf(record.get("status", String.class)), tags == null ? List.of() : Arrays.asList(tags),
-                subjectCodes == null ? List.of() : Arrays.asList(subjectCodes));
+                subjectCodes == null ? List.of() : Arrays.asList(subjectCodes),
+                Boolean.TRUE.equals(record.get("is_read", Boolean.class)),
+                Boolean.TRUE.equals(record.get("archived", Boolean.class)));
     }
 
     public record BookSummary(String id, String fileId, String title, String author, String series, String description, BookFormat format,
                               String coverUrl, int progress, String wordCount, OffsetDateTime addedAt, String libraryRoot,
                               String relativePath, String fingerprint, BookFileStatus status, List<String> tags,
-                              List<String> subjectCodes) {}
+                              List<String> subjectCodes, boolean isRead, boolean archived) {
+        public BookSummary(String id, String fileId, String title, String author, String series, String description, BookFormat format,
+                           String coverUrl, int progress, String wordCount, OffsetDateTime addedAt, String libraryRoot,
+                           String relativePath, String fingerprint, BookFileStatus status, List<String> tags,
+                           List<String> subjectCodes) {
+            this(id, fileId, title, author, series, description, format, coverUrl, progress, wordCount, addedAt,
+                    libraryRoot, relativePath, fingerprint, status, tags, subjectCodes, false, false);
+        }
+    }
     public record BookPage(List<BookSummary> items, String nextCursor) {}
     public record CatalogRevision(UUID userId, long revision, OffsetDateTime readingUpdatedAt) {}
     public record CoverLocation(String relativePath, String configuredRoot, String canonicalRoot) {}

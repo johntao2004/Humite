@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Profile("api")
 @RequestMapping("/api/v1/file-task-history")
-@PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+@PreAuthorize("isAuthenticated()")
 public class FileTaskHistoryController {
     private final FileTaskHistoryService history;
 

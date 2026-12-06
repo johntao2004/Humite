@@ -11,6 +11,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.elexvx.humite.auth.PermissionTestFixtures;
+import com.elexvx.humite.auth.RolePermissionFilter;
+import com.elexvx.humite.common.ApiExceptionHandler;
 import com.elexvx.humite.filemanagement.FileOperationService;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +29,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
@@ -42,12 +46,15 @@ class MetadataControllerAuthorizationTest {
     @EnableWebMvc
     @EnableWebSecurity
     @EnableMethodSecurity
-    @Import(MetadataController.class)
+    @Import({MetadataController.class, ApiExceptionHandler.class})
     static class Config {
         @Bean
         SecurityFilterChain testSecurityFilterChain(HttpSecurity http) throws Exception {
             return http.authorizeHttpRequests(requests -> requests.anyRequest().authenticated())
                     .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, exception) -> response.setStatus(401)))
+                    .addFilterAfter(
+                            new RolePermissionFilter(PermissionTestFixtures.users(), PermissionTestFixtures.permissions()),
+                            AuthorizationFilter.class)
                     .build();
         }
 
@@ -97,7 +104,7 @@ class MetadataControllerAuthorizationTest {
     @Test
     void memberCannotEditMetadataOrChangeCover() throws Exception {
         mvc.perform(patch("/api/v1/books/{id}/metadata", BOOK_ID).with(user("member").roles("MEMBER")).with(csrf())
-                        .contentType("application/json").content("{\"title\":\"成员修改\",\"writeBack\":false}"))
+                        .contentType("application/json").content("{\"title\":\"成员修改\",\"identifiers\":[{\"type\":\"ISBN\",\"value\":\"9787111111111\"}],\"rating\":5,\"writeBack\":false}"))
                 .andExpect(status().isForbidden());
         mvc.perform(put("/api/v1/books/{id}/cover", BOOK_ID).with(user("member").roles("MEMBER")).with(csrf())
                         .contentType("image/png").content(new byte[]{1}))

@@ -1,0 +1,12 @@
+# Optional overlay that grants ONLY the app container access to the host Docker socket
+# for one-click in-app self-upgrades without running Humite as root.
+# Recommended usage (auto-detects host docker group ID into .env):
+#   bash docker/deploy.sh --self-update
+# Manual usage:
+#   HUMITE_DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) docker compose -f compose.yaml -f docker/compose.self-update.yaml up -d
+services:
+  app:
+    group_add:
+      - "${HUMITE_DOCKER_GID:-999}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

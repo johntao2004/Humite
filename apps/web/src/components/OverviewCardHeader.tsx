@@ -37,7 +37,7 @@ export function OverviewCardHeader({
           display: "inline-flex",
           alignItems: "center",
           flexShrink: 0,
-          "& .bk-icon": { fontSize: `${tokens.typography.fontSize.title}px` },
+          "& .bk-icon": { fontSize: `${tokens.layout.iconSize}px` },
         }}
       >
         {icon}

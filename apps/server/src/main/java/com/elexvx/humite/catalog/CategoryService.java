@@ -1,11 +1,14 @@
 package com.elexvx.humite.catalog;
 
+import com.elexvx.humite.auth.RolePermissionService;
 import com.elexvx.humite.common.ApiException;
 import com.elexvx.humite.users.HumiteUser;
 import com.elexvx.humite.users.UserRepository;
 import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,27 +19,40 @@ public class CategoryService {
     private final CategoryRepository categories;
     private final BookRepository books;
     private final UserRepository users;
+    private final RolePermissionService permissions;
 
     public CategoryService(CategoryRepository categories, BookRepository books, UserRepository users) {
+        this(categories, books, users, (RolePermissionService) null);
+    }
+
+    @Autowired
+    public CategoryService(CategoryRepository categories, BookRepository books, UserRepository users,
+                           ObjectProvider<RolePermissionService> permissionsProvider) {
+        this(categories, books, users, permissionsProvider == null ? null : permissionsProvider.getIfAvailable());
+    }
+
+    CategoryService(CategoryRepository categories, BookRepository books, UserRepository users,
+                    RolePermissionService permissions) {
         this.categories = categories;
         this.books = books;
         this.users = users;
+        this.permissions = permissions;
     }
 
     public CategoryRepository.CategoryList list(String query, Principal principal) {
         HumiteUser actor = optionalActor(principal);
-        return categories.list(query, actor == null, actor != null && actor.canManageFiles());
+        return categories.list(query, actor == null, canOrganize(principal, actor));
     }
 
     public CategoryRepository.CategoryDetail get(UUID id, Principal principal) {
         HumiteUser actor = optionalActor(principal);
-        return categories.find(id, actor == null, actor != null && actor.canManageFiles());
+        return categories.find(id, actor == null, canOrganize(principal, actor));
     }
 
     public BrowseBookPage books(UUID id, String query, BookFormat format, BookSort sort, String cursor,
                                 int limit, Principal principal) {
         HumiteUser actor = optionalActor(principal);
-        categories.find(id, actor == null, actor != null && actor.canManageFiles());
+        categories.find(id, actor == null, canOrganize(principal, actor));
         return categories.books(id, query, format, sort, cursor, limit, actor == null);
     }
 
@@ -67,7 +83,7 @@ public class CategoryService {
     public CategoryRepository.CategoryList categoriesForBook(UUID bookId, Principal principal) {
         HumiteUser actor = requiredActor(principal);
         if (!books.exists(bookId)) throw ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found");
-        return categories.assignedToBook(bookId, actor.canManageFiles());
+        return categories.assignedToBook(bookId, canOrganize(principal, actor));
     }
 
     @Transactional
@@ -77,9 +93,16 @@ public class CategoryService {
         return categories.replaceBookCategories(bookId, categoryIds, actor.id());
     }
 
+    private boolean canOrganize(Principal principal, HumiteUser actor) {
+        if (actor == null) return false;
+        return permissions != null ? permissions.snapshot(principal).grants().contains("library.organize") : actor.canManageFiles();
+    }
+
     private HumiteUser manager(Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        if (!actor.canManageFiles()) {
+        if (permissions != null) {
+            permissions.require(principal, "library.organize");
+        } else if (!actor.canManageFiles()) {
             throw ApiException.localizedForbidden("CATEGORY_MANAGEMENT_FORBIDDEN", "error.category.management_forbidden");
         }
         return actor;

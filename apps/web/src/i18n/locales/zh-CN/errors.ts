@@ -20,6 +20,7 @@ const errors = {
   demoRequestAborted: "请求已取消",
   demoUserExists: "用户名已存在",
   demoOwnerDisableForbidden: "站点所有者账户不能被停用",
+  demoOwnerDeleteForbidden: "站点所有者账户不能被删除",
   demoOwnerResetForbidden: "不能重置站点所有者账户",
   demoMoveUnsupported: "暂不支持移动书籍。",
   demoTargetExists: "目标路径已有文件，Humite不会覆盖它。",

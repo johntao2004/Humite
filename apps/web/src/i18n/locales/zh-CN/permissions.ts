@@ -95,7 +95,6 @@ const permissions = {
     saveAction: "保存权限",
     confirmTitle: "保存角色权限？",
     confirmContent: "更改会影响该角色的所有账户和已登录会话。",
-    pendingChanges: "共 {count} 项权限待保存，切换页面会保留更改。",
     selectPageLabel: "选择页面",
     selectPageAriaLabel: "选择权限页面",
     sectionAriaLabel: "{page}权限",
@@ -103,6 +102,10 @@ const permissions = {
     functionColumn: "页面与操作",
     pageAccess: "页面访问",
     checkboxAriaLabel: "{role} · {action}",
+    childCheckboxAriaLabel: "{role} · {page} · {action}",
+    treeAriaLabel: "角色权限设置表",
+    expandAll: "展开全部",
+    collapseAll: "收起全部",
   },
 } as const;
 

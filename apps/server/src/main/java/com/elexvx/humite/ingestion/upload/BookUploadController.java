@@ -32,9 +32,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Profile("api")
 @RequestMapping("/api/v1/book-uploads")
-@PreAuthorize("hasAnyRole('OWNER','ADMIN')")
-// 管理角色上传协议层，二进制流、校对和确认入库是不同请求阶段。
-// Management upload protocol layer with separate binary transfer, review and commit requests.
+@PreAuthorize("isAuthenticated()")
+// 上传协议层由接口权限过滤器和归属校验控制，二进制流、校对和确认入库是不同请求阶段。
+// Upload protocol layer guarded by API permission policy and ownership checks, separating transfer, review and commit.
 public class BookUploadController {
     private final BookUploadService service;
 

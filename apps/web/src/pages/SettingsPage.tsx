@@ -121,7 +121,7 @@ export function SettingsPage() {
   const panel = (
     <Box component="section" aria-label={active.label} className="bk-settings-panel">
       <EmbeddedSettingsContext.Provider value>
-        <RequireAuth roles={active.ownerOnly ? ["OWNER"] : ["OWNER", "ADMIN"]}>
+        <RequireAuth>
           <Suspense fallback={<Skeleton active paragraph={{ rows: 6 }} />}><Panel /></Suspense>
         </RequireAuth>
       </EmbeddedSettingsContext.Provider>

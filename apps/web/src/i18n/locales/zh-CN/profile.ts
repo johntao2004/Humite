@@ -6,6 +6,7 @@ const profile = {
     OWNER: "站点所有者",
     ADMIN: "管理员",
     MEMBER: "成员",
+    GUEST: "访客",
   },
   username: "用户名",
   usernameHelper: "3–80 位字母、数字、点、下划线或短横线；保存后使用新用户名登录。",

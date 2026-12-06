@@ -21,21 +21,19 @@ describe("reader layout", () => {
     expect(narrowTablet.visibleColumns).toBe(1);
   });
 
-  it("keeps prose measure bounded on phone, desktop, 4K and 5K reading surfaces", () => {
+  it("matches the full available page width across phone, desktop, 4K and 5K reading surfaces", () => {
     const layouts = [320, 390, 768, 1024, 1440, 1920, 3840, 5120].map((surfaceWidth) => {
-      const outerGutter = surfaceWidth < tokens.layout.breakpointMobile ? tokens.spacing[3] * 2 : tokens.spacing[6] * 2;
+      const outerGutter = surfaceWidth < tokens.layout.breakpointMobile ? tokens.spacing[4] * 2 : tokens.spacing[6] * 2;
       return { surfaceWidth, layout: readerPageLayout({ surfaceWidth, contentWidth: surfaceWidth - outerGutter }) };
     });
 
-    for (const { surfaceWidth, layout } of layouts) {
+    for (const { layout } of layouts) {
+      expect(layout.pagePadding).toBe(0);
       expect(layout.articleWidth).toBeLessThanOrEqual(layout.contentWidth);
+      expect(layout.articleWidth).toBeGreaterThanOrEqual(layout.contentWidth - 1);
       expect(layout.pageStride).toBe(layout.visibleColumns * (layout.columnWidth + layout.columnGap));
-      if (surfaceWidth >= tokens.layout.breakpointWide) {
-        expect(layout.columnWidth).toBeLessThanOrEqual(tokens.layout.readingMax);
-      }
     }
-    expect(layouts[0]?.layout.pagePadding).toBe(tokens.spacing[5]);
-    expect(layouts.at(-1)?.layout.columnWidth).toBe(tokens.layout.readingMax);
+    expect(layouts.at(-1)?.layout.columnWidth).toBeGreaterThan(tokens.layout.readingMax);
   });
 
   it("uses the current visible viewport height for the reader shell", () => {

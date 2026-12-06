@@ -62,7 +62,7 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 17px;
+  font-size: var(--layout-menu-icon-size);
   color: var(--color-text-muted);
   transition: color 150ms ease;
 }
@@ -170,7 +170,7 @@
   height: auto;
   padding: 8px 14px;
   border-radius: var(--radius-md);
-  font-size: var(--typography-font-size-body-sm);
+  font-size: var(--typography-font-size-button);
   font-weight: var(--typography-font-weight-medium);
   line-height: 1.4;
 }
@@ -223,6 +223,76 @@
 
 .bk-settings-field-full {
   grid-column: 1 / -1;
+}
+
+.bk-visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.bk-font-upload-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 120px;
+  padding: 20px 16px;
+  border: 1.5px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-soft);
+  color: var(--color-text-primary);
+  font-family: var(--typography-font-family-body);
+  text-align: center;
+  cursor: pointer;
+  appearance: none;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.bk-font-upload-dropzone:hover:not(:disabled),
+.bk-font-upload-dropzone--active:not(:disabled) {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface-soft));
+}
+
+.bk-font-upload-dropzone:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.bk-font-upload-dropzone:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.bk-font-upload-dropzone__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-primary);
+  font-size: 28px;
+  line-height: 1;
+}
+
+.bk-font-upload-dropzone__prompt {
+  font-size: var(--typography-font-size-body-sm);
+  font-weight: var(--typography-font-weight-medium);
+  line-height: 1.45;
+}
+
+.bk-font-upload-dropzone__hint {
+  color: var(--color-text-secondary);
+  font-size: var(--typography-font-size-caption);
+  line-height: 1.4;
 }
 
 .bk-settings-toggle-list {
@@ -299,7 +369,7 @@
 
 .bk-role-permissions-actions {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
@@ -311,6 +381,36 @@
   white-space: nowrap;
 }
 
+.bk-role-permissions-tree {
+  min-width: 0;
+}
+
+.bk-role-permissions-role-heading {
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  .bk-role-permissions-tree .ant-table-cell {
+    padding: 10px 4px;
+  }
+
+  .bk-role-permissions-tree .ant-table-cell:first-child {
+    padding-left: 8px;
+    padding-right: 4px;
+  }
+
+  .bk-role-permissions-tree .ant-table-row-expand-icon {
+    margin-inline-end: 6px;
+  }
+
+  .bk-role-permissions-role-heading {
+    display: inline-block;
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: normal;
+  }
+}
+
 .bk-settings-panel .ant-pagination {
   display: flex;
   flex-wrap: wrap;
@@ -318,14 +418,6 @@
   justify-content: flex-end;
   gap: 6px 4px;
   max-width: 100%;
-}
-
-.bk-settings-panel .ant-pagination .ant-pagination-total-text {
-  white-space: nowrap;
-  flex-shrink: 0;
-  margin-inline-end: 6px;
-  color: var(--color-text-muted);
-  font-size: var(--typography-font-size-caption);
 }
 
 /* Mobile grouped settings index */
@@ -405,7 +497,7 @@
 
 .bk-settings-index-chevron {
   flex-shrink: 0;
-  font-size: 14px;
+  font-size: var(--typography-font-size-body);
   color: var(--color-text-muted);
 }
 
@@ -432,11 +524,11 @@
   min-width: 32px;
   min-height: 32px;
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
   background: var(--color-surface-card);
   color: var(--color-text-primary);
-  font-size: 18px;
+  font-size: var(--layout-icon-size);
   cursor: pointer;
   appearance: none;
   -webkit-tap-highlight-color: transparent;
@@ -557,7 +649,7 @@
     width: 100%;
     min-width: 0;
     padding-inline: 6px;
-    font-size: 13px;
+    font-size: var(--typography-font-size-button);
   }
 
   .bk-settings-panel .ant-pagination {
@@ -614,7 +706,8 @@
   .bk-settings-subtab,
   .bk-settings-index-row,
   .bk-settings-mobile-back,
-  .bk-settings-mobile-pill {
+  .bk-settings-mobile-pill,
+  .bk-font-upload-dropzone {
     transition: none;
   }
 }

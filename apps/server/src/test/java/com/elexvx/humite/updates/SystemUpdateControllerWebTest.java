@@ -312,7 +312,7 @@ class SystemUpdateControllerWebTest {
         SystemUpdateStateRecord staleZhRateLimitedState = new SystemUpdateStateRecord(
                 true, UpdateChannel.STABLE, 24, NOW, null,
                 CheckStatus.RATE_LIMITED, "GITHUB_RATE_LIMITED",
-                "GitHub API 请求达到限流上限，请稍后再试。", resetAt, "\"etag\"",
+                "更新检查服务暂时繁忙，系统将在冷却后自动重试。", resetAt, "\"etag\"",
                 "v1.2.0", "1.2.0", "Humite v1.2.0", "## Changelog",
                 "https://github.com/johntao2004/Humite/releases/tag/v1.2.0", false, NOW,
                 null, ADMIN_ID, NOW
@@ -330,7 +330,7 @@ class SystemUpdateControllerWebTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.checkState.status").value("RATE_LIMITED"))
                 .andExpect(jsonPath("$.checkState.errorDetail")
-                        .value("GitHub API 请求达到限流上限，请稍后再试。"));
+                        .value("更新检查服务暂时繁忙，系统将在冷却后自动重试。"));
 
         mvc.perform(get("/api/v1/system-updates/status")
                         .principal(adminPrincipal)
@@ -338,7 +338,7 @@ class SystemUpdateControllerWebTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.checkState.status").value("RATE_LIMITED"))
                 .andExpect(jsonPath("$.checkState.errorDetail")
-                        .value("GitHub API rate limit reached. Please try again later."));
+                        .value("Update service is temporarily busy. Checks will resume automatically after cooldown."));
 
         record StatusLocaleExpectation(
                 CheckStatus status,
@@ -352,50 +352,50 @@ class SystemUpdateControllerWebTest {
                         CheckStatus.RATE_LIMITED,
                         "GITHUB_RATE_LIMITED",
                         "raw stale",
-                        "GitHub API rate limit reached. Please try again later.",
-                        "GitHub API 请求达到限流上限，请稍后再试。"),
+                        "Update service is temporarily busy. Checks will resume automatically after cooldown.",
+                        "更新检查服务暂时繁忙，系统将在冷却后自动重试。"),
                 new StatusLocaleExpectation(
                         CheckStatus.TIMEOUT,
                         "GITHUB_TIMEOUT",
                         "raw stale",
-                        "Timed out connecting to GitHub Releases. Please check network connectivity and retry.",
-                        "连接 GitHub Releases 服务超时，请检查网络后重试。"),
+                        "Timed out connecting to the update source. Please check network connectivity and retry.",
+                        "连接更新源超时，请检查网络连接或镜像配置后重试。"),
                 new StatusLocaleExpectation(
                         CheckStatus.INVALID_RESPONSE,
                         "GITHUB_INVALID_JSON",
                         "raw stale",
-                        "GitHub Releases returned malformed JSON that could not be parsed.",
-                        "GitHub Releases 返回了无法解析的响应格式。"),
+                        "Failed to parse the update manifest. Please try again later.",
+                        "更新清单解析失败，请稍后重试。"),
                 new StatusLocaleExpectation(
                         CheckStatus.INVALID_RESPONSE,
                         "GITHUB_RESPONSE_TOO_LARGE",
                         "raw stale",
-                        "GitHub Releases response exceeded the safety size limit.",
-                        "GitHub Releases 响应体积超出安全限制。"),
+                        "Update manifest exceeded the safety size limit.",
+                        "更新清单体积超出安全限制，已安全忽略。"),
                 new StatusLocaleExpectation(
                         CheckStatus.INVALID_RESPONSE,
                         "GITHUB_INVALID_PAYLOAD",
                         "raw stale",
-                        "GitHub Releases returned an unexpected payload structure.",
-                        "GitHub Releases 返回的数据结构不符合预期。"),
+                        "Update manifest format was unexpected. Please try again later.",
+                        "更新清单格式不符合预期，请稍后重试。"),
                 new StatusLocaleExpectation(
                         CheckStatus.UNAVAILABLE,
                         "GITHUB_HTTP_502",
                         "raw HTTP 502",
-                        "GitHub Releases returned an unexpected HTTP status (502).",
-                        "GitHub Releases 返回了异常状态码（HTTP 502）。"),
+                        "Update source returned an unexpected status (HTTP 502). Please try again later.",
+                        "更新源返回了异常状态（HTTP 502），请稍后重试。"),
                 new StatusLocaleExpectation(
                         CheckStatus.UNAVAILABLE,
                         "GITHUB_UNREACHABLE",
                         "raw unreachable",
-                        "Unable to reach GitHub Releases right now. Please try again later.",
-                        "暂时无法访问 GitHub Releases 服务，请稍后重试。"),
+                        "Unable to reach the update source right now. Automatic checks will retry later.",
+                        "暂时无法连接更新源，系统将按计划自动重试。"),
                 new StatusLocaleExpectation(
                         CheckStatus.UNAVAILABLE,
                         "GITHUB_HTTP_",
                         "raw malformed code",
-                        "Unable to reach GitHub Releases right now. Please try again later.",
-                        "暂时无法访问 GitHub Releases 服务，请稍后重试。")
+                        "Unable to reach the update source right now. Automatic checks will retry later.",
+                        "暂时无法连接更新源，系统将按计划自动重试。")
         );
 
         for (StatusLocaleExpectation item : expectations) {

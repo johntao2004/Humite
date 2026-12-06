@@ -5,7 +5,7 @@ import type { AppLocale } from "../i18n/types";
 /** Shared labels and paths for AppShell submenus and the role page tree. */
 export const libraryNavigationSections = [
   { label: "书库概览", path: "/library/overview", requiresUser: true },
-  { label: "知识图谱", path: "/knowledge-graph", requiresUser: true },
+  { label: "知识图谱", path: "/knowledge-graph", requiresUser: false },
   { label: "3D 书库", path: "/virtual-library", requiresUser: false },
 ] as const;
 
@@ -30,7 +30,7 @@ export function getLibraryNavigationSections(
 ): readonly LibraryNavigationSection[] {
   return [
     { label: translate(locale, "nav.librarySub.overview"), path: "/library/overview", requiresUser: true },
-    { label: translate(locale, "nav.librarySub.knowledgeGraph"), path: "/knowledge-graph", requiresUser: true },
+    { label: translate(locale, "nav.librarySub.knowledgeGraph"), path: "/knowledge-graph", requiresUser: false },
     { label: translate(locale, "nav.librarySub.virtualLibrary"), path: "/virtual-library", requiresUser: false },
   ];
 }

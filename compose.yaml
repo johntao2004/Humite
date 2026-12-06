@@ -45,6 +45,9 @@ services:
       <<: *humite-environment
       SPRING_PROFILES_ACTIVE: api
       HUMITE_API_PORT: 8080
+      HUMITE_IMAGE: ${HUMITE_IMAGE:-ghcr.io/johntao2004/humite:latest}
+      HUMITE_UPDATES_MANIFEST_URL: ${HUMITE_UPDATES_MANIFEST_URL:-}
+      HUMITE_UPDATES_DOCKER_PULL_TIMEOUT: ${HUMITE_UPDATES_DOCKER_PULL_TIMEOUT:-15m}
     ports:
       - "${HUMITE_HTTP_PORT:-8080}:8080"
     healthcheck:

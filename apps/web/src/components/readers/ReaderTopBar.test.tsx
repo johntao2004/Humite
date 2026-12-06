@@ -10,7 +10,6 @@ function renderTopBar(format: "EPUB" | "PDF") {
     <TestProviders>
       <ReaderTopBar
         title="山川与灯火"
-        subtitle={`顾远 · ${format} · 已读 12%`}
         format={format}
         progressPercent={12}
         tableOfContentsAvailable={format === "EPUB"}
@@ -36,9 +35,11 @@ describe("ReaderTopBar", () => {
     expect(navigation.closest("section")).toHaveAttribute("data-reader-layout", "shared");
     expect(navigation.closest("section")).toHaveAttribute("data-reader-format", format);
     expect(navigation.closest("section")).toHaveClass("bk-top-nav", "bk-reader-control-bar");
-    expect(screen.getByRole("button", { name: "返回书库" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "阅读设置" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "更多阅读操作" })).toBeInTheDocument();
+    const backButton = screen.getByRole("button", { name: "返回书库" });
+    expect(backButton).toHaveClass("bk-button-outlined", "ant-btn-default");
+    expect(backButton).not.toHaveClass("ant-btn-text");
+    expect(screen.getByRole("button", { name: "阅读设置" })).toHaveClass("ant-btn-text");
+    expect(screen.getByRole("button", { name: "更多阅读操作" })).toHaveClass("ant-btn-text");
   });
 
   it("keeps directory, bookmark and notes reachable from the compact reader menu", () => {
@@ -66,7 +67,9 @@ describe("ReaderTopBar", () => {
 
     expect(screen.getByRole("button", { name: "打开目录" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "切换书签" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "打开笔记" })).toBeInTheDocument();
+    const notesButton = screen.getByRole("button", { name: "打开笔记" });
+    expect(notesButton).toBeInTheDocument();
+    expect(notesButton.querySelector(".bk-icon")).toHaveAttribute("data-optical-scale", "0.89");
     expect(screen.queryByRole("button", { name: "更多阅读操作" })).not.toBeInTheDocument();
   });
 
@@ -74,7 +77,17 @@ describe("ReaderTopBar", () => {
     renderTopBar("PDF");
 
     expect(screen.getByRole("navigation", { name: "阅读器顶部导航" })).toHaveStyle({ width: "100%", maxWidth: "none" });
-    expect(screen.getByText("山川与灯火").parentElement).toHaveStyle({ flex: "1 1 0%" });
+    const titleEl = screen.getByText("山川与灯火");
+    expect(titleEl).toHaveClass("bk-typography-subtitle1");
+    expect(titleEl.parentElement).toHaveStyle({ flex: "1 1 0%" });
+    expect(screen.queryByText(/已读|顾远|PDF/)).not.toBeInTheDocument();
+    const titleClass = Array.from(titleEl.classList).find((name) => name.startsWith("bk-sx-"));
+    expect(titleClass).toBeDefined();
+    const styles = Array.from(document.head.querySelectorAll("style[data-humite-sx]"))
+      .map((el) => el.textContent ?? "")
+      .join("\n");
+    expect(styles).toContain(`@media (min-width: 0px){.${titleClass}{font-size: 16px;}}`);
+    expect(styles).toContain(`@media (min-width: 768px){.${titleClass}{font-size: 18px;}}`);
   });
 
   it("renders English reader top bar navigation and menu items when locale is en", () => {
@@ -82,7 +95,6 @@ describe("ReaderTopBar", () => {
       <TestProviders locale="en">
         <ReaderTopBar
           title="Sample Book"
-          subtitle="Author · EPUB · 12% read"
           format="EPUB"
           progressPercent={12}
           tableOfContentsAvailable

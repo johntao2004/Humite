@@ -1,11 +1,14 @@
 package com.elexvx.humite.catalog.knowledge;
 
 import com.elexvx.humite.ai.AiMetadataService;
+import com.elexvx.humite.auth.RolePermissionService;
 import com.elexvx.humite.catalog.BookRepository;
 import com.elexvx.humite.common.ApiException;
 import com.elexvx.humite.filemanagement.infrastructure.KnowledgeTextGateway;
+import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,15 +22,29 @@ public class KnowledgeService {
     private final KnowledgeTextGateway text;
     private final AiMetadataService ai;
     private final KnowledgeDraftService drafts;
+    private final RolePermissionService permissions;
     @Autowired
     public KnowledgeService(BookRepository books, KnowledgeRepository knowledge, KnowledgeTextGateway text,
-                            AiMetadataService ai, KnowledgeDraftService drafts) {
+                            AiMetadataService ai, KnowledgeDraftService drafts,
+                            ObjectProvider<RolePermissionService> permissions) {
         this.books = books; this.knowledge = knowledge; this.text = text; this.ai = ai; this.drafts = drafts;
+        this.permissions = permissions == null ? null : permissions.getIfAvailable();
+    }
+    public KnowledgeService(BookRepository books, KnowledgeRepository knowledge, KnowledgeTextGateway text,
+                            AiMetadataService ai, KnowledgeDraftService drafts) {
+        this(books, knowledge, text, ai, drafts, null);
     }
     public KnowledgeService(BookRepository books, KnowledgeRepository knowledge, KnowledgeTextGateway text, AiMetadataService ai) {
-        this(books, knowledge, text, ai, null);
+        this(books, knowledge, text, ai, null, null);
     }
     public List<KnowledgeRepository.KnowledgeBook> list() { return knowledge.list(); }
+
+    public List<KnowledgeRepository.KnowledgeBook> list(Principal principal) {
+        if (principal == null && permissions != null && !permissions.snapshot(null).grants().contains("knowledge.view")) {
+            throw ApiException.localizedForbidden("PERMISSION_DENIED", "error.security.permission_denied");
+        }
+        return principal == null ? knowledge.listPublic() : knowledge.list();
+    }
     public void generate(UUID bookId) {
         if (!ai.hasAvailableProvider(null)) {
             throw ApiException.localizedBadRequest("AI_UNAVAILABLE", "error.ai.knowledge_unavailable");

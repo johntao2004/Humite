@@ -137,9 +137,6 @@ export function RecoveryCodeInput({ value, onInput, disabled, invalid, label, au
           onInput(next);
         }}
       />
-      <div className="bk-recovery-meta" aria-hidden="true">
-        <span>{normalizedValue.length} / {RECOVERY_CODE_LENGTH}</span>
-      </div>
     </div>
   );
 }

@@ -35,7 +35,7 @@ export function DiscoverPage() {
   const [createCollectionOpen, setCreateCollectionOpen] = useState(false);
   const [notice, setNotice] = useState("");
 
-  const canViewBooklists = !user || canVisit("/booklists");
+  const canViewBooklists = canVisit("/booklists");
   const canViewCollections = Boolean(user && can("articles.collections.view"));
   const canCreateBooklist = Boolean(user && canViewBooklists && can("booklists.edit"));
   const canCreateCollection = Boolean(user && canViewCollections && can("articles.collections.edit"));

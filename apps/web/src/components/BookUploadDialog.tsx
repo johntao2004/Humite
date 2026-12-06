@@ -3,6 +3,7 @@ import { ThemaSubjectField } from "./ThemaSubjectField";
 import { formatLanguages } from "../domain/languages";
 import { formatPublicationDate } from "../domain/publication-date";
 import { BookCover } from "./BookCover";
+import { hasIncompleteIdentifier, normalizeIdentifiers } from "./BookIdentifiersField";
 import { MetadataEditorForm } from "./MetadataEditorForm";
 import type { ContentMetadataSource } from "./BookContentSuggestionButton";
 import { useCoverCrop } from "./CoverCropDialog";
@@ -27,7 +28,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import type { BookMetadataDraft, BookUpload, LibraryRoot, MetadataCandidate } from "../domain/types";
+import type { BookIdentifier, BookMetadataDraft, BookUpload, LibraryRoot, MetadataCandidate } from "../domain/types";
 import { useI18n } from "../i18n/I18nContext";
 import { formatNumber } from "../i18n/format";
 import { translate } from "../i18n/messages";
@@ -309,7 +310,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     const next = typeof change === "function" ? change(draftRef.current) : change;
     draftRef.current = next;
     setDraft(next);
-    if (next) autosave.schedule(next);
+    if (next) autosave.schedule(buildAutosaveDraft(next));
   };
   const update = <K extends keyof BookMetadataDraft>(key: K, value: BookMetadataDraft[K]) => changeDraft((current) => current ? ({ ...current, [key]: value, sources: { ...current.sources, [key]: "MANUAL" } }) : current);
   const run = async (action: () => Promise<void>) => { setBusy(true); setErrorState(null); try { await action(); } catch (reason) { setErrorState(localError(reason)); } finally { setBusy(false); } };
@@ -444,6 +445,11 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
   });
 
   const commit = async () => {
+    const currentDraft = draftRef.current;
+    if (currentDraft && hasIncompleteIdentifier(currentDraft.identifiers ?? [])) {
+      setErrorState({ kind: "raw", message: t("metadata.edit.fields.identifierIncomplete") });
+      return;
+    }
     setBusy(true);
     setErrorState(null);
     autosave.pause();
@@ -521,7 +527,7 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     {!canUpload && <Alert severity="info">{t("metadata.upload.review.noUploadPermission")}</Alert>}
     {upload.similarBookIds.length > 0 && <Alert severity="warning" icon={<WarningAmberRounded />}>{t("metadata.upload.review.similarBooks")}</Alert>}
     {(upload.encrypted || upload.drmProtected || upload.digitallySigned) && <Alert severity="warning">{t("metadata.upload.review.protectedPrefix")}{protectionKinds}{t("metadata.upload.review.protectedSuffix")}</Alert>}
-    <MetadataEditorForm actions={<>
+    <MetadataEditorForm showPubliclyVisible actions={<>
       {onCancel && <Button color="error" disabled={!editable || busy || cancelling} onClick={() => void cancel()}>{t("metadata.upload.review.cancelUpload")}</Button>}
       <Button variant="outlined" onClick={showOrMatch} disabled={!editable || busy}>{visibleCandidates.length ? t("metadata.upload.review.onlineMatchCount", { count: visibleCandidates.length }) : t("metadata.upload.review.onlineMatch")}</Button>
       <Button variant="contained" startIcon={busy ? <CircularProgress size={18} color="inherit" /> : undefined} onClick={() => void commit()} disabled={!editable || busy || !draft.title.trim() || draft.authors.length === 0}>{completed || upload.status === "SUCCEEDED" ? t("metadata.upload.review.committedButton") : busy ? t("metadata.upload.review.committingButton") : t("metadata.upload.review.commitButton")}</Button>
@@ -529,13 +535,31 @@ export function UploadReview({ upload, onChanged, onCommitted, onCancel, cancell
     onKnowledgeTermsChange={next => changeDraft(current => current ? { ...current, knowledgeTerms: next } : current)}
     onKnowledgeChange={next => changeDraft(current => current ? { ...current, knowledgeDraft: next } : current)} value={{
       title: draft.title, subtitle: draft.subtitle ?? "", authors: draft.authors.join(locale === "en" ? ", " : "，"), translators: draft.translators.join(locale === "en" ? ", " : "，"),
-      language: draft.language ?? "", publisher: draft.publisher ?? "", publishedDate: draft.publishedDate ?? "", isbn: draft.isbn ?? "",
-      series: draft.series ?? "", seriesIndex: draft.seriesIndex?.toString() ?? "", tags: draft.tags.join(locale === "en" ? ", " : "，"), description: draft.description ?? "", authorBiography: draft.authorBiography ?? "", tableOfContents: draft.tableOfContents ?? "", publiclyVisible: draft.publiclyVisible ?? true,
+      language: draft.language ?? "", publisher: draft.publisher ?? "", publishedDate: draft.publishedDate ?? "",
+      identifiers: draftIdentifiers(draft), rating: draft.rating ?? 0,
+      series: draft.series ?? "", seriesIndex: draft.seriesIndex?.toString() ?? "", tags: draft.tags.join(locale === "en" ? ", " : "，"), description: draft.description ?? "", publiclyVisible: draft.publiclyVisible ?? true,
     }} disabled={!editable || busy} onChange={(key, value) => {
-      if (key === "publiclyVisible") changeDraft(current => current ? { ...current, publiclyVisible: Boolean(value) } : current);
-      else if (key === "authors" || key === "translators" || key === "tags") update(key, split(String(value)));
-      else if (key === "seriesIndex") update(key, value ? Number(value) : undefined);
-      else update(key, String(value));
+      if (key === "publiclyVisible") {
+        changeDraft(current => current ? { ...current, publiclyVisible: Boolean(value) } : current);
+      } else if (key === "identifiers") {
+        const nextIdentifiers = value as BookIdentifier[];
+        const firstIsbn = nextIdentifiers.find((entry) => entry.type.trim().toUpperCase() === "ISBN" && entry.value.trim())?.value.trim() || undefined;
+        changeDraft(current => current ? {
+          ...current,
+          identifiers: nextIdentifiers,
+          isbn: firstIsbn,
+          sources: { ...current.sources, identifiers: "MANUAL", isbn: "MANUAL" },
+        } : current);
+      } else if (key === "rating") {
+        const nextRating = typeof value === "number" && value >= 1 && value <= 5 ? Math.round(value) : undefined;
+        update("rating", nextRating);
+      } else if (key === "authors" || key === "translators" || key === "tags") {
+        update(key, split(String(value)));
+      } else if (key === "seriesIndex") {
+        update(key, value ? Number(value) : undefined);
+      } else {
+        update(key, String(value));
+      }
     }} extraFields={() => <ThemaSubjectField value={draft.subjectCodes ?? []} disabled={!editable || busy} contentSource={contentSource}
       onChange={codes => update('subjectCodes', codes)} />} coverUrl={upload.coverUrl} coverAlt={t("metadata.upload.review.coverAlt", { title: draft.title })} coverDetails={
         <>
@@ -616,12 +640,24 @@ function applyCandidate(current: BookMetadataDraft, candidate: MetadataCandidate
   const apply = <K extends CandidateFieldKey>(key: K, value: BookMetadataDraft[K] | undefined) => {
     const hasValue = typeof value === "string" ? Boolean(value.trim()) : Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null;
     if (!hasValue) return;
-    if (current.sources[key] === "MANUAL") {
+    const isProtected = key === "isbn"
+      ? current.sources.isbn === "MANUAL" || current.sources.identifiers === "MANUAL"
+      : current.sources[key] === "MANUAL";
+    if (isProtected) {
       protectedFields.push(key);
       return;
     }
     draft[key] = value as BookMetadataDraft[K];
     draft.sources[key] = candidate.provider;
+    if (key === "isbn" && typeof value === "string") {
+      const trimmedIsbn = value.trim();
+      const existing = draftIdentifiers(current);
+      const hasIsbn = existing.some((entry) => entry.type.trim().toUpperCase() === "ISBN");
+      draft.identifiers = hasIsbn
+        ? existing.map((entry) => (entry.type.trim().toUpperCase() === "ISBN" ? { type: "ISBN", value: trimmedIsbn } : entry))
+        : [{ type: "ISBN", value: trimmedIsbn }, ...existing];
+      draft.sources.identifiers = candidate.provider;
+    }
   };
   apply("title", candidate.title);
   apply("subtitle", candidate.subtitle);
@@ -641,7 +677,33 @@ function candidateProtectedFields(draft: BookMetadataDraft, candidate: MetadataC
     ["language", candidate.language], ["publisher", candidate.publisher], ["publishedDate", candidate.publishedDate],
     ["isbn", candidate.isbn], ["description", candidate.description], ["tags", candidate.tags?.length ? candidate.tags : undefined],
   ];
-  return candidates.filter(([key, value]) => value !== undefined && draft.sources[key] === "MANUAL").map(([key]) => key);
+  return candidates
+    .filter(([key, value]) => {
+      if (value === undefined) return false;
+      return key === "isbn"
+        ? draft.sources.isbn === "MANUAL" || draft.sources.identifiers === "MANUAL"
+        : draft.sources[key] === "MANUAL";
+    })
+    .map(([key]) => key);
+}
+
+function draftIdentifiers(draft: BookMetadataDraft): BookIdentifier[] {
+  if (draft.identifiers?.length) {
+    return draft.identifiers.map((entry) => ({ type: entry.type, value: entry.value }));
+  }
+  const isbn = draft.isbn?.trim();
+  return isbn ? [{ type: "ISBN", value: isbn }] : [];
+}
+
+function buildAutosaveDraft(draft: BookMetadataDraft): BookMetadataDraft {
+  if (draft.identifiers === undefined) return draft;
+  const normalized = normalizeIdentifiers(draft.identifiers);
+  const firstIsbn = normalized.find((entry) => entry.type.toUpperCase() === "ISBN")?.value || undefined;
+  return {
+    ...draft,
+    identifiers: normalized,
+    isbn: firstIsbn,
+  };
 }
 
 function patchLocal(items: LocalUpload[], id: string, patch: Partial<LocalUpload>) { return items.map((item) => item.id === id ? { ...item, ...patch } : item); }

@@ -1,6 +1,5 @@
-// Covers direct book details, return navigation, role-gated actions and the library-card route.
+// Covers direct book details, independent status toggles, Markdown description, auto knowledge entries, return navigation, and role-gated actions.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiRequestError } from "../api/client";
@@ -44,11 +43,15 @@ function metadataForBook(book: (typeof demoBooks)[number]): BookMetadata {
     publisher: "Humite典藏",
     publishedDate: "2026",
     isbn: "",
+    identifiers: [],
+    rating: undefined,
     series: "灯火集",
     tags: book.tags,
     subjectCodes: [],
     sources: {},
     publiclyVisible: true,
+    isRead: false,
+    archived: false,
   };
 }
 
@@ -73,8 +76,13 @@ describe("BookDetailPage", () => {
   beforeEach(() => {
     sessionStorage.clear();
     vi.spyOn(readingPosts, "listBySource").mockResolvedValue({ items: [], nextCursor: null });
-    vi.spyOn(api, "getBookMetadata").mockImplementation(async id => {
-      const book = demoBooks.find(candidate => candidate.id === id);
+    vi.spyOn(api, "getAiServiceAvailability").mockResolvedValue({
+      enabled: false,
+      hasConfiguredProvider: false,
+      hasEnabledProvider: false,
+    });
+    vi.spyOn(api, "getBookMetadata").mockImplementation(async (id) => {
+      const book = demoBooks.find((candidate) => candidate.id === id);
       if (!book) throw new Error("未找到这本书");
       return metadataForBook(book);
     });
@@ -155,7 +163,7 @@ describe("BookDetailPage", () => {
     const usePermissions = permissionHooks.usePermissions;
     vi.spyOn(permissionHooks, "usePermissions").mockImplementation(() => {
       const permissions = usePermissions();
-      return { ...permissions, can: code => code !== "library.download" && permissions.can(code) };
+      return { ...permissions, can: (code) => code !== "library.download" && permissions.can(code) };
     });
     renderDetail(`/library/books/${book.id}`, member);
 
@@ -169,7 +177,7 @@ describe("BookDetailPage", () => {
     const usePermissions = permissionHooks.usePermissions;
     vi.spyOn(permissionHooks, "usePermissions").mockImplementation(() => {
       const permissions = usePermissions();
-      return { ...permissions, can: code => code !== "reader.read" && permissions.can(code) };
+      return { ...permissions, can: (code) => code !== "reader.read" && permissions.can(code) };
     });
     renderDetail(`/library/books/${book.id}`, member);
 
@@ -234,88 +242,217 @@ describe("BookDetailPage", () => {
     expect(screen.getByTestId("route-location")).toHaveTextContent('"bookReturnTo":"/library/all?q=夜航&format=PDF"');
   });
 
-  it("omits saved and source TOC fields and does not read the source just for a TOC", async () => {
+  it("omits 作者简介/作者介绍 and 目录 even if present on DTO and does not render or fetch bibliography source", async () => {
     const book = demoBooks[0];
     vi.spyOn(api, "getBook").mockResolvedValue(book);
-    vi.mocked(api.getBookMetadata).mockResolvedValue({ ...metadataForBook(book), authorBiography: "已有作者介绍", tableOfContents: "旧目录", sources: { tableOfContents: "FILE" } });
+    vi.mocked(api.getBookMetadata).mockResolvedValue({
+      ...metadataForBook(book),
+      authorBiography: "已有作者介绍",
+      tableOfContents: "旧目录",
+      sources: { authorBiography: "FILE", tableOfContents: "FILE" },
+    });
     const source = vi.spyOn(api, "getBookBibliographySource");
     renderDetail(`/library/books/${book.id}`);
-    expect(await screen.findByText("已有作者介绍")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "目录" })).not.toBeInTheDocument();
-    expect(screen.queryByText("旧目录")).not.toBeInTheDocument();
+
+    await screen.findByRole("region", { name: "书目资料" });
+    for (const forbidden of ["已有作者介绍", "旧目录", "作者简介", "作者介绍", "目录"]) {
+      expect(screen.queryByText(forbidden)).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: forbidden })).not.toBeInTheDocument();
+    }
     expect(source).not.toHaveBeenCalled();
   });
 
-  it("keeps source biography and hides manually saved table of contents before navigating to edit", async () => {
-    const book = demoBooks[0];
-    vi.spyOn(api, "getBook").mockResolvedValue(book);
-    vi.mocked(api.getBookMetadata).mockResolvedValue({ ...metadataForBook(book), tableOfContents: "人工目录", sources: { tableOfContents: "MANUAL" } });
-    vi.spyOn(api, "getBookBibliographySource").mockResolvedValue({ authorBiography: "原书作者介绍", tableOfContents: "原书目录" });
-    renderDetail(`/library/books/${book.id}`);
-
-    expect(await screen.findByText("原书作者介绍")).toBeInTheDocument();
-    expect(screen.queryByText("人工目录")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "编辑元信息" }));
-    expect(await screen.findByText("编辑目标")).toBeInTheDocument();
-    expect(screen.getByTestId("route-location")).toHaveTextContent(`"bookDetailReturnTo":"/library/books/${book.id}"`);
-  });
-
-  it("invalidates file task history after a file operation completes", async () => {
+  it("removes 重命名原文件 and 重命名源文件 buttons even when user has library.files without library.edit", async () => {
     const book = demoBooks[0];
     vi.spyOn(api, "getBook").mockResolvedValue(book);
     const usePermissions = permissionHooks.usePermissions;
     vi.spyOn(permissionHooks, "usePermissions").mockImplementation(() => {
       const permissions = usePermissions();
-      return { ...permissions, can: code => code !== "library.edit" && permissions.can(code) };
+      return { ...permissions, can: (code) => code !== "library.edit" && permissions.can(code) };
     });
-    const preview = { previewToken: "detail-rename", type: "RENAME" as const, sourcePath: book.relativePath,
-      targetPath: "重命名.epub", requiredBytes: 0, expectedFingerprint: book.fingerprint,
-      expiresAt: new Date(Date.now() + 300000).toISOString(), warnings: [], conflicts: [] };
-    vi.spyOn(api, "previewFileOperation").mockResolvedValue(preview);
-    vi.spyOn(api, "executeFileOperation").mockResolvedValue({ id: "rename-job", type: "RENAME", status: "SUCCEEDED", sourcePath: book.relativePath, createdAt: new Date().toISOString() });
-    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     renderDetail(`/library/books/${book.id}`);
 
-    fireEvent.click(await screen.findByRole("button", { name: "重命名原文件" }));
-    fireEvent.change(await screen.findByRole("textbox", { name: "新书名" }), { target: { value: "重命名" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "确认重命名" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "确认重命名" }));
-    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["file-task-history"] }));
-    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["file-operations"] });
-  });
-
-  it("keeps one metadata-editing entry without a separate file-management button", async () => {
-    const book = demoBooks[0];
-    vi.spyOn(api, "getBook").mockResolvedValue(book);
-    renderDetail(`/library/books/${book.id}`);
-
-    expect(await screen.findByRole("button", { name: "编辑元信息" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: book.title })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "编辑元信息" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "管理文件" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "重命名原文件" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "新书名" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重命名源文件" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /同时写回/ })).not.toBeInTheDocument();
   });
 
-  it("keeps safe renaming reachable when file permission is granted without metadata editing", async () => {
-    const book = demoBooks[0];
-    vi.spyOn(api, "getBook").mockResolvedValue(book);
-    const usePermissions = permissionHooks.usePermissions;
-    vi.spyOn(permissionHooks, "usePermissions").mockImplementation(() => {
-      const permissions = usePermissions();
-      return { ...permissions, can: code => code !== "library.edit" && permissions.can(code) };
+  it("renders 已读, 归档, 公开展示 directly above 书目资料 as independent checkboxes and persists any combination", async () => {
+    const serverState = { isRead: false, archived: false, publiclyVisible: false };
+    const book = { ...demoBooks[0] };
+    vi.spyOn(api, "getBook").mockImplementation(async () => ({ ...book, isRead: serverState.isRead, archived: serverState.archived }));
+    vi.mocked(api.getBookMetadata).mockImplementation(async () => ({
+      ...metadataForBook(book),
+      isRead: serverState.isRead,
+      archived: serverState.archived,
+      publiclyVisible: serverState.publiclyVisible,
+    }));
+    const updateStatus = vi.spyOn(api, "updateBookStatus").mockImplementation(async (_id, patch) => {
+      if (patch.isRead !== undefined) serverState.isRead = patch.isRead;
+      if (patch.archived !== undefined) serverState.archived = patch.archived;
+      if (patch.publiclyVisible !== undefined) serverState.publiclyVisible = patch.publiclyVisible;
+      return { bookId: book.id, ...serverState };
     });
-    renderDetail(`/library/books/${book.id}`);
 
-    fireEvent.click(await screen.findByRole("button", { name: "重命名原文件" }));
-    expect(await screen.findByRole("textbox", { name: "新书名" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "编辑元信息" })).not.toBeInTheDocument();
+    renderDetail(`/library/books/${book.id}`, owner);
+
+    const statusGroup = await screen.findByRole("group", { name: "书籍状态" });
+    const bibliographyHeading = screen.getByRole("heading", { level: 3, name: "书目资料" });
+    const editButton = screen.getByRole("button", { name: "编辑元信息" });
+    expect(editButton.compareDocumentPosition(statusGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(statusGroup.compareDocumentPosition(bibliographyHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const readBox = within(statusGroup).getByRole("checkbox", { name: "已读" });
+    const archivedBox = within(statusGroup).getByRole("checkbox", { name: "归档" });
+    const publicBox = within(statusGroup).getByRole("checkbox", { name: "公开展示" });
+    expect(readBox).not.toBeChecked();
+    expect(archivedBox).not.toBeChecked();
+    expect(publicBox).not.toBeChecked();
+    expect(publicBox).toBeEnabled();
+
+    fireEvent.click(readBox);
+    await waitFor(() => expect(updateStatus).toHaveBeenNthCalledWith(1, book.id, { isRead: true }));
+    await waitFor(() => expect(readBox).toBeChecked());
+    expect(archivedBox).not.toBeChecked();
+    expect(publicBox).not.toBeChecked();
+
+    fireEvent.click(archivedBox);
+    await waitFor(() => expect(updateStatus).toHaveBeenNthCalledWith(2, book.id, { archived: true }));
+    await waitFor(() => expect(archivedBox).toBeChecked());
+    expect(readBox).toBeChecked();
+    expect(publicBox).not.toBeChecked();
+
+    fireEvent.click(publicBox);
+    await waitFor(() => expect(updateStatus).toHaveBeenNthCalledWith(3, book.id, { publiclyVisible: true }));
+    await waitFor(() => expect(publicBox).toBeChecked());
+    expect(readBox).toBeChecked();
+    expect(archivedBox).toBeChecked();
+
+    // 公开展示 must not be inside the read-only 书目资料 grid.
+    const bibliography = screen.getByRole("region", { name: "书目资料" });
+    expect(within(bibliography).queryByText("公开展示")).not.toBeInTheDocument();
   });
 
-  it.each(["OWNER", "ADMIN"])("requires a second confirmation and allows cancelling deletion as %s", async role => {
+  it("performs field-scoped optimistic rollback on status update failure and gates 公开展示 for MEMBER", async () => {
+    const serverState = { isRead: false, archived: false, publiclyVisible: true };
+    const book = { ...demoBooks[0] };
+    vi.spyOn(api, "getBook").mockImplementation(async () => ({ ...book, isRead: serverState.isRead, archived: serverState.archived }));
+    vi.mocked(api.getBookMetadata).mockImplementation(async () => ({
+      ...metadataForBook(book),
+      isRead: serverState.isRead,
+      archived: serverState.archived,
+      publiclyVisible: serverState.publiclyVisible,
+    }));
+    const updateStatus = vi.spyOn(api, "updateBookStatus")
+      .mockImplementationOnce(async (_id, patch) => {
+        serverState.isRead = Boolean(patch.isRead);
+        return { bookId: book.id, ...serverState };
+      })
+      .mockRejectedValueOnce(new Error("状态保存失败"));
+
+    renderDetail(`/library/books/${book.id}`, member);
+
+    const statusGroup = await screen.findByRole("group", { name: "书籍状态" });
+    const readBox = within(statusGroup).getByRole("checkbox", { name: "已读" });
+    const archivedBox = within(statusGroup).getByRole("checkbox", { name: "归档" });
+    const publicBox = within(statusGroup).getByRole("checkbox", { name: "公开展示" });
+
+    await waitFor(() => expect(publicBox).toBeChecked());
+    expect(publicBox).toBeDisabled();
+    expect(readBox).toBeEnabled();
+    expect(archivedBox).toBeEnabled();
+
+    fireEvent.click(readBox);
+    await waitFor(() => expect(updateStatus).toHaveBeenNthCalledWith(1, book.id, { isRead: true }));
+    await waitFor(() => expect(readBox).toBeChecked());
+
+    fireEvent.click(archivedBox);
+    await waitFor(() => expect(updateStatus).toHaveBeenNthCalledWith(2, book.id, { archived: true }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("状态保存失败");
+    // Only archived rolls back; isRead remains checked.
+    await waitFor(() => expect(archivedBox).not.toBeChecked());
+    expect(readBox).toBeChecked();
+  });
+
+  it("automatically reads and AI-processes 知识条目 when unprocessed and AI is enabled", async () => {
     const book = demoBooks[0];
     vi.spyOn(api, "getBook").mockResolvedValue(book);
-    const preview = { previewToken: "detail-trash-preview", type: "TRASH", sourcePath: book.relativePath,
-      requiredBytes: 0, expectedFingerprint: book.fingerprint, expiresAt: new Date(Date.now() + 300000).toISOString(),
-      warnings: [], conflicts: [] } satisfies FileOperationPreview;
+    vi.mocked(api.getBookMetadata)
+      .mockResolvedValueOnce({ ...metadataForBook(book), knowledgeTerms: [] })
+      .mockResolvedValue({ ...metadataForBook(book), knowledgeTerms: ["数字人文", "版本学"] });
+    vi.spyOn(api, "getBookKnowledge").mockResolvedValue({
+      points: [],
+      fingerprint: book.fingerprint,
+      sampledSections: 0,
+      totalSections: 5,
+    });
+    vi.mocked(api.getAiServiceAvailability).mockResolvedValue({
+      enabled: true,
+      hasConfiguredProvider: true,
+      hasEnabledProvider: true,
+    });
+    let resolveGenerate!: (value: Awaited<ReturnType<typeof api.generateBookKnowledge>>) => void;
+    const generate = vi.spyOn(api, "generateBookKnowledge").mockImplementationOnce(
+      () => new Promise((resolve) => { resolveGenerate = resolve; }),
+    );
+
+    renderDetail(`/library/books/${book.id}`, owner);
+
+    expect(await screen.findByText("正在自动识别知识条目…")).toBeInTheDocument();
+    expect(generate).toHaveBeenCalledExactlyOnceWith(book.id);
+
+    await act(async () => {
+      resolveGenerate([]);
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText("数字人文")).toBeInTheDocument();
+    expect(screen.getByText("版本学")).toBeInTheDocument();
+  });
+
+  it("leaves 知识条目 empty without error alert on 409 KNOWLEDGE_BUSY or disabled AI", async () => {
+    const book = demoBooks[0];
+    vi.spyOn(api, "getBook").mockResolvedValue(book);
+    vi.mocked(api.getBookMetadata).mockResolvedValue({ ...metadataForBook(book), knowledgeTerms: [] });
+    vi.spyOn(api, "getBookKnowledge").mockResolvedValue({
+      points: [],
+      fingerprint: book.fingerprint,
+      sampledSections: 0,
+      totalSections: 5,
+    });
+    vi.mocked(api.getAiServiceAvailability).mockResolvedValue({
+      enabled: true,
+      hasConfiguredProvider: true,
+      hasEnabledProvider: true,
+    });
+    const generate = vi.spyOn(api, "generateBookKnowledge").mockRejectedValueOnce(
+      new ApiRequestError("知识条目生成中", 409, "KNOWLEDGE_BUSY"),
+    );
+
+    renderDetail(`/library/books/${book.id}`, owner);
+
+    await waitFor(() => expect(generate).toHaveBeenCalledExactlyOnceWith(book.id));
+    const knowledgeSection = await screen.findByRole("region", { name: "知识条目" });
+    await waitFor(() => expect(within(knowledgeSection).getByText("—")).toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each(["OWNER", "ADMIN"])("requires a second confirmation and allows cancelling deletion as %s", async (role) => {
+    const book = demoBooks[0];
+    vi.spyOn(api, "getBook").mockResolvedValue(book);
+    const preview = {
+      previewToken: "detail-trash-preview",
+      type: "TRASH",
+      sourcePath: book.relativePath,
+      requiredBytes: 0,
+      expectedFingerprint: book.fingerprint,
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+      warnings: [],
+      conflicts: [],
+    } satisfies FileOperationPreview;
     const prepare = vi.spyOn(api, "previewFileOperation").mockResolvedValue(preview);
     const execute = vi.spyOn(api, "executeFileOperation");
     renderDetail(`/library/books/${book.id}`, { ...owner, role });
@@ -331,15 +468,27 @@ describe("BookDetailPage", () => {
     expect(screen.getByTestId("route-location")).toHaveTextContent(`/library/books/${book.id}`);
   });
 
-  it.each(["SUCCEEDED", "PLANNED"] as const)("returns to the catalog after a confirmed %s trash task", async status => {
+  it.each(["SUCCEEDED", "PLANNED"] as const)("returns to the catalog after a confirmed %s trash task", async (status) => {
     const book = demoBooks[0];
     vi.spyOn(api, "getBook").mockResolvedValue(book);
-    const preview = { previewToken: "detail-trash-confirm", type: "TRASH", sourcePath: book.relativePath,
-      requiredBytes: 0, expectedFingerprint: book.fingerprint, expiresAt: new Date(Date.now() + 300000).toISOString(),
-      warnings: [], conflicts: [] } satisfies FileOperationPreview;
+    const preview = {
+      previewToken: "detail-trash-confirm",
+      type: "TRASH",
+      sourcePath: book.relativePath,
+      requiredBytes: 0,
+      expectedFingerprint: book.fingerprint,
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+      warnings: [],
+      conflicts: [],
+    } satisfies FileOperationPreview;
     vi.spyOn(api, "previewFileOperation").mockResolvedValue(preview);
-    const execute = vi.spyOn(api, "executeFileOperation").mockResolvedValue({ id: "trash-job", type: "TRASH", status,
-      sourcePath: book.relativePath, createdAt: new Date().toISOString() });
+    const execute = vi.spyOn(api, "executeFileOperation").mockResolvedValue({
+      id: "trash-job",
+      type: "TRASH",
+      status,
+      sourcePath: book.relativePath,
+      createdAt: new Date().toISOString(),
+    });
     renderDetail(`/library/books/${book.id}`);
 
     fireEvent.click(await screen.findByRole("button", { name: "删除书籍" }));
@@ -352,9 +501,16 @@ describe("BookDetailPage", () => {
   it("keeps the detail and offers retry when confirmed deletion fails", async () => {
     const book = demoBooks[0];
     vi.spyOn(api, "getBook").mockResolvedValue(book);
-    vi.spyOn(api, "previewFileOperation").mockResolvedValue({ previewToken: "detail-trash-fail", type: "TRASH",
-      sourcePath: book.relativePath, requiredBytes: 0, expectedFingerprint: book.fingerprint,
-      expiresAt: new Date(Date.now() + 300000).toISOString(), warnings: [], conflicts: [] });
+    vi.spyOn(api, "previewFileOperation").mockResolvedValue({
+      previewToken: "detail-trash-fail",
+      type: "TRASH",
+      sourcePath: book.relativePath,
+      requiredBytes: 0,
+      expectedFingerprint: book.fingerprint,
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+      warnings: [],
+      conflicts: [],
+    });
     vi.spyOn(api, "executeFileOperation").mockRejectedValue(new Error("文件已变化，请重新检查。"));
     renderDetail(`/library/books/${book.id}`);
 
@@ -373,7 +529,7 @@ describe("BookDetailPage", () => {
       .mockResolvedValueOnce(book);
     renderDetail(`/library/books/${book.id}`);
 
-    expect(await screen.findByRole("alert", {name:"错误页面"})).toHaveTextContent("503");
+    expect(await screen.findByRole("alert", { name: "错误页面" })).toHaveTextContent("503");
     expect(screen.getByRole("alert")).toHaveTextContent("BOOK_UNAVAILABLE");
     expect(screen.getByRole("alert")).toHaveTextContent("book-request-123456");
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
@@ -382,7 +538,7 @@ describe("BookDetailPage", () => {
     await waitFor(() => expect(getBook).toHaveBeenCalledTimes(2));
   });
 
-  it("shows all book metadata fields when values are available", async () => {
+  it("shows all book metadata fields, multi-entry 书号, 5-star 评分, and plain-text 简介 without Markdown parsing when available", async () => {
     const book = demoBooks[0];
     const metadata: BookMetadata = {
       id: book.id,
@@ -394,8 +550,13 @@ describe("BookDetailPage", () => {
       publisher: "示例出版社",
       publishedDate: "2025-03-12",
       isbn: "978-7-0000-0000-0",
-      description: "来自元数据的完整简介。",
-      series: "测试系列",
+      identifiers: [
+        { type: "ISBN", value: "978-7-0000-0000-0" },
+        { type: "DOI", value: "10.1000/demo" },
+      ],
+      rating: 4,
+      description: "## 章节概要\n\n来自元数据的**纯文本简介**。",
+      series: "测试丛书",
       seriesIndex: 3,
       tags: ["文学", "藏书"],
       subjectCodes: ["FB"],
@@ -410,20 +571,69 @@ describe("BookDetailPage", () => {
     const fieldsList = bibliography.querySelector("dl");
     expect(fieldsList).not.toBeNull();
     expect(getComputedStyle(fieldsList!).display).toBe("grid");
+    expect(getComputedStyle(fieldsList!).gridTemplateColumns).toBe("minmax(0, 1fr)");
+    const fieldsGridClass = Array.from(fieldsList!.classList).find((name) => name.startsWith("bk-sx-"));
+    expect(fieldsGridClass).toBeDefined();
+    const detailStyles = Array.from(document.head.querySelectorAll("style[data-humite-sx]"))
+      .map((el) => el.textContent ?? "")
+      .join("\n");
+    expect(detailStyles).not.toContain(`@media (min-width: 768px){.${fieldsGridClass}{grid-template-columns:`);
+    expect(detailStyles).not.toContain("repeat(auto-fill, minmax(min(100%, 240px), 1fr))");
     expect(fieldsList!.querySelectorAll("dt")).toHaveLength(10);
+    expect(Array.from(fieldsList!.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
+      "译者",
+      "出版社",
+      "出版日期",
+      "书号",
+      "语言",
+      "丛书",
+      "丛书/系列编号",
+      "评分",
+      "标签",
+      "学科分类",
+    ]);
+    const firstField = fieldsList!.querySelector("dt")?.parentElement as HTMLElement | null;
+    expect(firstField).not.toBeNull();
+    expect(getComputedStyle(firstField!).flexDirection).toBe("column");
+    for (const heading of ["书目资料", "知识条目", "简介"]) {
+      expect(screen.getByRole("heading", { level: 3, name: heading })).toBeInTheDocument();
+    }
+    for (const forbidden of ["作者简介", "作者介绍", "目录"]) {
+      expect(screen.queryByRole("heading", { level: 3, name: forbidden })).not.toBeInTheDocument();
+    }
     for (const value of [
-      "译者丙", "中文", "示例出版社",
-      "2025年03月", "978-7-0000-0000-0", "测试系列", "3", "文学、藏书",
-      "小说（F） / 文学与一般小说（FB）", "仅书库内可见",
+      "译者丙",
+      "中文",
+      "示例出版社",
+      "2025年03月",
+      "ISBN: 978-7-0000-0000-0",
+      "DOI: 10.1000/demo",
+      "测试丛书",
+      "3",
+      "文学、藏书",
+      "小说（F） / 文学与一般小说（FB）",
     ]) {
       expect(within(bibliography).getByText(value)).toBeInTheDocument();
     }
+    const ratingStars = within(bibliography).getAllByRole("radio");
+    expect(ratingStars).toHaveLength(5);
+    expect(ratingStars[3]).toHaveAttribute("aria-checked", "true");
+    expect(within(bibliography).queryByText("仅书库内可见")).not.toBeInTheDocument();
+
     expect(screen.getByRole("heading", { level: 2, name: "完整书目标题" })).toBeInTheDocument();
     for (const value of ["完整书目标题", "副标题示例", "作者甲 / 作者乙"]) {
       expect(screen.getAllByText(value)).toHaveLength(1);
       expect(within(bibliography).queryByText(value)).not.toBeInTheDocument();
     }
-    expect(screen.getByText("来自元数据的完整简介。")).toBeInTheDocument();
+    const descriptionRegion = screen.getByRole("region", { name: "简介" });
+    expect(within(descriptionRegion).getByText(/## 章节概要/)).toBeInTheDocument();
+    expect(within(descriptionRegion).getByText(/来自元数据的\*\*纯文本简介\*\*/)).toBeInTheDocument();
+    expect(descriptionRegion.querySelector("h2, strong")).toBeNull();
+    const reviewsRegion = await screen.findByRole("region", { name: "随笔" });
+    expect(reviewsRegion.parentElement).toBe(bibliography.parentElement);
+    expect(reviewsRegion.parentElement).toBe(descriptionRegion.parentElement);
+    expect(bibliography.compareDocumentPosition(reviewsRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(descriptionRegion.compareDocumentPosition(reviewsRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows a placeholder for each missing book metadata field", async () => {
@@ -441,32 +651,20 @@ describe("BookDetailPage", () => {
 
     const bibliography = await screen.findByRole("region", { name: "书目资料" });
     expect(within(bibliography).getAllByText("—")).toHaveLength(10);
-    const description = await screen.findByRole("region", { name: "内容简介" });
+    const description = await screen.findByRole("region", { name: "简介" });
     expect(within(description).getByText("—")).toBeInTheDocument();
   });
 
-  it("does not display the encrypted PDF source banner in detail body for signed-in readers", async () => {
+  it("does not call getBookBibliographySource for signed-in readers", async () => {
     const book = demoBooks[0];
-    const reason = "PDF 已加密，无法读取补充资料。";
     vi.spyOn(api, "getBook").mockResolvedValue(book);
-    vi.spyOn(api, "getBookBibliographySource").mockRejectedValue(new ApiRequestError(reason, 422, "BIBLIOGRAPHY_PDF_ENCRYPTED"));
+    const sourceSpy = vi.spyOn(api, "getBookBibliographySource");
     renderDetail(`/library/books/${book.id}`, member);
 
     expect(await screen.findByRole("heading", { name: book.title, level: 2 })).toBeInTheDocument();
-    await waitFor(() => expect(api.getBookBibliographySource).toHaveBeenCalledWith(book.id, expect.any(AbortSignal)));
+    await waitFor(() => expect(api.getBookMetadata).toHaveBeenCalledWith(book.id));
+    expect(sourceSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText(reason)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "重试原书信息" })).not.toBeInTheDocument();
-  });
-
-  it("offers retry on transient bibliography source errors such as FILE_LEASE_BUSY", async () => {
-    const book = demoBooks[0];
-    vi.spyOn(api, "getBook").mockResolvedValue(book);
-    vi.spyOn(api, "getBookBibliographySource").mockRejectedValue(new ApiRequestError("原书文件正忙，请稍后重试。", 409, "FILE_LEASE_BUSY"));
-    renderDetail(`/library/books/${book.id}`, member);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("原书文件正忙");
-    expect(screen.getByRole("button", { name: "重试原书信息" })).toBeInTheDocument();
   });
 
   it("retries failed metadata independently from the book request", async () => {
@@ -520,7 +718,7 @@ describe("BookDetailPage", () => {
     expect(await screen.findByRole("heading", { name: "全部藏书" })).toBeInTheDocument();
   });
 
-  it("renders English metadata formatting, Thema paths, visibility, and tag separators when locale is en", async () => {
+  it("renders English metadata formatting, status toggles, Thema paths, and tag separators when locale is en", async () => {
     const book = demoBooks[0];
     sessionStorage.setItem("humite-demo-session", JSON.stringify(member));
     vi.spyOn(api, "getBook").mockResolvedValue(book);
@@ -530,7 +728,11 @@ describe("BookDetailPage", () => {
       publishedDate: "2025-03",
       tags: ["Fiction", "Classic"],
       subjectCodes: ["FB"],
+      identifiers: [{ type: "ISBN", value: "978-1-2345-6789-0" }],
+      rating: 5,
       publiclyVisible: false,
+      isRead: true,
+      archived: false,
     });
     render(
       <TestProviders locale="en" initialPath={`/library/books/${book.id}`}>
@@ -539,11 +741,125 @@ describe("BookDetailPage", () => {
     );
     expect(await screen.findByRole("heading", { name: "Book Details", level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to Library" })).toBeInTheDocument();
+    const statusGroup = await screen.findByRole("group", { name: "Book status" });
+    expect(within(statusGroup).getByRole("checkbox", { name: "Read" })).toBeChecked();
+    expect(within(statusGroup).getByRole("checkbox", { name: "Archived" })).not.toBeChecked();
+    expect(within(statusGroup).getByRole("checkbox", { name: "Public Visibility" })).toBeDisabled();
+
     const bibliography = await screen.findByRole("region", { name: "Bibliographic Details" });
     expect(await within(bibliography).findByText("2025-03")).toBeInTheDocument();
     expect(within(bibliography).getByText("Chinese, English, Russian")).toBeInTheDocument();
     expect(within(bibliography).getByText("Fiction, Classic")).toBeInTheDocument();
-    expect(within(bibliography).getByText("Library only")).toBeInTheDocument();
+    expect(within(bibliography).getByText("ISBN: 978-1-2345-6789-0")).toBeInTheDocument();
     expect(within(bibliography).getByRole("link", { name: /Fiction \(F\) \/ Fiction: literary and general non-genre \(FB\)/ })).toBeInTheDocument();
+  });
+
+  it("handles rapid concurrent toggles across status checkboxes without clobbering each other", async () => {
+    const serverState = { isRead: false, archived: false, publiclyVisible: false };
+    const book = { ...demoBooks[0] };
+    vi.spyOn(api, "getBook").mockImplementation(async () => ({ ...book, isRead: serverState.isRead, archived: serverState.archived }));
+    vi.mocked(api.getBookMetadata).mockImplementation(async () => ({
+      ...metadataForBook(book),
+      ...serverState,
+    }));
+    let resolveRead!: (value: Awaited<ReturnType<typeof api.updateBookStatus>>) => void;
+    let resolveArchived!: (value: Awaited<ReturnType<typeof api.updateBookStatus>>) => void;
+    const updateStatus = vi.spyOn(api, "updateBookStatus")
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveArchived = resolve; }));
+
+    renderDetail(`/library/books/${book.id}`, owner);
+    const statusGroup = await screen.findByRole("group", { name: "书籍状态" });
+    const readBox = within(statusGroup).getByRole("checkbox", { name: "已读" });
+    const archivedBox = within(statusGroup).getByRole("checkbox", { name: "归档" });
+    await waitFor(() => expect(within(statusGroup).getByRole("checkbox", { name: "公开展示" })).toBeEnabled());
+
+    fireEvent.click(readBox);
+    fireEvent.click(archivedBox);
+    expect(updateStatus).toHaveBeenNthCalledWith(1, book.id, { isRead: true });
+    expect(updateStatus).toHaveBeenNthCalledWith(2, book.id, { archived: true });
+    await waitFor(() => expect(readBox).toBeChecked());
+    await waitFor(() => expect(archivedBox).toBeChecked());
+
+    await act(async () => {
+      serverState.isRead = true;
+      resolveRead({ bookId: book.id, ...serverState });
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      serverState.archived = true;
+      resolveArchived({ bookId: book.id, ...serverState });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(readBox).toBeChecked());
+    await waitFor(() => expect(archivedBox).toBeChecked());
+  });
+
+  it("renders literal HTML and markup safely as plain text in 简介 and leaves 知识条目 empty without retriggering on same fingerprint", async () => {
+    const book = demoBooks[0];
+    vi.spyOn(api, "getBook").mockResolvedValue(book);
+    vi.mocked(api.getBookMetadata).mockResolvedValue({
+      ...metadataForBook(book),
+      description: "<script>window.__xss=1</script>\n\n<img src=x onerror=\"alert(1)\" alt=\"安全占位\" />\n\n[恶意](javascript:alert(1)) **安全正文**",
+      knowledgeTerms: [],
+    });
+    const getKnowledge = vi.spyOn(api, "getBookKnowledge").mockResolvedValue({
+      points: [],
+      fingerprint: book.fingerprint,
+      sampledSections: 0,
+      totalSections: 3,
+    });
+    vi.mocked(api.getAiServiceAvailability).mockResolvedValue({
+      enabled: true,
+      hasConfiguredProvider: true,
+      hasEnabledProvider: true,
+    });
+    const generate = vi.spyOn(api, "generateBookKnowledge").mockResolvedValue([]);
+
+    renderDetail(`/library/books/${book.id}`, owner);
+
+    const descriptionRegion = await screen.findByRole("region", { name: "简介" });
+    expect(within(descriptionRegion).getByText(/安全正文/)).toBeInTheDocument();
+    expect(descriptionRegion.querySelector("script")).toBeNull();
+    expect(descriptionRegion.querySelector("img")).toBeNull();
+    expect(descriptionRegion.querySelector("a[href^='javascript:']")).toBeNull();
+    expect(descriptionRegion.querySelector("strong")).toBeNull();
+
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(getKnowledge).toHaveBeenCalledTimes(2));
+    const knowledgeSection = screen.getByRole("region", { name: "知识条目" });
+    await waitFor(() => expect(within(knowledgeSection).getByText("—")).toBeInTheDocument());
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not fetch or auto-generate 知识条目 when book is unavailable or lacks reader.read", async () => {
+    const unavailableBook = { ...demoBooks[0], status: "MISSING" as const };
+    vi.spyOn(api, "getBook").mockResolvedValue(unavailableBook);
+    vi.mocked(api.getBookMetadata).mockResolvedValue({ ...metadataForBook(unavailableBook), knowledgeTerms: [] });
+    const getKnowledge = vi.spyOn(api, "getBookKnowledge");
+    const generate = vi.spyOn(api, "generateBookKnowledge");
+
+    const first = renderDetail(`/library/books/${unavailableBook.id}`, owner);
+    const section1 = await screen.findByRole("region", { name: "知识条目" });
+    expect(within(section1).getByText("—")).toBeInTheDocument();
+    expect(getKnowledge).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    first.unmount();
+
+    const availableBook = demoBooks[0];
+    vi.spyOn(api, "getBook").mockResolvedValue(availableBook);
+    vi.mocked(api.getBookMetadata).mockResolvedValue({ ...metadataForBook(availableBook), knowledgeTerms: [] });
+    const usePermissions = permissionHooks.usePermissions;
+    vi.spyOn(permissionHooks, "usePermissions").mockImplementation(() => {
+      const permissions = usePermissions();
+      return { ...permissions, can: (code) => code !== "reader.read" && permissions.can(code) };
+    });
+
+    renderDetail(`/library/books/${availableBook.id}`, owner);
+    const section2 = await screen.findByRole("region", { name: "知识条目" });
+    expect(within(section2).getByText("—")).toBeInTheDocument();
+    expect(getKnowledge).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
   });
 });

@@ -107,7 +107,7 @@
   --typography-font-size-display: 48px;
   --typography-font-size-display-lg: 64px;
   --typography-font-size-code: 14px;
-  --typography-font-size-button: 14px;
+  --typography-font-size-button: 16px;
   --typography-font-size-nav-link: 14px;
   --typography-line-height-tight: 1.05;
   --typography-line-height-display-lg: 1.1;
@@ -158,4 +158,5 @@
   --layout-menu-min-width: 180px;
   --layout-menu-item-height: 36px;
   --layout-menu-icon-size: 18px;
+  --layout-icon-size: 20px;
 }

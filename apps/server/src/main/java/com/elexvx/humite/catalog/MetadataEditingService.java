@@ -74,6 +74,14 @@ public class MetadataEditingService {
     public void update(UUID bookId, BookMetadataRepository.MetadataPatch patch, Boolean publiclyVisible,
                        com.elexvx.humite.catalog.knowledge.KnowledgeDraft knowledgeDraft,
                        java.util.List<String> knowledgeTerms, Principal principal) {
+        update(bookId, patch, publiclyVisible, knowledgeDraft, knowledgeTerms, principal, false);
+    }
+
+    @Transactional
+    public void update(UUID bookId, BookMetadataRepository.MetadataPatch patch, Boolean publiclyVisible,
+                       com.elexvx.humite.catalog.knowledge.KnowledgeDraft knowledgeDraft,
+                       java.util.List<String> knowledgeTerms, Principal principal,
+                       boolean skipRenameOnConflict) {
         BookMetadataRepository.MetadataPatch normalized = terms == null ? patch : terms.canonicalizeMetadataTerms(patch);
         metadata.update(bookId, normalized);
         if (publiclyVisible != null) display.setVisibility(bookId, publiclyVisible, principal);
@@ -93,6 +101,10 @@ public class MetadataEditingService {
             knowledgeDrafts.saveBook(bookId, knowledgeDraft, principal);
         }
         var saved = metadata.find(bookId).orElseThrow();
-        filenames.synchronize(bookId, saved.title(), principal);
+        if (skipRenameOnConflict) {
+            filenames.synchronize(bookId, saved.title(), principal, true);
+        } else {
+            filenames.synchronize(bookId, saved.title(), principal);
+        }
     }
 }

@@ -55,6 +55,8 @@ function ProtectedShell() {
 }
 
 function PublicShell() {
+  const { user, ready } = useAuth();
+  if (ready && user?.mustChangePassword) return <Navigate to="/change-password" replace />;
   return <AppShell><Suspense fallback={<ShellPageFallback />}><Outlet /></Suspense></AppShell>;
 }
 
@@ -126,6 +128,9 @@ export default function App() {
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/discover" element={<DiscoverPage />} />
           <Route path="/search" element={<SearchPage />} />
+          <Route path="/articles" element={<ArticlesPage />} />
+          <Route path="/articles/:articleId" element={<ArticleReaderPage />} />
+          <Route path="/knowledge-graph" element={<KnowledgeGraphPage />} />
           <Route path="/categories" element={<LegacyCategoryRedirect />} />
           <Route path="/categories/:categoryId" element={<LegacyCategoryRedirect />} />
           <Route path="/booklists" element={<Navigate replace to="/discover?tab=booklists" />} />
@@ -136,31 +141,28 @@ export default function App() {
         </Route>
         <Route element={<ProtectedShell />}>
           <Route path="/library/overview" element={<LibraryOverviewPage />} />
-          <Route path="/articles" element={<ArticlesPage />} />
-          <Route path="/articles/:articleId" element={<ArticleReaderPage />} />
           <Route path="/article-collections" element={<Navigate replace to="/discover?tab=collections" />} />
           <Route path="/article-collections/:collectionId" element={<ArticleCollectionDetailPage />} />
-          <Route path="/library/books/:bookId/edit" element={<RequireAuth roles={["OWNER", "ADMIN"]}><MetadataEditPage /></RequireAuth>} />
-          <Route path="/library/uploads/:uploadId" element={<RequireAuth roles={["OWNER", "ADMIN"]}><MetadataEditPage /></RequireAuth>} />
+          <Route path="/library/books/:bookId/edit" element={<MetadataEditPage />} />
+          <Route path="/library/uploads/:uploadId" element={<MetadataEditPage />} />
           <Route path="/vault" element={<VaultPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/library/all" element={<LegacyLibraryRedirect />} />
-          <Route path="/knowledge-graph" element={<KnowledgeGraphPage />} />
           <Route path="/display-books" element={<LegacyLibraryRedirect />} />
           <Route path="/settings/display-books" element={<LegacyLibraryRedirect />} />
-          <Route path="/recycle-bin" element={<RequireAuth roles={["OWNER", "ADMIN"]}><Navigate to="/settings#catalog/recycle-bin" replace /></RequireAuth>} />
+          <Route path="/recycle-bin" element={<Navigate to="/settings#catalog/recycle-bin" replace />} />
           <Route path="/annotations" element={<ReadingNotesIndex />} />
           <Route path="/annotations/books" element={<ReadingNotesPage kind="BOOK" />} />
           <Route path="/annotations/articles" element={<ReadingNotesPage kind="ARTICLE" />} />
           <Route path="/annotations/all" element={<LegacyNotesOverviewRedirect />} />
           <Route path="/annotations/posts/:kind/:postId" element={<ReadingPostPage />} />
           <Route path="/admin/library-roots" element={<Navigate to="/settings#catalog/library-roots" replace />} />
-          <Route path="/admin/users" element={<RequireAuth roles={["OWNER", "ADMIN"]}><AdminUsersRedirect /></RequireAuth>} />
+          <Route path="/admin/users" element={<AdminUsersRedirect />} />
           <Route path="/admin/file-operations" element={<Navigate to="/settings#catalog/operations" replace />} />
           <Route path="/admin/reader-fonts" element={<Navigate to="/settings#services/reader-fonts" replace />} />
-          <Route path="/admin/recycle-bin" element={<RequireAuth roles={["OWNER", "ADMIN"]}><Navigate to="/settings#catalog/recycle-bin" replace /></RequireAuth>} />
-          <Route path="/admin/updates" element={<RequireAuth roles={["OWNER", "ADMIN"]}><Navigate to="/settings#system/updates" replace /></RequireAuth>} />
+          <Route path="/admin/recycle-bin" element={<Navigate to="/settings#catalog/recycle-bin" replace />} />
+          <Route path="/admin/updates" element={<Navigate to="/settings#system/updates" replace />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
         <Route path="/" element={<Navigate to="/library" replace />} />

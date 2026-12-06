@@ -106,19 +106,33 @@ describe("unified metadata page", () => {
     expect(Boolean(cover.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(screen.getByRole("button", { name: "更换封面" })).toBeInTheDocument();
     const authors = screen.getByRole("textbox", { name: "作者" });
-    for (const name of ["副标题", "译者", "出版社", "出版日期", "ISBN", "语言", "系列", "系列序号", "标签", "学科分类", "公开展示"]) {
+    for (const name of ["副标题", "译者", "出版社", "出版日期", "语言", "丛书", "丛书/系列编号", "标签", "学科分类"]) {
       expect(screen.getByLabelText(name)).toBeInTheDocument();
     }
-    expect(screen.getByRole("textbox", { name: "内容简介" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "作者介绍" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "内容简介" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "作者介绍" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("目录")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "知识条目" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "书号" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加书号" })).toBeInTheDocument();
+    expect(screen.getByText("评分")).toBeInTheDocument();
+    if (mode === "upload") {
+      expect(screen.getByRole("switch", { name: "公开展示" })).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole("switch", { name: "公开展示" })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("textbox", { name: "简介" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "简介" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "知识条目" })).toBeInTheDocument();
+    for (const deprecated of ["作者简介", "作者介绍", "目录"]) {
+      expect(screen.queryByLabelText(deprecated)).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: deprecated })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("checkbox", { name: /同时写回/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重命名原文件" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重命名源文件" })).not.toBeInTheDocument();
 
     const primaryAction = screen.getByRole("button", { name: mode === "stored" ? "保存" : "确认入库" });
     expect(screen.getAllByRole("button", { name: mode === "stored" ? "保存" : "确认入库" })).toHaveLength(1);
     expect(Boolean(authors.compareDocumentPosition(primaryAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(Boolean(screen.getByRole("textbox", { name: "作者介绍" }).compareDocumentPosition(primaryAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(screen.getByRole("textbox", { name: "简介" }).compareDocumentPosition(primaryAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     if (mode === "stored") {
       expect(screen.getAllByRole("button", { name: "取消" })).toHaveLength(1);
       expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument();
@@ -222,7 +236,11 @@ it("opens saved book details after metadata saves and preserves the catalog filt
   fireEvent.change(screen.getByRole("textbox", { name: "书名" }), { target: { value: "保存后的书名" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   expect(await screen.findByText("书籍详情")).toBeInTheDocument();
-  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  await waitFor(() => expect(save).toHaveBeenCalledWith(book, expect.objectContaining({
+    title: "保存后的书名",
+    writeBack: true,
+    confirmFileConflicts: false,
+  })));
   expect(screen.getByTestId("location")).toHaveTextContent(`/library/books/${book.id} {"bookReturnTo":"/library/all?sort=title"}`);
 });
 

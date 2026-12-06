@@ -1,6 +1,6 @@
 // 覆盖重排页裁切、单双页布局及跨原始页回退；上一页尚未测量时应返回等待状态。
 // Covers reflow clipping, single/spread layout and cross-original-page back navigation, returning a pending state when the previous page is not measured.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { getDocument } from "pdfjs-dist";
 import { vi } from "vitest";
@@ -8,7 +8,7 @@ import type { Annotation } from "../../domain/types";
 import { api } from "../../api/client";
 import { TestProviders } from "../../test/TestProviders";
 import { tokens } from "../../theme/tokens";
-import PdfDocumentReader, { PdfPagedText, PdfReadingClipFrame, groupPdfSourceBlocks, movePdfFootnotesToChapterEnd, pdfFootnoteTargetKey, pdfReferenceTargetKey, pdfSourcePositionAt, pdfSourceVirtualPageIndex, pdfTurnPositionAt, remapPdfSourceTarget } from "./PdfDocumentReader";
+import PdfDocumentReader, { PdfPagedText, PdfReadingClipFrame, findPdfFootnoteContent, groupPdfSourceBlocks, movePdfFootnotesToChapterEnd, pdfFootnoteTargetKey, pdfReferenceTargetKey, pdfSourcePositionAt, pdfSourceVirtualPageIndex, pdfTurnPositionAt, remapPdfSourceTarget } from "./PdfDocumentReader";
 
 vi.mock("pdfjs-dist", () => ({
   getDocument: vi.fn(),
@@ -192,7 +192,7 @@ describe("PdfReadingClipFrame", () => {
     fireEvent.mouseUp(container.querySelector("article")!);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ locator: "pdf:page=2&offset=0" }));
     selection?.removeAllRanges();
-    expect(screen.getByRole("navigation", { name: "PDF 翻页" })).toHaveTextContent("第 1 页 · 共 8 页");
+    expect(screen.getByRole("navigation", { name: "PDF 翻页" })).toHaveTextContent("第 1 页 · 共 8 页 · 已读 6%");
     expect(screen.queryByText(/^第 1 页$/u)).not.toBeInTheDocument();
   });
 });
@@ -476,13 +476,14 @@ it("starts the next article on a new column after the preceding article's notes"
   expect(screen.queryByRole("button", { name: "查看文中注释 *" })).not.toBeInTheDocument();
 });
 
-it("shows a PDF footnote once at the article end and lets its reference jump to it", async () => {
+it("shows a PDF footnote once at the article end and opens it in a floating popover without jumping", async () => {
   const page = {
     getTextContent: vi.fn().mockResolvedValue({
       items: [
         { str: "这一句正文引用了注释*。", transform: [1, 0, 0, 16, 90, 720], width: 190, height: 16, hasEOL: true },
         { str: "注释", transform: [1, 0, 0, 12, 122, 670], width: 48, height: 12, hasEOL: true },
         { str: "* 这条脚注应该只在篇末显示一次。", transform: [1, 0, 0, 12, 122, 647], width: 210, height: 12, hasEOL: true },
+        { str: "这是同一条脚注的续段说明。", transform: [1, 0, 0, 12, 122, 624], width: 190, height: 12, hasEOL: true },
       ],
     }),
   };
@@ -491,16 +492,130 @@ it("shows a PDF footnote once at the article end and lets its reference jump to 
     destroy: vi.fn(),
   } as unknown as ReturnType<typeof getDocument>);
 
-  const { container } = render(<PdfDocumentReader bookId="pdf-footnote-end" annotations={[]} theme={{ background: "white", foreground: "black", muted: "gray" }} fontSize={19} fontFamily="serif" readOnly onSelect={vi.fn()} onPosition={vi.fn()} />);
+  const { container } = render(
+    <PdfDocumentReader
+      bookId="pdf-footnote-end"
+      annotations={[]}
+      theme={{
+        background: tokens.color.semantic.surfaceDark,
+        foreground: tokens.color.semantic.textOnDark,
+        muted: tokens.color.primitive.ink300,
+      }}
+      fontSize={19}
+      fontFamily="serif"
+      readOnly
+      onSelect={vi.fn()}
+      onPosition={vi.fn()}
+    />,
+  );
   const reference = await screen.findByRole("button", { name: "查看文中注释 *" });
   const note = await screen.findByRole("note");
+  const returnButton = within(note).getByRole("button", { name: "返回正文引用 *" });
+
+  expect(reference).toHaveStyle({ color: "var(--color-primary)" });
+  expect(returnButton).toHaveStyle({ color: "var(--color-primary)" });
+  expect(reference).toHaveAttribute("aria-expanded", "false");
 
   expect(container.querySelectorAll("article aside")).toHaveLength(1);
   expect(note).toHaveTextContent("这条脚注应该只在篇末显示一次。");
   expect(container.querySelector("article")).toHaveTextContent("正文引用");
 
   fireEvent.click(reference);
-  await waitFor(() => expect(note).toHaveFocus());
+  const popover = await screen.findByRole("dialog", { name: "文中注释 *" });
+  expect(popover).toHaveTextContent("注释 *");
+  expect(popover).toHaveTextContent("这条脚注应该只在篇末显示一次。");
+  expect(popover).toHaveTextContent("这是同一条脚注的续段说明。");
+  expect(popover).toHaveStyle({
+    backgroundColor: tokens.color.semantic.surfaceDarkRaised,
+    color: tokens.color.semantic.textOnDark,
+  });
+  expect(note).not.toHaveFocus();
+  expect(reference).toHaveAttribute("aria-expanded", "true");
+
+  fireEvent.click(reference);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "文中注释 *" })).not.toBeInTheDocument());
+  expect(reference).toHaveAttribute("aria-expanded", "false");
+
+  fireEvent.click(reference);
+  await screen.findByRole("dialog", { name: "文中注释 *" });
+  fireEvent.click(screen.getByRole("button", { name: "关闭注释悬浮窗" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "文中注释 *" })).not.toBeInTheDocument());
+  expect(reference).toHaveFocus();
+});
+
+it("keeps the reader on the current page when opening a multi-page footnote popover and closes it on page turn", async () => {
+  const pages = [
+    [
+      { str: "(一)有步骤有秩序地进行土地改革工作[3]。", transform: [1, 0, 0, 16, 122, 720], width: 280, height: 16, hasEOL: true },
+    ],
+    [
+      { str: "第二页继续正文。", transform: [1, 0, 0, 16, 122, 720], width: 160, height: 16, hasEOL: true },
+    ],
+    [
+      { str: "注释", transform: [1, 0, 0, 12, 122, 670], width: 48, height: 12, hasEOL: true },
+      { str: "[3]指一九五〇年夏季开始的土地改革。", transform: [1, 0, 0, 12, 122, 647], width: 220, height: 12, hasEOL: true },
+    ],
+  ];
+  vi.mocked(getDocument).mockReturnValue({
+    promise: Promise.resolve({
+      numPages: pages.length,
+      getPage: vi.fn(async (pageNumber: number) => ({ getTextContent: async () => ({ items: pages[pageNumber - 1] }) })),
+    }),
+    destroy: vi.fn(),
+  } as unknown as ReturnType<typeof getDocument>);
+
+  const onPosition = vi.fn();
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get() { return this.classList?.contains("reader-page-turn-surface") ? 400 : 0; },
+  });
+  try {
+    render(<PdfDocumentReader bookId="pdf-multipage-footnote" annotations={[]} theme={{ background: "white", foreground: "black", muted: "gray" }} fontSize={19} fontFamily="serif" pageTurnEnabled={false} readOnly onSelect={vi.fn()} onPosition={onPosition} />);
+    const marker = await screen.findByRole("button", { name: "查看文中注释 [3]" });
+    await waitFor(() => expect(screen.getByRole("navigation", { name: "PDF 翻页" })).toHaveTextContent(/第 1 页 · 共 3 页 · 已读 \d+%/));
+
+    fireEvent.click(marker);
+    const popover = await screen.findByRole("dialog", { name: "文中注释 [3]" });
+    expect(popover).toHaveTextContent("指一九五〇年夏季开始的土地改革。");
+    expect(popover).not.toHaveTextContent("原第");
+    expect(screen.getByRole("navigation", { name: "PDF 翻页" })).toHaveTextContent(/第 1 页 · 共 3 页 · 已读 \d+%/);
+    expect(onPosition).not.toHaveBeenCalledWith(expect.stringMatching(/^pdf:page=3/u), expect.any(Number));
+
+    // Clicking the appendix marker directly can still jump back to the inline citation via DOM fallback.
+    fireEvent.click(screen.getByRole("button", { name: "返回正文引用 [3]" }));
+    await waitFor(() => expect(marker).toHaveFocus());
+  } finally {
+    if (descriptor) Object.defineProperty(HTMLElement.prototype, "clientWidth", descriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  }
+});
+
+it("extracts multi-paragraph footnotes and bibliography entries via findPdfFootnoteContent", () => {
+  const blocks = movePdfFootnotesToChapterEnd([
+    { pageNumber: 1, block: { kind: "paragraph", text: "正文引用[3]并参见[1]。" } },
+    { pageNumber: 2, block: { kind: "heading", text: "注释", notesSection: true } },
+    { pageNumber: 2, block: { kind: "footnote", marker: "[3]", text: "第一段注释。" } },
+    { pageNumber: 2, block: { kind: "paragraph", text: "续写同一条注释的第二段。" } },
+    { pageNumber: 2, block: { kind: "footnote", marker: "[4]", text: "下一条注释。" } },
+    { pageNumber: 3, block: { kind: "heading", text: "参考文献", bibliographySection: true } },
+    { pageNumber: 3, block: { kind: "footnote", marker: "[1]", text: "毛泽东选集第五卷，人民出版社。" } },
+  ]);
+
+  expect(findPdfFootnoteContent(blocks, pdfFootnoteTargetKey(0, "[3]"))).toEqual({
+    targetKey: pdfFootnoteTargetKey(0, "[3]"),
+    kind: "footnote",
+    marker: "[3]",
+    paragraphs: ["第一段注释。", "续写同一条注释的第二段。"],
+    sourcePage: 2,
+  });
+  expect(findPdfFootnoteContent(blocks, pdfReferenceTargetKey(0, "[1]"))).toEqual({
+    targetKey: pdfReferenceTargetKey(0, "[1]"),
+    kind: "reference",
+    marker: "[1]",
+    paragraphs: ["毛泽东选集第五卷，人民出版社。"],
+    sourcePage: 3,
+  });
 });
 
 it("renders a continued paragraph as one node while retaining selectable source-page spans", async () => {
@@ -607,11 +722,71 @@ it("renders English PDF navigation, page status, and appendix headings when loca
   expect(screen.getByRole("navigation", { name: "PDF page navigation" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "PDF previous page" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "PDF next page" })).toBeInTheDocument();
-  expect(await screen.findByText("Page 1 of 8")).toBeInTheDocument();
+  expect(await screen.findByText("Page 1 of 8 · 6% read")).toBeInTheDocument();
 
   const moved = movePdfFootnotesToChapterEnd([
     { pageNumber: 1, block: { kind: "paragraph", text: "Text[1]" } },
     { pageNumber: 1, block: { kind: "footnote", marker: "1", text: "Note text" } },
   ], "en");
   expect(moved.some(item => item.block?.kind === "heading" && item.block.text === "Notes")).toBe(true);
+});
+
+it("renders an inline footnote marker and trailing sentence in the same paragraph without line breaking", async () => {
+  const page = {
+    getTextContent: vi.fn().mockResolvedValue({
+      items: [
+        { str: "(一)有步骤有秩序地进行土地改革工作", transform: [1, 0, 0, 16, 122, 307.6], width: 272, height: 16, hasEOL: false },
+        { str: "[3]", transform: [1, 0, 0, 8, 394, 315.6], width: 12, height: 8, hasEOL: true },
+        { str: "。", transform: [1, 0, 0, 16, 406, 307.6], width: 16, height: 16, hasEOL: false },
+        { str: "因为战争已经在大陆上基本结束。", transform: [1, 0, 0, 16, 417, 307.6], width: 240, height: 16, hasEOL: true },
+        { str: "注释", transform: [1, 0, 0, 12, 114, 236], width: 48, height: 12, hasEOL: true },
+        { str: "[3]指土地改革。", transform: [1, 0, 0, 12, 114, 214], width: 120, height: 12, hasEOL: true },
+      ],
+    }),
+  };
+  vi.mocked(getDocument).mockReturnValue({
+    promise: Promise.resolve({ numPages: 1, getPage: vi.fn().mockResolvedValue(page) }),
+    destroy: vi.fn(),
+  } as unknown as ReturnType<typeof getDocument>);
+
+  render(<PdfDocumentReader bookId="pdf-inline-footnote-no-break" annotations={[]} theme={{ background: "white", foreground: "black", muted: "gray" }} fontSize={19} fontFamily="serif" readOnly onSelect={vi.fn()} onPosition={vi.fn()} />);
+
+  const prefix = await screen.findByText("(一)有步骤有秩序地进行土地改革工作");
+  const marker = screen.getByRole("button", { name: "查看文中注释 [3]" });
+  const suffix = screen.getByText("。因为战争已经在大陆上基本结束。");
+  expect(marker).toHaveStyle({ color: "var(--color-primary)" });
+  expect(prefix.closest("p")).toBe(marker.closest("p"));
+  expect(suffix.closest("p")).toBe(marker.closest("p"));
+});
+
+it("applies primary accent color to both inline markers and appendix footnote/reference markers without requiring a click", async () => {
+  const pages = [
+    [
+      { str: "正文提及脚注[1]和文献[2]。", transform: [1, 0, 0, 16, 122, 720], width: 220, height: 16, hasEOL: true },
+    ],
+    [
+      { str: "注释", transform: [1, 0, 0, 12, 122, 670], width: 48, height: 12, hasEOL: true },
+      { str: "[1]正文对应的脚注说明。", transform: [1, 0, 0, 12, 122, 647], width: 180, height: 12, hasEOL: true },
+      { str: "[9]未匹配正文引用的文末脚注。", transform: [1, 0, 0, 12, 122, 624], width: 200, height: 12, hasEOL: true },
+      { str: "参考文献", transform: [1, 0, 0, 12, 122, 590], width: 64, height: 12, hasEOL: true },
+      { str: "[2]毛泽东选集第五卷。", transform: [1, 0, 0, 12, 122, 567], width: 160, height: 12, hasEOL: true },
+      { str: "[8]未匹配引用的参考文献。", transform: [1, 0, 0, 12, 122, 544], width: 180, height: 12, hasEOL: true },
+    ],
+  ];
+  vi.mocked(getDocument).mockReturnValue({
+    promise: Promise.resolve({
+      numPages: pages.length,
+      getPage: vi.fn(async (pageNumber: number) => ({ getTextContent: async () => ({ items: pages[pageNumber - 1] }) })),
+    }),
+    destroy: vi.fn(),
+  } as unknown as ReturnType<typeof getDocument>);
+
+  render(<PdfDocumentReader bookId="pdf-marker-colors" annotations={[]} theme={{ background: "white", foreground: "black", muted: "gray" }} fontSize={19} fontFamily="serif" readOnly onSelect={vi.fn()} onPosition={vi.fn()} />);
+
+  const footnoteTrigger = await screen.findByRole("button", { name: "查看文中注释 [1]" });
+  const referenceTrigger = screen.getByRole("button", { name: "查看参考文献 [2]" });
+  expect(footnoteTrigger).toHaveStyle({ color: "var(--color-primary)" });
+  expect(referenceTrigger).toHaveStyle({ color: "var(--color-primary)" });
+  expect(screen.getByText("[9]")).toHaveStyle({ color: "var(--color-primary)" });
+  expect(screen.getByText("[8]")).toHaveStyle({ color: "var(--color-primary)" });
 });

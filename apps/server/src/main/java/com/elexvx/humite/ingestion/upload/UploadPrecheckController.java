@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Profile("api")
-@PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+@PreAuthorize("isAuthenticated()")
 public class UploadPrecheckController {
     private final UploadPrecheckService service;
     public UploadPrecheckController(UploadPrecheckService service) { this.service = service; }

@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Profile("api")
 @RequestMapping("/api/v1/file-operations")
-@PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+@PreAuthorize("isAuthenticated()")
 // 管理角色的预览与执行接口；重命名直接同步完成，其余文件任务入队由后台执行。
 // Management endpoints for preview and execution; renames complete synchronously while other tasks queue for the worker.
 public class FileOperationController {

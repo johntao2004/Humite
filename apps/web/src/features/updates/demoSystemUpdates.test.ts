@@ -96,6 +96,22 @@ describe("SemVer helper & demo mode system updates API", () => {
     );
     await expect(api.getSystemUpdateStatus()).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
     await expect(api.getCurrentSystemUpgrade()).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
+
+    signInDemo("MEMBER");
+    sessionStorage.setItem(
+      "humite-demo-role-permissions",
+      JSON.stringify({
+        revision: 3,
+        grants: {
+          OWNER: defaultGrants("OWNER"),
+          ADMIN: defaultGrants("ADMIN"),
+          MEMBER: [...defaultGrants("MEMBER"), "settings.updates.view", "settings.updates.manage"],
+          GUEST: defaultGrants("GUEST"),
+        },
+      }),
+    );
+    const delegatedMemberStatus = await api.getSystemUpdateStatus();
+    expect(delegatedMemberStatus.currentVersion).toBe("1.0.0");
   });
 
   it("exercises full demo update lifecycle: settings, check, dismiss validation, restricted 409, and simulated upgrade progression", async () => {

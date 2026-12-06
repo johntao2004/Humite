@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiRequestError } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { usePermissions } from "../auth/permissions";
 import { AutoSaveError, AutoSaveStatus, type AutoSaveState } from "../hooks/useAutoSaveForm";
 import { useI18n } from "../i18n/I18nContext";
 import { Skeleton } from "../ui/antd";
@@ -19,7 +19,7 @@ type LoginTwoFactorSaveError =
 
 export function LoginTwoFactorPolicySettings() {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { can } = usePermissions();
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["login-two-factor-policy"],
@@ -51,7 +51,7 @@ export function LoginTwoFactorPolicySettings() {
           <AutoSaveStatus state={saveState} />
           <Switch
             checked={query.data.enabled}
-            disabled={saveState === "saving" || user?.role !== "OWNER" || (!query.data.configured && !query.data.enabled)}
+            disabled={saveState === "saving" || !can("settings.security.edit") || (!query.data.configured && !query.data.enabled)}
             slotProps={{ input: { "aria-label": t("settings.security.loginTwoFactor.ariaLabel") } }}
             onChange={async (_, enabled) => {
               setSaveState("saving");

@@ -943,11 +943,10 @@ export function ArticlesPage() {
           </div>
         ) : (
           <div className="bk-article-editor-form bk-content-stack">
-            <Form
+            <form
               id="article-capture-form"
-              layout="vertical"
               className="bk-article-capture-bar"
-              onFinish={handleCaptureSubmit}
+              onSubmit={(event) => { event.preventDefault(); handleCaptureSubmit(); }}
             >
               {captureErrorMessage && <Alert type="error" title={captureErrorMessage} />}
               <Form.Item
@@ -968,7 +967,7 @@ export function ArticlesPage() {
                   <Button type="submit">{t("content.articles.capture.submitButton")}</Button>
                 </div>
               </Form.Item>
-            </Form>
+            </form>
 
             {importQueue.length > 0 && (
               <section className="bk-import-queue-section" aria-label={t("content.articles.capture.queueAriaLabel")}>

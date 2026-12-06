@@ -99,8 +99,16 @@ class PasswordPolicyI18nTest {
         @Bean
         RolePermissionService permissions() {
             var service = mock(RolePermissionService.class);
-            when(service.snapshot(any())).thenReturn(
-                    new RolePermissionService.Snapshot(UserRole.ADMIN, 0L, Set.of("settings.security.edit")));
+            when(service.snapshot(any())).thenAnswer(inv -> {
+                java.security.Principal p = inv.getArgument(0);
+                if (p == null) {
+                    return new RolePermissionService.Snapshot(UserRole.GUEST, 0L, Set.of());
+                }
+                if ("owner".equals(p.getName()) || "delegated".equals(p.getName())) {
+                    return new RolePermissionService.Snapshot(UserRole.OWNER, 0L, Set.of("settings.security.edit"));
+                }
+                return new RolePermissionService.Snapshot(UserRole.ADMIN, 0L, Set.of("settings.security.view"));
+            });
             return service;
         }
     }
@@ -175,6 +183,6 @@ class PasswordPolicyI18nTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail").value("Your current account does not have permission to perform this action."));
+                .andExpect(jsonPath("$.detail").value("Your current role does not have permission for this feature."));
     }
 }

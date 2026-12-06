@@ -5,11 +5,12 @@ import { TestProviders } from "../test/TestProviders";
 import { DataTable, Pagination } from "./antd";
 import { paginationControlProps, useTablePagination } from "./table-pagination";
 const records = Array.from({ length: 25 }, (_, i) => ({ id: i, title: `测试行 ${i + 1}` }));
-it("uses native Ant Design navigation, total, page-size selection and quick jump", () => {
+it("uses native Ant Design navigation, page-size selection and quick jump without total text", () => {
   render(<TestProviders><DataTable rowKey="id" aria-label="测试表" dataSource={records} columns={[{ title: "标题", dataIndex: "title" }]} /></TestProviders>);
   const table = within(screen.getByRole("table", { name: "测试表" }));
   expect(table.getAllByRole("row")).toHaveLength(6); expect(table.queryByText("测试行 6")).not.toBeInTheDocument();
-  expect(screen.getByText("共 25 条")).toBeInTheDocument();
+  expect(screen.queryByText("共 25 条")).not.toBeInTheDocument();
+  expect(document.querySelector(".ant-pagination-total-text")).toBeNull();
   expect(screen.queryByText(/第 1–/)).not.toBeInTheDocument();
   expect(screen.getByRole("combobox")).toBeInTheDocument();
   fireEvent.click(screen.getByTitle("2")); expect(table.getByText("测试行 6")).toBeInTheDocument();
@@ -31,12 +32,13 @@ it("shares mobile page slices, resets page size and clamps a removed last page",
   expect(within(screen.getByTestId("mobile-rows")).getAllByText(/测试行/)).toHaveLength(3);
 });
 
-it("renders English pagination totals and controls when locale is en", () => {
+it("renders English pagination controls without total text when locale is en", () => {
   render(
     <TestProviders locale="en">
       <DataTable rowKey="id" aria-label="Test table" dataSource={records} columns={[{ title: "Title", dataIndex: "title" }]} />
     </TestProviders>,
   );
-  expect(screen.getByText("25 items")).toBeInTheDocument();
+  expect(screen.queryByText("25 items")).not.toBeInTheDocument();
+  expect(document.querySelector(".ant-pagination-total-text")).toBeNull();
   expect(screen.getByRole("textbox", { name: /Page/i })).toBeInTheDocument();
 });

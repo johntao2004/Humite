@@ -86,13 +86,35 @@ interface PermissionSnapshot { role: UserRole; revision: number; grants: string[
 export const defaultGrants = (role: UserRole) => permissionCatalog.filter(p => p.roles.includes(role)).map(p => p.code);
 const demoKey = "humite-demo-role-permissions";
 export function demoRolePolicy(): RolePolicy {
-  try { const stored = sessionStorage.getItem(demoKey); if (stored) return JSON.parse(stored); } catch { /* A blocked store retains built-in defaults. */ }
-  return { revision: 0, grants: { OWNER: defaultGrants("OWNER"), ADMIN: defaultGrants("ADMIN"), MEMBER: defaultGrants("MEMBER") } };
+  try {
+    const stored = sessionStorage.getItem(demoKey);
+    if (stored) {
+      const parsed = JSON.parse(stored) as Partial<RolePolicy>;
+      return {
+        revision: parsed.revision ?? 0,
+        grants: {
+          OWNER: parsed.grants?.OWNER ?? defaultGrants("OWNER"),
+          ADMIN: parsed.grants?.ADMIN ?? defaultGrants("ADMIN"),
+          MEMBER: parsed.grants?.MEMBER ?? defaultGrants("MEMBER"),
+          GUEST: parsed.grants?.GUEST ?? defaultGrants("GUEST"),
+        },
+      };
+    }
+  } catch { /* A blocked store retains built-in defaults. */ }
+  return {
+    revision: 0,
+    grants: {
+      OWNER: defaultGrants("OWNER"),
+      ADMIN: defaultGrants("ADMIN"),
+      MEMBER: defaultGrants("MEMBER"),
+      GUEST: defaultGrants("GUEST"),
+    },
+  };
 }
 export const rolePermissionApi = {
   policy: () => api.isDemo ? Promise.resolve(demoRolePolicy()) : request<RolePolicy>("/role-permissions"),
   save: async (policy: RolePolicy) => {
-    const grants = { ADMIN: policy.grants.ADMIN, MEMBER: policy.grants.MEMBER };
+    const grants = { ADMIN: policy.grants.ADMIN, MEMBER: policy.grants.MEMBER, GUEST: policy.grants.GUEST };
     if (!api.isDemo) return request<RolePolicy>("/role-permissions", { method: "PUT", body: JSON.stringify({ revision: policy.revision, grants }) });
     if (demoRolePolicy().revision !== policy.revision) throw new Error(translate(getActiveLocale(), "permissions.demoRevisionConflict"));
     const result = { revision: policy.revision + 1, grants: { ...grants, OWNER: defaultGrants("OWNER") } };
@@ -118,7 +140,7 @@ export function routePermission(path: string, hash = ""): string | undefined {
   if (path === "/admin/updates") return "settings.updates.view";
   if (path === "/library/overview") return "library.overview";
   if (path.startsWith("/library/uploads/")) return "library.view";
-  if (/^\/library\/books\/[^/]+\/edit$/.test(path)) return "library.view";
+  if (/^\/library\/books\/[^/]+\/edit$/.test(path)) return "library.edit";
   if (/^\/library\/books\/[^/]+\/?$/.test(path)) return "library.details.view";
   if (path === "/search") return "library.search.view";
   if (path.startsWith("/library") || path.startsWith("/categories")) return "library.view";
@@ -142,40 +164,62 @@ export function usePermissions() {
   const { locale } = useI18n();
   const { user, ready: authReady } = useAuth();
   const query = useQuery({
-    queryKey: ["role-permissions-current", user?.id, locale],
-    enabled: Boolean(user) && !api.isDemo,
+    queryKey: ["role-permissions-current", user?.id ?? "guest", locale],
+    enabled: authReady && !api.isDemo,
     queryFn: () => request<PermissionSnapshot>("/auth/permissions"),
     placeholderData: (previousData, previousQuery) => (
-      previousQuery?.queryKey[1] === user?.id ? previousData : undefined
+      previousQuery?.queryKey[1] === (user?.id ?? "guest") ? previousData : undefined
     ),
     staleTime: 10_000,
     retry: false,
   });
+  const roleKey: UserRole = user?.role ?? "GUEST";
   const demo = api.isDemo ? demoRolePolicy() : undefined;
-  const grants = user ? (api.isDemo ? (user.role === "OWNER" ? defaultGrants("OWNER") : demo?.grants[user.role] ?? []) : query.isError ? [] : query.data?.grants ?? []) : [];
-  const can = (code: string) => Boolean(user && grants.includes(code));
+  const grants = api.isDemo
+    ? (roleKey === "OWNER" ? defaultGrants("OWNER") : demo?.grants[roleKey] ?? [])
+    : query.isError
+      ? []
+      : query.data?.grants ?? [];
+  const can = (code: string) => grants.includes(code);
   const canVisit = (path: string, hash = "") => {
     const pathname = path.split("?")[0];
     if (pathname === "/discover" || pathname.startsWith("/discover/")) {
-      return !user || can("booklists.view") || can("articles.collections.view");
+      return can("booklists.view") || (Boolean(user) && can("articles.collections.view"));
     }
     if (pathname === "/settings") {
+      if (!user) return false;
       if (hash === "#recovery-email" || hash === "#display-books") return true;
       const normalized = normalizeSettingsHash(hash);
       if (!normalized) return Object.values(settingsPermissions).some(can);
       const sectionPermission = settingsPermissions[normalized];
       return sectionPermission ? can(sectionPermission) : Object.values(settingsPermissions).some(can);
     }
+    if (!user && (
+      pathname === "/library/overview"
+      || pathname.startsWith("/library/uploads/")
+      || /^\/library\/books\/[^/]+\/edit$/.test(pathname)
+      || pathname === "/vault"
+      || pathname.startsWith("/vault/")
+      || pathname === "/profile"
+      || pathname === "/recycle-bin"
+      || pathname.startsWith("/admin/")
+      || pathname === "/article-collections"
+      || pathname.startsWith("/article-collections/")
+      || pathname === "/annotations"
+      || pathname.startsWith("/annotations/")
+    )) {
+      return false;
+    }
     const permission = routePermission(pathname, hash);
-    if (!user) return ["/library", "/search", "/categories", "/booklists", "/reader", "/virtual-library"].some(p => pathname === p || pathname.startsWith(`${p}/`));
     return !permission || can(permission);
   };
-  return { can, canVisit, grants, role: query.data?.role ?? user?.role, ready: authReady && (!user || api.isDemo || query.isSuccess), error: query.isError,
+  return { can, canVisit, grants, role: query.data?.role ?? (user?.role ?? "GUEST"), ready: authReady && (api.isDemo || query.isSuccess), error: query.isError,
     requestError: query.error, fetching: query.isFetching, retry: query.refetch };
 }
 /** Guard before children mount: hiding navigation alone cannot protect queries or a bookmarked route. */
 export function PermissionBoundary({ children }: PropsWithChildren) {
   const { locale, t } = useI18n();
+  const { user } = useAuth();
   const access = usePermissions(); const location = useLocation(); const client = useQueryClient();
   const [lastError, setLastError] = useState<{ error: unknown } | null>(null);
   const failure = access.error
@@ -206,6 +250,14 @@ export function PermissionBoundary({ children }: PropsWithChildren) {
   if (failure !== null) return <HttpErrorPage failure={failure} title={t("permissions.loadErrorTitle")}
     actions={<Button disabled={access.fetching} onClick={() => void access.retry()}>{access.fetching ? t("common.retrying") : t("common.retry")}</Button>} />;
   if (!access.ready) return <CircularProgress />;
-  if (!access.canVisit(location.pathname, location.hash)) return <AccessDeniedPage reason="INSUFFICIENT_ROLE" returnTo={`${location.pathname}${location.search}${location.hash}`} />;
+  if (!access.canVisit(location.pathname, location.hash)) {
+    return (
+      <AccessDeniedPage
+        reason={user ? "INSUFFICIENT_ROLE" : "AUTHENTICATION_REQUIRED"}
+        returnTo={`${location.pathname}${location.search}${location.hash}`}
+        hidePublicCatalog={!user && !access.canVisit("/library")}
+      />
+    );
+  }
   return children;
 }

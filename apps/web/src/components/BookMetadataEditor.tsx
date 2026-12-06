@@ -1,25 +1,21 @@
 import { usePermissions } from "../auth/permissions";
-// 书目编辑与封面消费共用缓存更新；普通乐观保存失败须恢复快照，文件写回另行确认。
-// Metadata/cover consumers share cache updates; failed optimistic saves restore snapshots and writeback requires separate confirmation.
-import { Chip } from "@/ui/feedback";
-import { MetadataEditorForm } from "./MetadataEditorForm";
-import { Alert } from "@/ui/feedback";
+// 书目编辑与封面消费共用缓存更新；普通乐观保存失败须恢复快照，文件冲突时回滚缓存并弹窗确认。
+// Metadata/cover consumers share cache updates; failed optimistic saves restore snapshots and file conflicts prompt before proceeding.
+import { Alert, Chip, CircularProgress } from "@/ui/feedback";
+import { MetadataEditorForm, type MetadataEditorValues } from "./MetadataEditorForm";
 import { Button } from "@/ui/buttons";
 import { Dialog, DialogActions, DialogContent, DialogTitle } from "@/ui/overlays";
-import { Checkbox } from "@/ui/forms";
-import { CircularProgress } from "@/ui/feedback";
-import { FormControlLabel } from "@/ui/primitives";
-import { Stack } from "@/ui/primitives";
-import { Typography } from "@/ui/primitives";
+import { Box, Stack, Typography } from "@/ui/primitives";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { api } from "../api/client";
-import type { Book, BookMetadata, BookKnowledgeDraft, FileOperation, FileOperationPreview } from "../domain/types";
-import { FileOperationDialog } from "./FileOperationDialog";
+import { api, ApiRequestError } from "../api/client";
+import type { Book, BookIdentifier, BookKnowledgeDraft, BookMetadata, FileConflict } from "../domain/types";
+import { hasIncompleteIdentifier, normalizeIdentifiers } from "./BookIdentifiersField";
 import { ThemaSubjectField } from "./ThemaSubjectField";
 import type { ContentMetadataSource } from "./BookContentSuggestionButton";
 import { useCoverCrop } from "./CoverCropDialog";
 import { useI18n } from "../i18n/I18nContext";
+import { tokens } from "../theme/tokens";
 
 interface EditableMetadata {
   title: string;
@@ -29,16 +25,13 @@ interface EditableMetadata {
   language: string;
   publisher: string;
   publishedDate: string;
-  isbn: string;
+  identifiers: BookIdentifier[];
+  rating: number;
   description: string;
   series: string;
   seriesIndex: string;
   tags: string;
   subjectCodes: string[];
-  authorBiography: string;
-  tableOfContents: string;
-  writeBack: boolean;
-  publiclyVisible: boolean;
 }
 
 const empty: EditableMetadata = {
@@ -49,17 +42,27 @@ const empty: EditableMetadata = {
   language: "",
   publisher: "",
   publishedDate: "",
-  isbn: "",
+  identifiers: [],
+  rating: 0,
   description: "",
   series: "",
   seriesIndex: "",
   tags: "",
   subjectCodes: [],
-  authorBiography: "",
-  tableOfContents: "",
-  writeBack: false,
-  publiclyVisible: true,
 };
+
+function initialIdentifiers(metadata: BookMetadata): BookIdentifier[] {
+  if (metadata.identifiers?.length) {
+    return metadata.identifiers.map((entry) => ({ type: entry.type, value: entry.value }));
+  }
+  const isbn = metadata.isbn?.trim();
+  return isbn ? [{ type: "ISBN", value: isbn }] : [];
+}
+
+function normalizedRatingValue(rating?: number | null): number | undefined {
+  if (typeof rating !== "number" || !Number.isFinite(rating) || rating < 1 || rating > 5) return undefined;
+  return Math.round(rating);
+}
 
 function visibleBookFromMetadata(book: Book, metadata: BookMetadata): Book {
   return {
@@ -128,19 +131,13 @@ function invalidateBookMetadataConsumers(queryClient: QueryClient) {
   for (const queryKey of [
     ["book"], ["books"], ["display-books"], ["booklists"], ["booklist"], ["booklist-books"],
     ["categories"], ["category"], ["category-books"], ["global-search-books"], ["global-search-notes"],
-    ["annotation-books"], ["annotations"], ["notes-feed-books"], ["reading-posts"],
+    ["annotation-books"], ["annotations"], ["notes-feed-books"], ["reading-posts"], ["file-task-history"],
   ]) void queryClient.invalidateQueries({ queryKey });
 }
 
-type BibliographyFallback = {
-  authorBiography?: string;
-  tableOfContents?: string;
-};
-
-export function BookMetadataEditor({ book, layout = "page", bibliographyFallback, onClose, onCompleted, onSavedImmediately, onSaveFailed }: {
+export function BookMetadataEditor({ book, onClose, onCompleted, onSavedImmediately, onSaveFailed }: {
   book: Book | null;
   layout?: "page" | "detail";
-  bibliographyFallback?: BibliographyFallback;
   onClose: () => void;
   onCompleted: (message: string) => void;
   onSavedImmediately: (message: string) => void;
@@ -154,10 +151,8 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
   const contentSource: ContentMetadataSource | undefined = bookId ? { type: "BOOK", id: bookId } : undefined;
   const initializedBookId = useRef<string | null>(null);
   const editedFields = useRef(new Set<keyof EditableMetadata>());
-  const displayedFallback = useRef<BibliographyFallback>({});
-  const authorBiographyFallback = bibliographyFallback?.authorBiography ?? "";
-  const tableOfContentsFallback = bibliographyFallback?.tableOfContents ?? "";
   const [resetCoverOpen, setResetCoverOpen] = useState(false);
+  const [conflictConfirm, setConflictConfirm] = useState<{ conflicts: FileConflict[] } | null>(null);
   const query = useQuery({
     queryKey: ["book-metadata", bookId, locale],
     queryFn: () => api.getBookMetadata(bookId ?? ""),
@@ -176,9 +171,6 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
   const [knowledgeTerms, setKnowledgeTerms] = useState<string[]>();
   const knowledgeTermsEdited = useRef(false);
   const [form, setForm] = useState<EditableMetadata>(empty);
-  const [preview, setPreview] = useState<FileOperationPreview | null>(null);
-  const [preparingWriteBack, setPreparingWriteBack] = useState(false);
-  const [fileOperation, setFileOperation] = useState<"RENAME" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { requestCrop, cropDialog } = useCoverCrop();
@@ -188,40 +180,26 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
     if (!bookId) {
       initializedBookId.current = null;
       knowledgeEdited.current = false;
-      knowledgeTermsEdited.current = false; setKnowledgeTerms(undefined);
+      knowledgeTermsEdited.current = false;
+      setKnowledgeTerms(undefined);
       setKnowledgeDraft(undefined);
       editedFields.current.clear();
-      displayedFallback.current = {};
       setForm(empty);
-      setPreview(null);
-      setPreparingWriteBack(false);
-      setFileOperation(null);
+      setConflictConfirm(null);
       setError("");
       return;
     }
     if (!query.data || query.data.id !== bookId) return;
 
-    const useAuthorFallback = layout === "detail"
-      && !query.data.authorBiography?.trim()
-      && query.data.sources.authorBiography !== "MANUAL"
-      && Boolean(authorBiographyFallback.trim());
-    const useContentsFallback = layout === "detail"
-      && !query.data.tableOfContents?.trim()
-      && query.data.sources.tableOfContents !== "MANUAL"
-      && Boolean(tableOfContentsFallback.trim());
-    const nextFallback = {
-      authorBiography: useAuthorFallback ? authorBiographyFallback : "",
-      tableOfContents: useContentsFallback ? tableOfContentsFallback : "",
-    };
-
     const listSeparator = locale === "en" ? ", " : "，";
     if (initializedBookId.current !== bookId) {
       initializedBookId.current = bookId;
       knowledgeEdited.current = false;
-      knowledgeTermsEdited.current = false; setKnowledgeTerms(undefined);
+      knowledgeTermsEdited.current = false;
+      setKnowledgeTerms(undefined);
       setKnowledgeDraft(undefined);
       editedFields.current.clear();
-      displayedFallback.current = nextFallback;
+      setConflictConfirm(null);
       setForm({
         title: query.data.title,
         subtitle: query.data.subtitle ?? "",
@@ -230,23 +208,17 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
         language: query.data.language ?? "",
         publisher: query.data.publisher ?? "",
         publishedDate: query.data.publishedDate ?? "",
-        isbn: query.data.isbn ?? "",
+        identifiers: initialIdentifiers(query.data),
+        rating: normalizedRatingValue(query.data.rating) ?? 0,
         description: query.data.description ?? "",
         series: query.data.series ?? "",
         seriesIndex: query.data.seriesIndex?.toString() ?? "",
         tags: query.data.tags.join(listSeparator),
         subjectCodes: query.data.subjectCodes ?? [],
-        authorBiography: query.data.authorBiography?.trim() ? query.data.authorBiography : nextFallback.authorBiography,
-        tableOfContents: query.data.tableOfContents?.trim() ? query.data.tableOfContents : nextFallback.tableOfContents,
-        writeBack: false,
-        publiclyVisible: query.data.publiclyVisible ?? true,
       });
       return;
     }
 
-    if (layout === "detail") {
-      displayedFallback.current = nextFallback;
-    }
     setForm((current) => {
       const next = { ...current };
       let changed = false;
@@ -271,45 +243,35 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
           changed = true;
         }
       }
-      if (layout === "detail") {
-        if (!editedFields.current.has("authorBiography")) {
-          const nextAuthorBio = query.data.authorBiography?.trim() ? query.data.authorBiography : nextFallback.authorBiography ?? "";
-          if (next.authorBiography !== nextAuthorBio) {
-            next.authorBiography = nextAuthorBio;
-            changed = true;
-          }
-        }
-        if (!editedFields.current.has("tableOfContents")) {
-          const nextToc = query.data.tableOfContents?.trim() ? query.data.tableOfContents : nextFallback.tableOfContents ?? "";
-          if (next.tableOfContents !== nextToc) {
-            next.tableOfContents = nextToc;
-            changed = true;
-          }
-        }
-      }
       return changed ? next : current;
     });
-  }, [authorBiographyFallback, bookId, layout, locale, query.data, tableOfContentsFallback]);
+  }, [bookId, locale, query.data]);
 
-  const update = (key: keyof EditableMetadata, value: string | boolean) => {
+  const update = (key: keyof MetadataEditorValues, value: string | boolean | number | BookIdentifier[]) => {
+    if (key === "publiclyVisible") return;
     editedFields.current.add(key);
     setForm((current) => ({ ...current, [key]: value }));
-    setPreview(null);
   };
 
-  const save = () => {
+  const save = (confirmFileConflicts = false) => {
     if (!canEdit || !book || !query.data) return;
+    if (hasIncompleteIdentifier(form.identifiers)) {
+      setError(t("metadata.edit.fields.identifierIncomplete"));
+      return;
+    }
     const original = query.data;
+    const normalizedIdentifiers = normalizeIdentifiers(form.identifiers);
+    const derivedIsbn = normalizedIdentifiers.find((entry) => entry.type.toUpperCase() === "ISBN")?.value || undefined;
+    const normalizedRating = normalizedRatingValue(form.rating);
+    const originalIdentifiers = initialIdentifiers(original);
+    const identifiersChanged = JSON.stringify(normalizedIdentifiers) !== JSON.stringify(originalIdentifiers);
+    const ratingChanged = normalizedRating !== normalizedRatingValue(original.rating);
     const subjectChanged = JSON.stringify(form.subjectCodes) !== JSON.stringify(original.subjectCodes ?? []);
-    const authorFallbackUnchanged = layout === "detail"
-      && Boolean(displayedFallback.current.authorBiography)
-      && !original.authorBiography?.trim()
-      && original.sources.authorBiography !== "MANUAL"
-      && form.authorBiography === displayedFallback.current.authorBiography;
+
     const metadataInput = {
       knowledgeDraft: knowledgeEdited.current ? knowledgeDraft : undefined,
       knowledgeTerms: knowledgeTermsEdited.current ? knowledgeTerms : undefined,
-      publiclyVisible: form.publiclyVisible,
+      publiclyVisible: original.publiclyVisible,
       title: form.title.trim(),
       subtitle: form.subtitle.trim() || undefined,
       authors: form.authors.split(/[，,]/).map((value) => value.trim()).filter(Boolean),
@@ -317,14 +279,14 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       language: form.language.trim() || undefined,
       publisher: form.publisher.trim() || undefined,
       publishedDate: form.publishedDate.trim() || undefined,
-      isbn: form.isbn.trim() || undefined,
+      isbn: derivedIsbn,
+      identifiers: normalizedIdentifiers,
+      rating: normalizedRating,
       description: form.description.trim() || undefined,
       series: form.series.trim() || undefined,
       seriesIndex: form.seriesIndex ? Number(form.seriesIndex) : undefined,
       tags: form.tags.split(/[，,;；]/).map((tag) => tag.trim()).filter(Boolean),
       subjectCodes: form.subjectCodes,
-      authorBiography: authorFallbackUnchanged ? original.authorBiography || undefined : form.authorBiography.trim() || undefined,
-      tableOfContents: original.tableOfContents || undefined,
       sources: original.sources,
     };
     const sameList = (left: readonly string[], right: readonly string[]) => JSON.stringify(left) === JSON.stringify(right);
@@ -336,15 +298,15 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       metadataInput.language !== (original.language || undefined) && "language",
       metadataInput.publisher !== (original.publisher || undefined) && "publisher",
       metadataInput.publishedDate !== (original.publishedDate || undefined) && "publishedDate",
-      metadataInput.isbn !== (original.isbn || undefined) && "isbn",
+      identifiersChanged && "identifiers",
+      ratingChanged && "rating",
       metadataInput.description !== (original.description || undefined) && "description",
       metadataInput.series !== (original.series || undefined) && "series",
       metadataInput.seriesIndex !== (original.seriesIndex ?? undefined) && "seriesIndex",
       !sameList(metadataInput.tags, original.tags) && "tags",
       subjectChanged && "subjectCodes",
-      (metadataInput.authorBiography !== (original.authorBiography || undefined)
-        || (layout === "detail" && !form.authorBiography.trim() && editedFields.current.has("authorBiography") && Boolean(displayedFallback.current.authorBiography))) && "authorBiography",
     ].filter((field): field is string => Boolean(field));
+
     const optimisticMetadata: BookMetadata = {
       id: book.id,
       ...metadataInput,
@@ -362,16 +324,15 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       rollbackBooks();
       queryClient.setQueryData(metadataQueryKey, previousMetadata);
     };
-    const shouldWriteBack = form.writeBack && can("library.files");
 
     setBusy(true);
     setError("");
-    if (layout === "page" && shouldWriteBack) setPreparingWriteBack(true);
 
     void api.updateBookMetadata(book, {
       ...metadataInput,
       manualFields,
-      writeBack: shouldWriteBack,
+      writeBack: can("library.files"),
+      confirmFileConflicts,
     }).then((result) => {
       queryClient.setQueryData(["book-metadata", book.id, locale], result.metadata);
       queryClient.removeQueries({
@@ -380,6 +341,7 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       });
       updateCachedBook(queryClient, visibleBookFromMetadata(book, result.metadata));
       invalidateBookMetadataConsumers(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ["book", book.id] });
       if (metadataInput.knowledgeDraft) {
         queryClient.setQueryData(["book-knowledge-draft", book.id, locale], metadataInput.knowledgeDraft);
         queryClient.removeQueries({
@@ -388,70 +350,53 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
         });
         void queryClient.invalidateQueries({ queryKey: ["book-knowledge"] });
       }
-      if (result.writeBackPreview) setPreview(result.writeBackPreview);
+      setConflictConfirm(null);
       onSavedImmediately(t("metadata.edit.feedback.saved"));
-      if (!result.writeBackPreview) onClose();
+      onClose();
     }).catch((reason) => {
       rollback();
+      if (
+        !confirmFileConflicts
+        && reason instanceof ApiRequestError
+        && reason.status === 409
+        && (Boolean(reason.conflicts?.length) || reason.code === "FILE_OPERATION_CONFLICT")
+      ) {
+        setConflictConfirm({
+          conflicts: reason.conflicts?.length
+            ? reason.conflicts
+            : [{ code: "TARGET_EXISTS", message: reason.message }],
+        });
+        return;
+      }
+      setConflictConfirm(null);
       const message = reason instanceof Error ? reason.message : t("metadata.edit.feedback.saveFailed");
       setError(message);
       onSaveFailed(t("metadata.edit.feedback.saveFailedRestored", { message }));
     }).finally(() => {
-      setPreparingWriteBack(false);
       setBusy(false);
     });
   };
 
-  const executeWriteBack = async () => {
-    if (!can("library.files") || !preview) return;
+  const readSource = async () => {
+    if (!book) return;
     setBusy(true);
     setError("");
     try {
-      const operation = await api.executeFileOperation(preview);
-      onCompleted(operation.status === "SUCCEEDED" ? t("metadata.edit.writeBack.succeeded") : t("metadata.edit.writeBack.submitted"));
-      onClose();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t("metadata.edit.writeBack.failed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleFileOperationCompleted = (operation: FileOperation) => {
-    if (book) {
-      void queryClient.invalidateQueries({ queryKey: ["book", book.id] });
-      void queryClient.invalidateQueries({ queryKey: ["book-metadata", book.id] });
-    }
-    void queryClient.invalidateQueries({ queryKey: ["books"] });
-    void queryClient.invalidateQueries({ queryKey: ["display-books"] });
-    void queryClient.invalidateQueries({ queryKey: ["file-task-history"] });
-
-    if (operation.status === "SUCCEEDED") {
-      onCompleted(t("metadata.edit.feedback.renamed"));
-    } else {
-      onSaveFailed(operation.errorDetail || t("metadata.edit.feedback.renameIncomplete"));
-    }
-  };
-
-  const readSource = async () => {
-    if (!book) return;
-    setBusy(true); setError("");
-    try {
       const source = await api.getBookBibliographySource(book.id);
-      setForm(current => {
-        const authorBiography = current.authorBiography || source.authorBiography || "";
-        if (authorBiography !== current.authorBiography) editedFields.current.add("authorBiography");
+      setForm((current) => {
         if (!current.subjectCodes.length && source.subjectCodes?.length) editedFields.current.add("subjectCodes");
         return {
           ...current,
           description: current.description || source.description || "",
-          authorBiography,
           subjectCodes: current.subjectCodes.length ? current.subjectCodes : source.subjectCodes ?? [],
         };
       });
       onCompleted(t("metadata.edit.feedback.sourceLoaded"));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : t("metadata.edit.feedback.sourceFailed")); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("metadata.edit.feedback.sourceFailed"));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const replaceCover = async (file: File) => {
@@ -464,23 +409,25 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
       await api.updateBookCover(book.id, blob);
       onCompleted(t("metadata.edit.cover.savedNotice"));
       await query.refetch();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : t("metadata.edit.cover.saveFailed")); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("metadata.edit.cover.saveFailed"));
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const editorActions: ReactNode = <>
-    {book && can("library.files") && <Button variant="outlined" disabled={busy || preparingWriteBack || Boolean(preview)} onClick={() => setFileOperation("RENAME")}>
-      {t("metadata.edit.actions.renameOriginal")}
-    </Button>}
-    <Button color="inherit" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
-    {preparingWriteBack ? <Button variant="contained" disabled>{t("metadata.edit.actions.preparing")}</Button>
-      : preview ? <Button variant="contained" disabled={busy || preview.conflicts.length > 0} onClick={executeWriteBack}>
-        {busy ? t("metadata.edit.actions.submitting") : t("metadata.edit.actions.confirmWriteBack")}
+  const editorActions: ReactNode = (
+    <>
+      <Button color="inherit" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+      <Button
+        variant="contained"
+        disabled={!canEdit || busy || !form.title.trim() || !form.authors.trim()}
+        onClick={() => save(false)}
+      >
+        {busy ? t("common.saving") : t("common.save")}
       </Button>
-      : <Button variant="contained" disabled={!canEdit || busy || !form.title.trim() || !form.authors.trim()} onClick={save}>
-        {busy ? t("common.saving") : form.writeBack ? t("metadata.edit.actions.saveAndPreview") : t("common.save")}
-      </Button>}
-  </>;
+    </>
+  );
 
   return (
     <Stack spacing={3}>
@@ -490,59 +437,129 @@ export function BookMetadataEditor({ book, layout = "page", bibliographyFallback
         <DialogContent><Typography>{t("metadata.edit.cover.resetBody")}</Typography></DialogContent>
         <DialogActions>
           <Button disabled={busy} onClick={() => setResetCoverOpen(false)}>{t("common.cancel")}</Button>
-          <Button variant="contained" disabled={!canEdit || busy} onClick={async () => {
-            if (!canEdit || !book) return;
-            setBusy(true); setError("");
-            try {
-              await api.resetBookCover(book.id);
-              setResetCoverOpen(false);
-              await query.refetch();
-              await queryClient.invalidateQueries({ predicate: ({ queryKey }) => ["book", "books", "display-books", "global-search-books", "categories", "category", "category-books", "booklists", "booklist", "booklist-books", "annotations", "annotation-books"].includes(String(queryKey[0])) });
-              onCompleted(t("metadata.edit.cover.resetSuccess"));
-            } catch (reason) { setResetCoverOpen(false); setError(reason instanceof Error ? reason.message : t("metadata.edit.cover.resetFailed")); }
-            finally { setBusy(false); }
-          }}>{busy ? t("metadata.edit.cover.resetting") : t("metadata.edit.cover.resetConfirm")}</Button>
+          <Button
+            variant="contained"
+            disabled={!canEdit || busy}
+            onClick={async () => {
+              if (!canEdit || !book) return;
+              setBusy(true);
+              setError("");
+              try {
+                await api.resetBookCover(book.id);
+                setResetCoverOpen(false);
+                await query.refetch();
+                await queryClient.invalidateQueries({
+                  predicate: ({ queryKey }) => [
+                    "book", "books", "display-books", "global-search-books", "categories", "category",
+                    "category-books", "booklists", "booklist", "booklist-books", "annotations", "annotation-books",
+                  ].includes(String(queryKey[0])),
+                });
+                onCompleted(t("metadata.edit.cover.resetSuccess"));
+              } catch (reason) {
+                setResetCoverOpen(false);
+                setError(reason instanceof Error ? reason.message : t("metadata.edit.cover.resetFailed"));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? t("metadata.edit.cover.resetting") : t("metadata.edit.cover.resetConfirm")}
+          </Button>
         </DialogActions>
       </Dialog>
-      {query.isPending ? <Stack sx={{ py: 8, alignItems: "center" }}><CircularProgress /></Stack>
-        : query.isError ? <Alert severity="error">{t("metadata.edit.readMetadataError")}</Alert> : (
-          <MetadataEditorForm value={form} onChange={update} disabled={!canEdit || busy || preparingWriteBack || Boolean(preview)} aiEnabled={canEdit} aiContentSource={contentSource}
-            actions={editorActions}
-            knowledgeAvailable={can("knowledge.view")}
-            knowledgeTerms={knowledgeTermsEdited.current ? knowledgeTerms : query.data?.knowledgeTerms}
-            onKnowledgeTermsChange={next => { knowledgeTermsEdited.current = true; setKnowledgeTerms(next); setPreview(null); }}
-            knowledgeDraft={knowledgeEdited.current ? knowledgeDraft : knowledgeQuery.data}
-            onKnowledgeChange={next => { knowledgeEdited.current = true; setKnowledgeDraft(next); setPreview(null); }}
-            knowledgeLoading={knowledgeQuery.isPending}
-            knowledgeError={knowledgeQuery.isError ? t("metadata.edit.knowledgeError") : undefined}
-            onRetryKnowledge={() => { void knowledgeQuery.refetch(); }}
-            coverUrl={query.data?.coverUrl ?? book?.coverUrl} coverAlt={t("metadata.edit.cover.currentAlt")}
-            coverDetails={book?.format ? <Chip label={book.format} variant="outlined" size="small" sx={{ maxWidth: "100%" }} /> : undefined}
-            coverActions={<>
-              <Button variant="outlined" disabled={!canEdit || busy || Boolean(preview)} onClick={() => coverInput.current?.click()}>{t("metadata.edit.cover.replace")}</Button>
-              <Button variant="outlined" disabled={busy || Boolean(preview)} onClick={() => void readSource()}>{t("metadata.edit.cover.readSource")}</Button>
-              <Button color="inherit" disabled={!canEdit || busy || Boolean(preview)} onClick={() => setResetCoverOpen(true)}>{t("metadata.edit.cover.reset")}</Button>
-              <input ref={coverInput} hidden type="file" accept="image/jpeg,image/png,image/webp" disabled={!canEdit || busy || Boolean(preview)} onChange={(event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (file) void replaceCover(file); event.target.value = ""; }} />
-            </>} extraFields={() => (
-              <ThemaSubjectField value={form.subjectCodes} disabled={!canEdit || busy || Boolean(preview)} contentSource={contentSource}
-                onChange={subjectCodes => { editedFields.current.add("subjectCodes"); setForm(current => ({ ...current, subjectCodes })); setPreview(null); }} />
-            )}>
-            {preview ? <Stack spacing={2.25} sx={{ pt: 1 }}>
-              <Typography variant="h5" component="h3">{t("metadata.edit.writeBack.title")}</Typography>
-              <Typography>{t("metadata.edit.writeBack.prompt")}</Typography>
-              {preview.conflicts.map((conflict) => <Alert key={`${conflict.code}-${conflict.path}`} severity="error">{conflict.message}</Alert>)}
-            </Stack> : <FormControlLabel control={<Checkbox disabled={!canEdit || busy || !can("library.files")} checked={form.writeBack && can("library.files")} onChange={(event: { target: { checked: boolean } }) => update("writeBack", event.target.checked)} />} label={t("metadata.edit.writeBack.checkboxLabel", { format: book?.format ?? "" })} />}
-          </MetadataEditorForm>
-        )}
-        {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
 
+      <Dialog open={Boolean(conflictConfirm)} onClose={() => { if (!busy) setConflictConfirm(null); }} maxWidth="sm" fullWidth>
+        <DialogTitle>{t("metadata.edit.fileConflict.title")}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2}>
+            <Typography>{t("metadata.edit.fileConflict.description")}</Typography>
+            <Stack spacing={1}>
+              {(conflictConfirm?.conflicts ?? []).map((conflict, index) => (
+                <Alert key={`${conflict.code}-${conflict.path ?? index}`} severity="warning">
+                  <Stack spacing={0.5}>
+                    <Typography variant="body2">{conflict.message}</Typography>
+                    {conflict.path && (
+                      <Box
+                        component="code"
+                        sx={{
+                          fontFamily: tokens.typography.fontFamily.mono,
+                          fontSize: tokens.typography.fontSize.caption,
+                          overflowWrap: "anywhere",
+                        }}
+                      >
+                        {conflict.path}
+                      </Box>
+                    )}
+                  </Stack>
+                </Alert>
+              ))}
+            </Stack>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={busy} onClick={() => setConflictConfirm(null)}>{t("common.cancel")}</Button>
+          <Button variant="contained" disabled={busy} onClick={() => save(true)}>
+            {busy ? t("common.saving") : t("metadata.edit.fileConflict.confirm")}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
-      {book && can("library.files") && <FileOperationDialog
-        book={fileOperation ? book : null}
-        type={fileOperation}
-        onClose={() => setFileOperation(null)}
-        onCompleted={handleFileOperationCompleted}
-      />}
+      {query.isPending ? (
+        <Stack sx={{ py: 8, alignItems: "center" }}><CircularProgress /></Stack>
+      ) : query.isError ? (
+        <Alert severity="error">{t("metadata.edit.readMetadataError")}</Alert>
+      ) : (
+        <MetadataEditorForm
+          value={form}
+          onChange={update}
+          disabled={!canEdit || busy}
+          aiEnabled={canEdit}
+          aiContentSource={contentSource}
+          actions={editorActions}
+          knowledgeAvailable={can("knowledge.view")}
+          knowledgeTerms={knowledgeTermsEdited.current ? knowledgeTerms : query.data?.knowledgeTerms}
+          onKnowledgeTermsChange={(next) => { knowledgeTermsEdited.current = true; setKnowledgeTerms(next); }}
+          knowledgeDraft={knowledgeEdited.current ? knowledgeDraft : knowledgeQuery.data}
+          onKnowledgeChange={(next) => { knowledgeEdited.current = true; setKnowledgeDraft(next); }}
+          knowledgeLoading={knowledgeQuery.isPending}
+          knowledgeError={knowledgeQuery.isError ? t("metadata.edit.knowledgeError") : undefined}
+          onRetryKnowledge={() => { void knowledgeQuery.refetch(); }}
+          coverUrl={query.data?.coverUrl ?? book?.coverUrl}
+          coverAlt={t("metadata.edit.cover.currentAlt")}
+          coverDetails={book?.format ? <Chip label={book.format} variant="outlined" size="small" sx={{ maxWidth: "100%" }} /> : undefined}
+          coverActions={(
+            <>
+              <Button variant="outlined" disabled={!canEdit || busy} onClick={() => coverInput.current?.click()}>{t("metadata.edit.cover.replace")}</Button>
+              <Button variant="outlined" disabled={busy} onClick={() => void readSource()}>{t("metadata.edit.cover.readSource")}</Button>
+              <Button color="inherit" disabled={!canEdit || busy} onClick={() => setResetCoverOpen(true)}>{t("metadata.edit.cover.reset")}</Button>
+              <input
+                ref={coverInput}
+                hidden
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={!canEdit || busy}
+                onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                  const file = event.target.files?.[0];
+                  if (file) void replaceCover(file);
+                  event.target.value = "";
+                }}
+              />
+            </>
+          )}
+          extraFields={() => (
+            <ThemaSubjectField
+              value={form.subjectCodes}
+              disabled={!canEdit || busy}
+              contentSource={contentSource}
+              onChange={(subjectCodes) => {
+                editedFields.current.add("subjectCodes");
+                setForm((current) => ({ ...current, subjectCodes }));
+              }}
+            />
+          )}
+        />
+      )}
+      {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
     </Stack>
   );
 }

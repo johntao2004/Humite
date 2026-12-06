@@ -108,9 +108,11 @@ export function AppShell({ children }: PropsWithChildren) {
     .filter(item => canVisit(item.path));
   const notesSections = getNotesNavigationSections(locale).filter(item => canVisit(item.path));
   const articlesSections = getArticlesNavigationSections(locale).filter(item => canVisit(item.path));
-  const libraryNavigation = (user ? navigation : navigation.filter(item => item.path === "/library" || item.path === "/discover"))
+  const libraryNavigation = navigation
     .filter(item => item.path !== "/vault" || vaultEnabled)
-    .filter(item => canVisit(item.path) || (item.path === "/articles" && articlesSections.length > 0)
+    .filter(item => canVisit(item.path)
+      || (item.path === "/library" && librarySections.length > 0)
+      || (item.path === "/articles" && articlesSections.length > 0)
       || (item.path === "/annotations" && notesSections.length > 0));
   const searchLabel = t("nav.search.placeholder");
   const searchableLibrary = canVisit("/search");
@@ -149,7 +151,7 @@ export function AppShell({ children }: PropsWithChildren) {
         active: isActivePath("/library") && (!showDedicated3dTab || location.pathname !== "/virtual-library"),
       });
     }
-    if (user && articlesDestination) {
+    if (articlesDestination) {
       bottomNavItems.push({
         label: t("nav.mobile.articles"),
         path: articlesDestination,
@@ -370,7 +372,7 @@ export function AppShell({ children }: PropsWithChildren) {
                     onClick={() => setSearchExpanded(true)}
                     sx={headerControlSx}
                   >
-                    <SearchRounded sx={{ fontSize: 20 }} />
+                    <SearchRounded sx={{ fontSize: tokens.layout.iconSize }} />
                   </Box>
                   <Box
                     id="global-navigation-search-panel"
@@ -416,7 +418,7 @@ export function AppShell({ children }: PropsWithChildren) {
                         sx={{ width: "100%", "& .bk-field-control": { bgcolor: "background.default" } }}
                         slotProps={{
                           input: {
-                            startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 18 }} /></InputAdornment>,
+                            startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: tokens.layout.menuIconSize }} /></InputAdornment>,
                             endAdornment: (
                               <InputAdornment position="end">
                                 <Box

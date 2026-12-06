@@ -17,12 +17,12 @@ it('creates a series on Enter and searches its canonical option after remount', 
     const saved = items.map(item => ({ ...item, kind, id: item.value })); store.push(...saved); return { items: saved };
   });
   const first = render(<Editor />);
-  fireEvent.change(screen.getByRole('combobox', { name: '系列' }), { target: { value: '现代文库' } });
-  fireEvent.keyDown(screen.getByRole('combobox', { name: '系列' }), { key: 'Enter', keyCode: 13 });
+  fireEvent.change(screen.getByRole('combobox', { name: '丛书' }), { target: { value: '现代文库' } });
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '丛书' }), { key: 'Enter', keyCode: 13 });
   await waitFor(() => expect(document.querySelector('output')).toHaveTextContent('现代文库'));
   first.unmount();
   render(<Editor />);
-  const input = screen.getByRole('combobox', { name: '系列' });
+  const input = screen.getByRole('combobox', { name: '丛书' });
   fireEvent.mouseDown(input);
   fireEvent.change(input, { target: { value: '现代' } });
   await waitFor(() => expect(search).toHaveBeenCalledWith('SERIES', '现代', expect.any(AbortSignal)));

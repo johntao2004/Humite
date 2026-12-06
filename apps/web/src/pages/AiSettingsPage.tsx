@@ -360,15 +360,13 @@ export function AiSettingsPage() {
   };
 
   const modelDiscoveryState = selectedProvider ? modelsByProvider[selectedProvider.id] : undefined;
-  const discoveryHint = !selectedProvider
+  const discoveryHint = !selectedProvider || !selectedCanQueryModels
     ? undefined
-    : !selectedCanQueryModels
-      ? t("settings.ai.provider.hintNeedCredentials")
-      : modelDiscoveryState?.hintKey === "empty"
-        ? t("settings.ai.provider.hintEmptyModels")
-        : modelDiscoveryState?.hintKey === "error"
-          ? t("settings.ai.provider.hintFetchFailed")
-          : undefined;
+    : modelDiscoveryState?.hintKey === "empty"
+      ? t("settings.ai.provider.hintEmptyModels")
+      : modelDiscoveryState?.hintKey === "error"
+        ? t("settings.ai.provider.hintFetchFailed")
+        : undefined;
   const testMessageText = testMessage ? t("settings.ai.provider.testSuccess", testMessage) : "";
   const testErrorText =
     testError === null
@@ -384,7 +382,6 @@ export function AiSettingsPage() {
 
         <SettingsPanel
           title={t("settings.ai.strategy.title")}
-          description={t("settings.ai.strategy.description")}
           action={statusNode}
         >
           <div className="bk-settings-toggle-list">
@@ -745,7 +742,7 @@ function ModelField({
   );
 }
 
-function SettingsPanel({ title, description, children, action }: { title: string; description: string; children: ReactNode; action?: ReactNode }) {
+function SettingsPanel({ title, description, children, action }: { title: string; description?: string; children: ReactNode; action?: ReactNode }) {
   return (
     <Stack spacing={2} className="bk-settings-card">
       <SectionHeader title={title} description={description} action={action} />

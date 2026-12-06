@@ -10,7 +10,7 @@ const authState = vi.hoisted(() => ({ role: "OWNER" as "OWNER" | "ADMIN" | "MEMB
 vi.mock("../auth/AuthContext", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/AuthContext")>();
   return { ...actual, useAuth: () => ({ user: { role: authState.role } }),
-    RequireAuth: ({ children, roles }: any) => roles?.includes(authState.role) ? children : <p role="alert">权限不足</p> };
+    RequireAuth: ({ children, roles }: any) => (!roles || roles.includes(authState.role)) ? children : <p role="alert">权限不足</p> };
 });
 vi.mock("./UsersPage", () => ({ UsersPage: () => <p>用户面板</p> }));
 vi.mock("./ActiveSessionsPage", () => ({ ActiveSessionsPage: () => <p>会话面板</p> }));

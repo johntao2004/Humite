@@ -14,7 +14,6 @@ import com.elexvx.humite.ingestion.upload.BookUploadService;
 import com.elexvx.humite.ingestion.upload.BookUploadModels.BookUpload;
 import com.elexvx.humite.ingestion.upload.BookUploadModels.BookUploadStatus;
 import com.elexvx.humite.users.HumiteUser;
-import com.elexvx.humite.users.UserRole;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -240,9 +239,6 @@ public class AiBookClassificationService {
             permissions.require(principal, "reader.read");
             permissions.require(principal, "library.edit");
         } else {
-            if (actor.role() != UserRole.OWNER && actor.role() != UserRole.ADMIN) {
-                throw ApiException.localizedForbidden("OWNER_OR_ADMIN_REQUIRED", "error.ai.owner_or_admin_upload_analysis");
-            }
             permissions.require(principal, "library.upload");
         }
         return actor;

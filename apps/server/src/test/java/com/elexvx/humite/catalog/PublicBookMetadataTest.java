@@ -5,7 +5,10 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.elexvx.humite.ai.AiMetadataService.KnowledgePoint;
 import com.elexvx.humite.auth.ApiPermissionPolicy;
+import com.elexvx.humite.catalog.knowledge.KnowledgeRepository;
+import com.elexvx.humite.catalog.knowledge.KnowledgeRepository.KnowledgeBook;
 import com.elexvx.humite.common.ApiException;
 import com.elexvx.humite.common.ApiExceptionHandler;
 import com.elexvx.humite.filemanagement.infrastructure.BookBibliographyReader;
@@ -19,6 +22,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -108,6 +112,46 @@ class PublicBookMetadataTest {
                 .isEqualTo(Set.of("library.details.view"));
         assertThat(ApiPermissionPolicy.required("GET", "/api/v1/display-books/" + id + "/bibliography-source"))
                 .isEqualTo(Set.of("library.details.view"));
+    }
+
+    @Test void populatesIdentifiersRatingAndReadyKnowledgePointNamesWithoutExposingPrivateFields() throws Exception {
+        @SuppressWarnings("unchecked")
+        ObjectProvider<KnowledgeRepository> knowledgeProvider = mock(ObjectProvider.class);
+        KnowledgeRepository knowledgeRepo = mock(KnowledgeRepository.class);
+        when(knowledgeProvider.getIfAvailable()).thenReturn(knowledgeRepo);
+
+        var file = file();
+        when(books.findPreferredFile(id)).thenReturn(Optional.of(file));
+        when(metadata.find(id)).thenReturn(Optional.of(new BookMetadataRepository.BookMetadata(
+                id, "公开书", "副标题", List.of("作者"), List.of("译者"), "zh", "出版社", "2026-11",
+                "9787111111111",
+                List.of(new BookIdentifier("ISBN", "9787111111111"), new BookIdentifier("DOI", "10.1000/182")),
+                5, "简介", "系列", BigDecimal.ONE, List.of("文学"), List.of("F"),
+                "/secret/nas/cover.jpg", "/api/v1/books/" + id + "/cover",
+                Map.of("identifiers", "MANUAL", "rating", "MANUAL"), true, true, true,
+                "作者简介", "目录", List.of())));
+        when(knowledgeRepo.current(file)).thenReturn(Optional.of(new KnowledgeBook(
+                id, "READY", "openai", 3, 5, OffsetDateTime.now(),
+                List.of(new KnowledgePoint("复杂度", "原文引文", "ch1"),
+                        new KnowledgePoint("复杂度", "原文引文2", "ch2"),
+                        new KnowledgePoint("动态规划", "另一引文", "ch3")))));
+
+        var localMvc = MockMvcBuilders.standaloneSetup(new PublicBookMetadataController(
+                        new PublicBookMetadataService(display, metadata, books, source, knowledgeProvider)))
+                .setControllerAdvice(new ApiExceptionHandler()).build();
+
+        String body = localMvc.perform(get("/api/v1/display-books/{id}/metadata", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rating").value(5))
+                .andExpect(jsonPath("$.identifiers[0].type").value("ISBN"))
+                .andExpect(jsonPath("$.identifiers[1].type").value("DOI"))
+                .andExpect(jsonPath("$.knowledgeTerms[0]").value("复杂度"))
+                .andExpect(jsonPath("$.knowledgeTerms[1]").value("动态规划"))
+                .andExpect(jsonPath("$.isRead").doesNotExist())
+                .andExpect(jsonPath("$.archived").doesNotExist())
+                .andExpect(jsonPath("$.publiclyVisible").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("原文引文", "ch1", "/secret/");
     }
 
     private BookFile file() {

@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Profile("api")
 @RequestMapping("/api/v1/metadata-providers")
-@PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+@PreAuthorize("isAuthenticated()")
 public class MetadataProviderSettingsController {
     private final MetadataProviderSettingsService settings;
 

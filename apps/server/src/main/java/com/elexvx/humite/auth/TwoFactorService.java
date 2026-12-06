@@ -56,7 +56,9 @@ public class TwoFactorService {
     }
     @Transactional public Policy savePolicy(boolean enabled, long revision, Principal principal) {
         var actor=permissions.actor(principal);
-        if(actor.role()!=UserRole.OWNER) throw ApiException.localizedForbidden("OWNER_REQUIRED","error.vault.owner_required");
+        if (!permissions.snapshot(principal).grants().contains("settings.security.edit")) {
+            throw ApiException.localizedForbidden("OWNER_REQUIRED","error.vault.owner_required");
+        }
         if(enabled && !crypto.configured()) throw ApiException.localizedConflict("TWO_FACTOR_UNCONFIGURED","error.two_factor.encryption_key_missing");
         if(db.execute("update vault_policy set enabled=?,revision=revision+1 where id=1 and revision=?",enabled,revision)!=1)
             throw ApiException.localizedConflict("VAULT_POLICY_CONFLICT","error.vault.policy_conflict");
@@ -76,7 +78,7 @@ public class TwoFactorService {
     }
     @Transactional public Policy saveLoginPolicy(boolean enabled, Long revision, Principal principal) {
         var actor = permissions.actor(principal);
-        if (actor.role() != UserRole.OWNER) {
+        if (!permissions.snapshot(principal).grants().contains("settings.security.edit")) {
             throw ApiException.localizedForbidden("OWNER_REQUIRED", "error.login_two_factor.owner_required");
         }
         if (enabled && !crypto.configured()) {

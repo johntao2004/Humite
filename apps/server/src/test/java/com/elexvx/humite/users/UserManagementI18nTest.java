@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -140,12 +142,15 @@ class UserManagementI18nTest {
             var service = mock(RolePermissionService.class);
             when(service.snapshot(any())).thenAnswer(inv -> {
                 java.security.Principal p = inv.getArgument(0);
+                if (p == null) {
+                    return new RolePermissionService.Snapshot(UserRole.GUEST, 0L, Set.of());
+                }
                 if ("owner".equals(p.getName())) {
                     return new RolePermissionService.Snapshot(UserRole.OWNER, 0L,
                             Set.of("settings.users.view", "settings.users.create", "settings.users.manage", "roles.manage"));
                 }
                 return new RolePermissionService.Snapshot(UserRole.ADMIN, 0L,
-                        Set.of("settings.users.view", "settings.users.create", "settings.users.manage", "roles.manage"));
+                        Set.of("settings.users.view", "settings.users.create", "settings.users.manage"));
             });
             return service;
         }
@@ -282,6 +287,57 @@ class UserManagementI18nTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("OWNER_REQUIRED"))
                 .andExpect(jsonPath("$.detail").value("Administrators can only manage member accounts."));
+
+        // DELETE user: missing target, owner protected, self delete protected, admin without roles.manage, and owner delete succeeds
+        mvc.perform(delete("/api/v1/users/" + MISSING_ID)
+                        .with(user("owner").roles("OWNER"))
+                        .with(csrf())
+                        .header("X-Humite-Locale", "en"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail").value("User not found."));
+
+        mvc.perform(delete("/api/v1/users/" + OWNER_ID)
+                        .with(user("owner").roles("OWNER"))
+                        .with(csrf())
+                        .header("X-Humite-Locale", "zh-CN"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("OWNER_DELETE_FORBIDDEN"))
+                .andExpect(jsonPath("$.detail").value("站点所有者账户不能删除。"));
+
+        mvc.perform(delete("/api/v1/users/" + OWNER_ID)
+                        .with(user("owner").roles("OWNER"))
+                        .with(csrf())
+                        .header("X-Humite-Locale", "en"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("OWNER_DELETE_FORBIDDEN"))
+                .andExpect(jsonPath("$.detail").value("The site owner account cannot be deleted."));
+
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+        ApiException selfDeleteZh = assertThrows(ApiException.class,
+                () -> directController.delete(MEMBER_ID, () -> "member"));
+        assertThat(selfDeleteZh.code()).isEqualTo("SELF_DELETE_FORBIDDEN");
+        assertThat(selfDeleteZh.getMessage()).isEqualTo("不能删除当前登录账户。");
+
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+        ApiException selfDeleteEn = assertThrows(ApiException.class,
+                () -> directController.delete(MEMBER_ID, () -> "member"));
+        assertThat(selfDeleteEn.code()).isEqualTo("SELF_DELETE_FORBIDDEN");
+        assertThat(selfDeleteEn.getMessage()).isEqualTo("You cannot delete the currently signed-in account.");
+
+        mvc.perform(delete("/api/v1/users/" + ADMIN2_ID)
+                        .with(user("admin").roles("ADMIN"))
+                        .with(csrf())
+                        .header("X-Humite-Locale", "en"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("OWNER_REQUIRED"));
+
+        mvc.perform(delete("/api/v1/users/" + MEMBER_ID)
+                        .with(user("owner").roles("OWNER"))
+                        .with(csrf())
+                        .header("X-Humite-Locale", "en"))
+                .andExpect(status().isNoContent());
+        verify(users).deleteUser(MEMBER_ID, OWNER_ID, "member");
     }
 
     @Test
@@ -311,7 +367,7 @@ class UserManagementI18nTest {
         assertThat(roleOwnerZh.code()).isEqualTo("OWNER_REQUIRED");
         assertThat(roleOwnerZh.getMessage()).isEqualTo("只有站点所有者可以调整用户角色。");
 
-        // Endpoint @PreAuthorize OWNER enforcement still returns localized 403
+        // RolePermissionFilter rejects admin lacking roles.manage with localized 403
         mvc.perform(patch("/api/v1/users/" + MEMBER_ID + "/role")
                         .with(user("admin").roles("ADMIN"))
                         .with(csrf())
@@ -319,7 +375,8 @@ class UserManagementI18nTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expectedRole\":\"MEMBER\",\"role\":\"ADMIN\"}"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail").value("Your current account does not have permission to perform this action."));
+                .andExpect(jsonPath("$.code").value("PERMISSION_DENIED"))
+                .andExpect(jsonPath("$.detail").value("Your current role does not have permission for this feature."));
 
         // OWNER_ROLE_FIXED
         mvc.perform(patch("/api/v1/users/" + MEMBER_ID + "/role")
@@ -331,5 +388,15 @@ class UserManagementI18nTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("OWNER_ROLE_FIXED"))
                 .andExpect(jsonPath("$.detail").value("The site owner role cannot be changed through this entry point."));
+
+        // GUEST role cannot be assigned to user accounts
+        mvc.perform(post("/api/v1/users")
+                        .with(user("owner").roles("OWNER"))
+                        .with(csrf())
+                        .header("X-Humite-Locale", "en")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"guestuser\",\"displayName\":\"Guest User\",\"role\":\"GUEST\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_USER_ROLE"));
     }
 }

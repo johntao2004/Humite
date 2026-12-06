@@ -53,7 +53,7 @@ it("formats a pasted or typed recovery code into 8-8-8-8 groups, submits on Ente
   fireEvent.change(input, { target: { value: "0123456789ab" } });
   expect(onInput).toHaveBeenLastCalledWith("0123456789AB");
   expect(input).toHaveValue("01234567-89AB");
-  expect(screen.getByText("12 / 32")).toBeInTheDocument();
+  expect(screen.queryByText(/\/\s*32/)).not.toBeInTheDocument();
 
   input.setSelectionRange(9, 9);
   fireEvent.keyDown(input, { key: "Backspace" });
@@ -63,7 +63,7 @@ it("formats a pasted or typed recovery code into 8-8-8-8 groups, submits on Ente
   fireEvent.paste(input, { clipboardData: { getData: () => "01234567-89abcdef-01234567-89abcdef" } });
   await waitFor(() => expect(onInput).toHaveBeenLastCalledWith("0123456789ABCDEF0123456789ABCDEF"));
   expect(input).toHaveValue("01234567-89ABCDEF-01234567-89ABCDEF");
-  expect(screen.getByText("32 / 32")).toBeInTheDocument();
+  expect(screen.queryByText(/\/\s*32/)).not.toBeInTheDocument();
 
   fireEvent.keyDown(input, { key: "Enter" });
   expect(onSubmit).toHaveBeenCalledOnce();

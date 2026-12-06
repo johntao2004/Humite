@@ -52,7 +52,7 @@ export function SiteThemeMenu({ sx = triggerSx }: { sx?: SxProps }) {
   }}>
     <IconButton type="button" aria-label={t("nav.theme.ariaLabel")} aria-haspopup="menu" aria-expanded={open}
       title={isAuto ? t("nav.theme.followSystemTitle", { label: currentLabel }) : currentLabel} sx={sx}>
-      <CurrentIcon sx={{ fontSize: 20 }} />
+      <CurrentIcon sx={{ fontSize: tokens.layout.iconSize }} />
     </IconButton>
   </Dropdown>;
 }

@@ -3,6 +3,7 @@
 import AntCheckbox from "antd/es/checkbox";
 import AntInput from "antd/es/input";
 import AntRadio from "antd/es/radio";
+import AntRate from "antd/es/rate";
 import AntSelect from "antd/es/select";
 import AntSlider from "antd/es/slider";
 import AntSwitch from "antd/es/switch";
@@ -98,4 +99,15 @@ export function Switch({ checked, defaultChecked, onChange, sx, className, slotP
 
 export function Slider({ value, defaultValue, onChange, sx, className, ...props }: BoxProps & { value?: number | number[]; defaultValue?: number | number[]; onChange?: (event: any, value: number | number[]) => void }) {
   return <AntSlider {...(props as any)} value={value as any} defaultValue={defaultValue as any} onChange={(nextValue) => onChange?.(undefined, nextValue as number | number[])} className={mergeClassNames("bk-slider", sxClassName(sx, useTheme()), className)} />;
+}
+
+export function Rate({ value, defaultValue, onChange, disabled, allowClear = true, count = 5, sx, className, ...props }: BoxProps & {
+  value?: number;
+  defaultValue?: number;
+  onChange?: (value: number) => void;
+  disabled?: boolean;
+  allowClear?: boolean;
+  count?: number;
+}) {
+  return <AntRate {...(props as any)} value={value} defaultValue={defaultValue} onChange={onChange} disabled={disabled} allowClear={allowClear} count={count} className={mergeClassNames("bk-rate", sxClassName(sx, useTheme()), className)} />;
 }

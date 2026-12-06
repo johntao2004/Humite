@@ -23,9 +23,10 @@ public class PasswordPolicyService {
     private final UserRepository users;
     private final AuditService audit;
     private final HumiteMessages messages;
+    private final RolePermissionService permissions;
 
     public PasswordPolicyService(DSLContext db, UserRepository users, AuditService audit) {
-        this(db, users, audit, (HumiteMessages) null);
+        this(db, users, audit, (HumiteMessages) null, null);
     }
 
     @Autowired
@@ -33,15 +34,23 @@ public class PasswordPolicyService {
             DSLContext db,
             UserRepository users,
             AuditService audit,
-            ObjectProvider<HumiteMessages> messagesProvider) {
-        this(db, users, audit, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+            ObjectProvider<HumiteMessages> messagesProvider,
+            ObjectProvider<RolePermissionService> permissionsProvider) {
+        this(db, users, audit,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable(),
+                permissionsProvider == null ? null : permissionsProvider.getIfAvailable());
     }
 
     PasswordPolicyService(DSLContext db, UserRepository users, AuditService audit, HumiteMessages messages) {
+        this(db, users, audit, messages, null);
+    }
+
+    PasswordPolicyService(DSLContext db, UserRepository users, AuditService audit, HumiteMessages messages, RolePermissionService permissions) {
         this.db = db;
         this.users = users;
         this.audit = audit;
         this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
+        this.permissions = permissions;
     }
 
     public record Policy(@Min(8) @Max(MAX_PASSWORD_LENGTH) int minLength, @NotNull Boolean requireUppercase,
@@ -54,7 +63,10 @@ public class PasswordPolicyService {
     @Transactional
     public Policy save(String username, Policy policy) {
         var actor=users.findByUsername(username).orElseThrow();
-        if (actor.role() != UserRole.OWNER) {
+        boolean allowed = permissions != null
+                ? permissions.snapshot(() -> username).grants().contains("settings.security.edit")
+                : actor.role() == UserRole.OWNER;
+        if (!allowed) {
             throw ApiException.localizedForbidden("OWNER_REQUIRED", "error.password_policy.owner_required");
         }
         db.execute("update password_policy set min_length=?,require_uppercase=?,require_lowercase=?,require_digit=?,require_special=? where id=1",

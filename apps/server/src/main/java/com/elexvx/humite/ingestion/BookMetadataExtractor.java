@@ -1,6 +1,7 @@
 package com.elexvx.humite.ingestion;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.catalog.BookIdentifier;
 import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.filemanagement.FileInspector;
 import java.awt.Color;
@@ -38,11 +39,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 @Component
 // 从 EPUB/PDF 提取本地书目信息和封面缓存；缺失字段用明确回退值，不是在线确认结果。
 // Extracts local EPUB/PDF metadata and cover cache; missing fields use explicit fallbacks rather than verified online results.
 public class BookMetadataExtractor {
+    private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_XML_BYTES = 5 * 1024 * 1024;
     private static final int MAX_COVER_BYTES = 25 * 1024 * 1024;
     private final com.elexvx.humite.filemanagement.infrastructure.BookBibliographyReader bibliography = new com.elexvx.humite.filemanagement.infrastructure.BookBibliographyReader();
@@ -75,8 +79,9 @@ public class BookMetadataExtractor {
         String generated = generateCover(root, cacheKey, extracted.title(), extracted.author());
         return new ExtractedBook(extracted.title(), extracted.subtitle(), extracted.authors(), extracted.translators(),
                 extracted.description(), extracted.language(), extracted.publisher(), extracted.publishedDate(),
-                extracted.isbn(), extracted.series(), extracted.seriesIndex(), extracted.tags(), generated,
-                extracted.pageCount(), extracted.wordCount(), extracted.subjectCodes(), extracted.authorBiography(), extracted.tableOfContents());
+                extracted.isbn(), extracted.identifiers(), extracted.rating(), extracted.series(),
+                extracted.seriesIndex(), extracted.tags(), generated, extracted.pageCount(), extracted.wordCount(),
+                extracted.subjectCodes(), extracted.authorBiography(), extracted.tableOfContents());
     }
 
     private ExtractedBook epub(Path file, Path root, String cacheKey, String fallbackTitle) throws IOException {
@@ -97,13 +102,16 @@ public class BookMetadataExtractor {
             String publisher = text(metadata, "publisher");
             String published = text(metadata, "date");
             String isbn = isbn(metadata);
+            List<BookIdentifier> identifiers = epubIdentifiers(metadata, isbn);
+            Integer rating = ratingValue(metaContent(metadata, "calibre:rating"));
             List<String> subjectCodes = bibliography.themaSubjects(metadata);
             List<String> tags = texts(metadata, "subject").stream().filter(value -> !subjectCodes.contains(value)).toList();
             String series = firstNonBlank(metaContent(metadata, "calibre:series"), collection(metadata));
             BigDecimal seriesIndex = decimal(firstNonBlank(metaContent(metadata, "calibre:series_index"), refinedMeta(metadata, "group-position")));
             String cover = extractEpubCover(zip, document, opfPath, root, cacheKey);
             return new ExtractedBook(title, subtitle, contributors.authors(), contributors.translators(), description,
-                    language, publisher, published, isbn, series, seriesIndex, tags, cover, null, countEpubWords(zip), subjectCodes,
+                    language, publisher, published, isbn, identifiers, rating, series, seriesIndex, tags, cover, null,
+                    countEpubWords(zip), subjectCodes,
                     firstNonBlank(metaContent(metadata, "humite:authorBiography"), metaContent(metadata, "silvae:authorBiography")),
                     firstNonBlank(firstNonBlank(metaContent(metadata, "humite:tableOfContents"), metaContent(metadata, "silvae:tableOfContents")), bibliography.epubContents(zip, document, opfPath)));
         } catch (ZipException exception) {
@@ -162,8 +170,16 @@ public class BookMetadataExtractor {
                     cover = relative(root, target);
                 }
             }
+            List<BookIdentifier> identifiers = parsePdfIdentifiers(info.getCustomMetadataValue("HumiteIdentifiers"), isbn);
+            if (isbn == null || isbn.isBlank()) {
+                isbn = BookIdentifier.extractIsbn(identifiers);
+            }
+            Integer rating = ratingValue(info.getCustomMetadataValue("HumiteRating"));
+            String series = firstNonBlank(info.getCustomMetadataValue("HumiteSeries"));
+            BigDecimal seriesIndex = decimal(info.getCustomMetadataValue("HumiteSeriesIndex"));
             return new ExtractedBook(firstNonBlank(title, meaningfulTitle(fallbackTitle)), null, authors, List.of(), description,
-                    language, publisher, published, isbn, null, null, tags, cover, document.getNumberOfPages(), null,
+                    language, publisher, published, isbn, identifiers, rating, series, seriesIndex, tags, cover,
+                    document.getNumberOfPages(), null,
                     com.elexvx.humite.catalog.ThemaSubjects.extract(splitTags(info.getCustomMetadataValue("Thema"))),
                     firstNonBlank(info.getCustomMetadataValue("HumiteAuthorBiography"), info.getCustomMetadataValue("SilvaeAuthorBiography")),
                     firstNonBlank(firstNonBlank(info.getCustomMetadataValue("HumiteTableOfContents"), info.getCustomMetadataValue("SilvaeTableOfContents")), bibliography.pdfContents(document)));
@@ -509,6 +525,50 @@ public class BookMetadataExtractor {
     private BigDecimal decimal(String value) {
         try { return value == null || value.isBlank() ? null : new BigDecimal(value.strip()); }
         catch (NumberFormatException ignored) { return null; }
+    }
+
+    private Integer ratingValue(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            int parsed = Integer.parseInt(value.strip());
+            return parsed >= 1 && parsed <= 5 ? parsed : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private List<BookIdentifier> epubIdentifiers(Element metadata, String fallbackIsbn) {
+        if (metadata == null) return BookIdentifier.deriveFromIsbn(fallbackIsbn);
+        List<BookIdentifier> result = new ArrayList<>();
+        var nodes = metadata.getElementsByTagNameNS("*", "identifier");
+        for (int index = 0; index < nodes.getLength(); index++) {
+            Element element = (Element) nodes.item(index);
+            String raw = element.getTextContent() == null ? "" : element.getTextContent().strip();
+            if (raw.isBlank()) continue;
+            String scheme = element.getAttributeNS("http://www.idpf.org/2007/opf", "scheme").strip();
+            String compact = raw.replaceAll("(?i)^urn:isbn:", "").replaceAll("[-\\s]", "");
+            if ("isbn".equalsIgnoreCase(scheme) || (scheme.isBlank() && compact.matches("(?:[0-9]{9}[0-9Xx]|[0-9]{13})"))) {
+                result.add(new BookIdentifier("ISBN", compact));
+            } else if (!scheme.isBlank()) {
+                result.add(new BookIdentifier(scheme, raw));
+            } else if (raw.toLowerCase(Locale.ROOT).startsWith("urn:doi:") || raw.toLowerCase(Locale.ROOT).startsWith("doi:")) {
+                result.add(new BookIdentifier("DOI", raw.replaceFirst("(?i)^(?:urn:)?doi:", "").strip()));
+            }
+        }
+        List<BookIdentifier> cleaned = BookIdentifier.cleanLenient(result);
+        return cleaned.isEmpty() ? BookIdentifier.deriveFromIsbn(fallbackIsbn) : cleaned;
+    }
+
+    private List<BookIdentifier> parsePdfIdentifiers(String raw, String fallbackIsbn) {
+        if (raw != null && !raw.isBlank()) {
+            try {
+                List<BookIdentifier> parsed = BookIdentifier.cleanLenient(JSON.readValue(raw, new TypeReference<>() {}));
+                if (!parsed.isEmpty()) return parsed;
+            } catch (Exception ignored) {
+                // Fall back to legacy ISBN extraction when HumiteIdentifiers is malformed.
+            }
+        }
+        return BookIdentifier.deriveFromIsbn(fallbackIsbn);
     }
 
     private record CreatorGroups(List<String> authors, List<String> translators) {}

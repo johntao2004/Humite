@@ -3,7 +3,7 @@
 import { useMemo, type ChangeEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type PasswordPolicy } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { usePermissions } from "../auth/permissions";
 import { MAX_PASSWORD_LENGTH, usePasswordPolicy } from "../auth/password-policy";
 import { AutoSaveError, useAutoSaveForm } from "../hooks/useAutoSaveForm";
 import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
@@ -48,9 +48,9 @@ export function PasswordPolicySettings() {
 
 function PolicyForm({ initial }: { initial: PasswordPolicy }) {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { can } = usePermissions();
   const client = useQueryClient();
-  const canEdit = user?.role === "OWNER";
+  const canEdit = can("settings.security.edit");
   const initialDraft = useMemo<PasswordPolicyDraft>(
     () => ({ policy: initial, minLengthText: String(initial.minLength) }),
     [initial],
@@ -79,7 +79,6 @@ function PolicyForm({ initial }: { initial: PasswordPolicy }) {
   return (
     <Stack className="bk-settings-card" spacing={2}>
       <SectionHeader title={t("settings.security.password.title")} action={statusNode} />
-      <Typography color="text.secondary">{t("settings.security.password.description")}</Typography>
       <TextField
         label={t("settings.security.password.minLengthLabel")}
         type="number"

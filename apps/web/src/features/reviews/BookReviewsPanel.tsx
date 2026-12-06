@@ -32,7 +32,7 @@ export function BookReviewsPanel({ bookId, bookTitle }: { bookId: string; bookTi
   const posts = query.data?.items ?? [];
 
   if (!user || !can("notes.view")) return null;
-  return <Box component="section" aria-labelledby={headingId} sx={{ mt: `${tokens.spacing[10]}px`, pt: `${tokens.spacing[6]}px`, borderTop: 1, borderColor: "divider" }}>
+  return <Box component="section" aria-labelledby={headingId} sx={{ mt: 0, pt: `${tokens.spacing[5]}px`, borderTop: 1, borderColor: "divider", minWidth: 0 }}>
     <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: `${tokens.spacing[3]}px`, mb: `${tokens.spacing[5]}px` }}>
       <Typography id={headingId} variant="h4" component="h2">{t("notes.reviews.heading")}</Typography>
       {can("notes.edit") && <Button variant="outlined" onClick={() => open()}>{t("notes.reviews.writeButton")}</Button>}

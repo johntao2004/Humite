@@ -94,6 +94,7 @@ it("auto-saves complexity switches immediately and validates minLength without a
 
   const lengthField = await screen.findByLabelText("密码最小长度");
   expect(lengthField.closest(".bk-settings-card")).not.toBeNull();
+  expect(screen.queryByText(/对新设置的密码生效/)).toBeNull();
   expect(screen.queryByRole("button", { name: /保存/ })).not.toBeInTheDocument();
 
   fireEvent.change(lengthField, { target: { value: "4" } });

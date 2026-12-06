@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { TestProviders } from "../test/TestProviders";
 import { PermissionBoundary, defaultGrants, permissionCatalog, permissionGroupKey, rolePermissionApi, routePermission, usePermissions } from "./permissions";
@@ -12,14 +12,25 @@ beforeEach(() => sessionStorage.clear());
 it("keeps owner authority fixed and member NAS/administration ceilings explicit", () => {
   expect(defaultGrants("OWNER")).toHaveLength(permissionCatalog.length);
   expect(defaultGrants("MEMBER")).toContain("reader.annotate");
+  expect(defaultGrants("MEMBER")).toContain("library.upload");
   expect(defaultGrants("MEMBER")).not.toContain("library.files");
   expect(defaultGrants("ADMIN")).not.toContain("roles.manage");
   expect(defaultGrants("ADMIN")).not.toContain("settings.recycle.purge");
   expect(defaultGrants("ADMIN")).toContain("settings.updates.view");
   expect(defaultGrants("ADMIN")).toContain("settings.updates.manage");
+  expect(defaultGrants("GUEST")).toEqual([
+    "library.view",
+    "library.query",
+    "reader.read",
+    "virtual.view",
+    "booklists.view",
+    "library.details.view",
+    "library.search.view",
+    "booklists.details.view",
+  ]);
   expect(defaultGrants("MEMBER")).not.toContain("settings.updates.view");
   expect(defaultGrants("MEMBER")).not.toContain("settings.updates.manage");
-  expect(routePermission("/library/books/book-1/edit")).toBe("library.view");
+  expect(routePermission("/library/books/book-1/edit")).toBe("library.edit");
   expect(routePermission("/library/uploads/upload-1")).toBe("library.view");
   expect(routePermission("/settings", "#users/roles")).toBe("roles.manage");
   expect(routePermission("/settings", "#system/updates")).toBe("settings.updates.view");
@@ -143,25 +154,72 @@ it("allows a page while separately denying its write action", () => {
   render(<TestProviders initialPath="/knowledge-graph"><PermissionBoundary><Probe /></PermissionBoundary></TestProviders>);
   expect(screen.getByText("true")).toBeInTheDocument(); expect(screen.queryByRole("button", { name: "分析书籍" })).not.toBeInTheDocument();
 });
-it("shows role ceilings and recursively updates dependent page/action grants in the editor", async () => {
+it("gates /library and /articles dynamically for guests, showing 401 AUTHENTICATION_REQUIRED when unchecked", () => {
+  sessionStorage.setItem("humite-demo-role-permissions", JSON.stringify({
+    revision: 1,
+    grants: {
+      OWNER: defaultGrants("OWNER"),
+      ADMIN: defaultGrants("ADMIN"),
+      MEMBER: defaultGrants("MEMBER"),
+      GUEST: ["library.view", "library.query", "articles.view", "articles.read"],
+    },
+  }));
+  const guestView = render(
+    <TestProviders initialPath="/articles"><AppShell><p>公开文章</p></AppShell></TestProviders>,
+  );
+  expect(screen.getByText("公开文章")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "文章" })).toBeInTheDocument();
+  guestView.unmount();
+
+  sessionStorage.setItem("humite-demo-role-permissions", JSON.stringify({
+    revision: 2,
+    grants: {
+      OWNER: defaultGrants("OWNER"),
+      ADMIN: defaultGrants("ADMIN"),
+      MEMBER: defaultGrants("MEMBER"),
+      GUEST: [],
+    },
+  }));
+  const mounted = vi.fn();
+  function BlockedGuestPage() { mounted(); return <p>受限首页</p>; }
+  render(<TestProviders initialPath="/library"><AppShell><BlockedGuestPage /></AppShell></TestProviders>);
+  expect(mounted).not.toHaveBeenCalled();
+  expect(screen.getByRole("heading", { level: 1, name: "401" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "登录" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "发现" })).not.toBeInTheDocument();
+});
+
+it("allows unrestricted role toggling and recursively updates dependent page/action grants in the tree editor", async () => {
   login("OWNER"); render(<TestProviders><RolePermissionsPage /></TestProviders>);
-  const library = await screen.findByRole("checkbox", { name: "管理员 · 页面访问" });
-  expect(screen.queryByRole("checkbox", { name: "站点所有者 · 页面访问" })).not.toBeInTheDocument();
+  const libraryRow = (await screen.findByText("全部藏书", { exact: true })).closest("tr")!;
+  const library = within(libraryRow).getByRole("checkbox", { name: "管理员 · 全部藏书" });
+  expect(within(libraryRow).queryByRole("checkbox", { name: "站点所有者 · 全部藏书" })).not.toBeInTheDocument();
   expect(screen.queryByText(/先选择页面，再配置访问与操作权限/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/开启操作会同时开启必需的页面访问/)).not.toBeInTheDocument();
-  expect(screen.getByRole("checkbox", { name: "成员 · 更新" })).toBeDisabled();
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+
+  const expandLibrary = libraryRow.querySelector<HTMLButtonElement>("button.ant-table-row-expand-icon")!;
+  fireEvent.click(expandLibrary);
+  const updateRow = screen.getByText("更新", { exact: true }).closest("tr")!;
+  const memberUpdate = within(updateRow).getByRole("checkbox", { name: "成员 · 全部藏书 · 更新" });
+  expect(memberUpdate).toBeEnabled();
+  const uploadRow = screen.getByText("上传", { exact: true }).closest("tr")!;
+  const memberUpload = within(uploadRow).getByRole("checkbox", { name: "成员 · 全部藏书 · 上传" });
+  expect(memberUpload).toBeEnabled();
+  expect(memberUpload).toBeChecked();
+  fireEvent.click(memberUpload);
+  expect(memberUpload).not.toBeChecked();
+
+  const graphRow = screen.getByText("知识图谱", { exact: true }).closest("tr")!;
+  fireEvent.click(graphRow.querySelector<HTMLButtonElement>("button.ant-table-row-expand-icon")!);
   fireEvent.click(library);
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择权限页面" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "选择权限页面" }), { target: { value: "知识图谱" } });
-  fireEvent.click(await screen.findByText("知识图谱", { exact: true }));
-  expect(screen.getByRole("checkbox", { name: "管理员 · 页面访问" })).not.toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "管理员 · 生成知识图谱" })).not.toBeChecked();
-  fireEvent.click(screen.getByRole("checkbox", { name: "管理员 · 生成知识图谱" }));
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择权限页面" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "选择权限页面" }), { target: { value: "全部藏书" } });
-  fireEvent.click(await screen.findByText("全部藏书", { exact: true }));
-  expect(screen.getByRole("checkbox", { name: "管理员 · 页面访问" })).toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "管理员 · 上传" })).not.toBeChecked();
+  expect(within(graphRow).getByRole("checkbox", { name: "管理员 · 知识图谱" })).not.toBeChecked();
+  const generateRow = screen.getByText("生成知识图谱", { exact: true }).closest("tr")!;
+  const generateCheckbox = within(generateRow).getByRole("checkbox", { name: "管理员 · 知识图谱 · 生成知识图谱" });
+  expect(generateCheckbox).not.toBeChecked();
+  fireEvent.click(generateCheckbox);
+  expect(within(libraryRow).getByRole("checkbox", { name: "管理员 · 全部藏书" })).toBeChecked();
+  expect(within(uploadRow).getByRole("checkbox", { name: "管理员 · 全部藏书 · 上传" })).not.toBeChecked();
+
   // Draft edits never save until the explicit confirmation action.
   expect((await rolePermissionApi.policy()).revision).toBe(0);
   const resetButton = screen.getByRole("button", { name: "恢复默认设置" });
@@ -172,33 +230,19 @@ it("shows role ceilings and recursively updates dependent page/action grants in 
   await waitFor(() => expect(screen.getByRole("button", { name: "保存权限" })).toBeDisabled());
 });
 
-it("uses distinct route leaves in one permission group and keeps draft actions while switching pages", async () => {
-  login("OWNER"); render(<TestProviders><RolePermissionsPage /></TestProviders>);
-  const select = await screen.findByRole("combobox", { name: "选择权限页面" });
-  expect(await screen.findByRole("checkbox", { name: "管理员 · 页面访问" })).toBeChecked();
-  fireEvent.click(screen.getByRole("checkbox", { name: "管理员 · 上传" }));
-  fireEvent.mouseDown(select);
-  fireEvent.click(await screen.findByText("书库概览", { exact: true }));
-  expect(screen.getByRole("checkbox", { name: "管理员 · 页面访问" })).toBeChecked();
-  expect(screen.queryByRole("checkbox", { name: "管理员 · 上传" })).not.toBeInTheDocument();
-  fireEvent.mouseDown(select);
-  fireEvent.click(await screen.findByText("全部藏书", { exact: true }));
-  expect(screen.getByRole("checkbox", { name: "管理员 · 上传" })).not.toBeChecked();
-  expect(rolePermissionPages.find(page => page.route === "/library")?.value).not.toBe(rolePermissionPages.find(page => page.route === "/library/overview")?.value);
-  expect((await rolePermissionApi.policy()).revision).toBe(0);
-});
-
-it("keeps every catalog group reachable once without mixing unrelated page rows", async () => {
+it("keeps every catalog group reachable once with enabled checkboxes across ADMIN, MEMBER, and GUEST", async () => {
   expect(new Set(rolePermissionPages.map(page => page.value)).size).toBe(rolePermissionPages.length);
   expect([...new Set(permissionCatalog.map(permission => permission.group))].every(group => rolePermissionPages.some(page => page.permissionGroup === group))).toBe(true);
   login("OWNER"); render(<TestProviders><RolePermissionsPage /></TestProviders>);
-  await screen.findByRole("checkbox", { name: "管理员 · 页面访问" });
-  expect(screen.queryByRole("checkbox", { name: "管理员 · 创建成员账户" })).not.toBeInTheDocument();
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择权限页面" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "选择权限页面" }), { target: { value: "角色权限" } });
-  fireEvent.click(await screen.findByText("角色权限", { exact: true }));
-  expect(screen.getByRole("checkbox", { name: "管理员 · 管理角色权限" })).toBeDisabled();
-  expect(screen.getByRole("checkbox", { name: "成员 · 管理角色权限" })).toBeDisabled();
+  await screen.findByText("全部藏书", { exact: true });
+  const usersGroupRow = screen.getByText("用户权限", { exact: true }).closest("tr")!;
+  fireEvent.click(usersGroupRow.querySelector<HTMLButtonElement>("button.ant-table-row-expand-icon")!);
+  const rolesRow = screen.getByText("角色权限", { exact: true }).closest("tr")!;
+  expect(screen.queryByText("创建成员账户", { exact: true })).not.toBeInTheDocument();
+  expect(within(rolesRow).getByRole("checkbox", { name: "管理员 · 角色权限" })).toBeEnabled();
+  expect(within(rolesRow).getByRole("checkbox", { name: "成员 · 角色权限" })).toBeEnabled();
+  expect(within(rolesRow).getByRole("checkbox", { name: "访客 · 角色权限" })).toBeEnabled();
+  expect(rolePermissionPages.find(page => page.route === "/library")?.value).not.toBe(rolePermissionPages.find(page => page.route === "/library/overview")?.value);
 });
 
 it("mirrors AppShell route hierarchy and keeps repeated permission groups on unique route leaves", () => {

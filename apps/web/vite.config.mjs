@@ -24,9 +24,19 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router(?:-dom)?)[\\/]/,
             },
             {
+              name: "vendor-antd-icons",
+              priority: 35,
+              test: /[\\/]node_modules[\\/]@ant-design[\\/](icons|icons-svg)[\\/]/,
+            },
+            {
+              name: "vendor-rc",
+              priority: 32,
+              test: /[\\/]node_modules[\\/](@rc-component|rc-[^\\/]+)[\\/]/,
+            },
+            {
               name: "vendor-antd",
               priority: 30,
-              test: /[\\/]node_modules[\\/](antd|@ant-design[\\/](icons|icons-svg|cssinjs(?:-utils)?|colors|fast-color)|@rc-component|rc-[^\\/]+)[\\/]/,
+              test: /[\\/]node_modules[\\/](antd|@ant-design[\\/](cssinjs(?:-utils)?|colors|fast-color))[\\/]/,
             },
             {
               name: "vendor-query",

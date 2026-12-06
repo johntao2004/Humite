@@ -149,8 +149,9 @@ public class MetadataTermService {
         String series = fields.contains("series") ? resolveCanonicalSeries(patch.series()) : patch.series();
         List<String> tags = fields.contains("tags") ? resolveCanonicalTags(patch.tags()) : patch.tags();
         return new BookMetadataRepository.MetadataPatch(patch.title(), patch.subtitle(), patch.authors(), patch.translators(),
-                patch.language(), patch.publisher(), patch.publishedDate(), patch.isbn(), patch.description(), series,
-                patch.seriesIndex(), tags, patch.subjectCodes(), patch.manualFields(), patch.authorBiography(), patch.tableOfContents());
+                patch.language(), patch.publisher(), patch.publishedDate(), patch.isbn(), patch.identifiers(), patch.rating(),
+                patch.description(), series, patch.seriesIndex(), tags, patch.subjectCodes(), patch.manualFields(),
+                patch.authorBiography(), patch.tableOfContents());
     }
 
     private String resolveCanonicalSeries(String raw) {

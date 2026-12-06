@@ -20,7 +20,7 @@ public class SiteSettingsController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.current());
     }
     @PutMapping("/api/v1/site-settings")
-    @PreAuthorize("hasRole('OWNER')")
+    @PreAuthorize("isAuthenticated()")
     public SiteSettingsService.Settings save(Principal principal,@Valid @RequestBody SiteSettingsService.Settings settings) {
         return service.save(principal.getName(),settings);
     }

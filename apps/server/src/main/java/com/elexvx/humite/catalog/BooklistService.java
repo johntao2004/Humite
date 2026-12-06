@@ -1,5 +1,6 @@
 package com.elexvx.humite.catalog;
 
+import com.elexvx.humite.auth.RolePermissionService;
 import com.elexvx.humite.common.ApiException;
 import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.users.HumiteUser;
@@ -20,34 +21,50 @@ public class BooklistService {
     private final BookRepository books;
     private final UserRepository users;
     private final HumiteMessages messages;
+    private final RolePermissionService permissions;
 
     public BooklistService(BooklistRepository booklists, BookRepository books, UserRepository users) {
-        this(booklists, books, users, (HumiteMessages) null);
+        this(booklists, books, users, (HumiteMessages) null, null);
     }
 
     @Autowired
     public BooklistService(BooklistRepository booklists, BookRepository books, UserRepository users,
-                           ObjectProvider<HumiteMessages> messagesProvider) {
-        this(booklists, books, users, messagesProvider == null ? null : messagesProvider.getIfAvailable());
+                           ObjectProvider<HumiteMessages> messagesProvider,
+                           ObjectProvider<RolePermissionService> permissionsProvider) {
+        this(booklists, books, users,
+                messagesProvider == null ? null : messagesProvider.getIfAvailable(),
+                permissionsProvider == null ? null : permissionsProvider.getIfAvailable());
     }
 
     BooklistService(BooklistRepository booklists, BookRepository books, UserRepository users, HumiteMessages messages) {
+        this(booklists, books, users, messages, null);
+    }
+
+    BooklistService(BooklistRepository booklists, BookRepository books, UserRepository users,
+                    HumiteMessages messages, RolePermissionService permissions) {
         this.booklists = booklists;
         this.books = books;
         this.users = users;
         this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
+        this.permissions = permissions;
+    }
+
+    private boolean canManageOfficial(Principal principal, HumiteUser actor) {
+        if (actor == null) return false;
+        return actor.canManageFiles()
+                || (permissions != null && permissions.snapshot(principal).grants().contains("library.edit"));
     }
 
     public BooklistRepository.BooklistList list(String query, Principal principal) {
         HumiteUser actor = optionalActor(principal);
         return booklists.listVisible(query, actor == null ? null : actor.id(), actor != null,
-                actor != null && actor.canManageFiles());
+                canManageOfficial(principal, actor));
     }
 
     public BooklistRepository.BooklistDetail get(UUID id, Principal principal) {
         HumiteUser actor = optionalActor(principal);
         BooklistRepository.RawBooklist raw = visible(id, actor);
-        return booklists.detail(raw, actor == null ? null : actor.id(), actor != null && actor.canManageFiles(), actor == null);
+        return booklists.detail(raw, actor == null ? null : actor.id(), canManageOfficial(principal, actor), actor == null);
     }
 
     public BrowseBookPage books(UUID id, String query, BookFormat format, String cursor, int limit, Principal principal) {
@@ -60,12 +77,13 @@ public class BooklistService {
     public BooklistRepository.BooklistDetail create(BooklistKind kind, BooklistVisibility visibility,
                                                     String title, String description, Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        if (kind == BooklistKind.OFFICIAL && !actor.canManageFiles()) {
+        boolean manageOfficial = canManageOfficial(principal, actor);
+        if (kind == BooklistKind.OFFICIAL && !manageOfficial) {
             throw ApiException.localizedForbidden("OFFICIAL_BOOKLIST_FORBIDDEN", "error.booklist.official_forbidden");
         }
         BooklistRepository.RawBooklist raw = booklists.create(actor.id(), kind, visibility,
                 cleanTitle(title), cleanDescription(description));
-        return booklists.detail(raw, actor.id(), actor.canManageFiles(), false);
+        return booklists.detail(raw, actor.id(), manageOfficial, false);
     }
 
     @Transactional
@@ -73,24 +91,24 @@ public class BooklistService {
                                                     BooklistVisibility visibility, long revision,
                                                     Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        BooklistRepository.RawBooklist current = editable(id, actor);
+        BooklistRepository.RawBooklist current = editable(id, actor, principal);
         if (visibility == BooklistVisibility.PUBLIC) ensurePublic(booklists.nonPublicBookTitles(id));
         BooklistRepository.RawBooklist updated = booklists.update(current.id(), cleanTitle(title),
                 cleanDescription(description), visibility, revision);
-        return booklists.detail(updated, actor.id(), actor.canManageFiles(), false);
+        return booklists.detail(updated, actor.id(), canManageOfficial(principal, actor), false);
     }
 
     @Transactional
     public void delete(UUID id, long revision, Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        editable(id, actor);
+        editable(id, actor, principal);
         booklists.delete(id, revision);
     }
 
     @Transactional
     public BooklistRepository.BooklistDetail addBooks(UUID id, List<UUID> bookIds, long revision, Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        BooklistRepository.RawBooklist current = editable(id, actor);
+        BooklistRepository.RawBooklist current = editable(id, actor, principal);
         List<UUID> distinct = bookIds.stream().distinct().toList();
         if (distinct.size() != bookIds.size()) {
             throw ApiException.localizedConflict("DUPLICATE_BOOKLIST_BOOK", "error.booklist.duplicate_book");
@@ -102,23 +120,23 @@ public class BooklistService {
             ensurePublic(booklists.nonPublicBookTitles(distinct));
         }
         BooklistRepository.RawBooklist updated = booklists.addBooks(id, distinct, revision);
-        return booklists.detail(updated, actor.id(), actor.canManageFiles(), false);
+        return booklists.detail(updated, actor.id(), canManageOfficial(principal, actor), false);
     }
 
     @Transactional
     public BooklistRepository.BooklistDetail removeBook(UUID id, UUID bookId, long revision, Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        editable(id, actor);
+        editable(id, actor, principal);
         BooklistRepository.RawBooklist updated = booklists.removeBook(id, bookId, revision);
-        return booklists.detail(updated, actor.id(), actor.canManageFiles(), false);
+        return booklists.detail(updated, actor.id(), canManageOfficial(principal, actor), false);
     }
 
     @Transactional
     public BooklistRepository.BooklistDetail reorder(UUID id, List<UUID> bookIds, long revision, Principal principal) {
         HumiteUser actor = requiredActor(principal);
-        editable(id, actor);
+        editable(id, actor, principal);
         BooklistRepository.RawBooklist updated = booklists.reorder(id, bookIds, revision);
-        return booklists.detail(updated, actor.id(), actor.canManageFiles(), false);
+        return booklists.detail(updated, actor.id(), canManageOfficial(principal, actor), false);
     }
 
     private BooklistRepository.RawBooklist visible(UUID id, HumiteUser actor) {
@@ -132,12 +150,12 @@ public class BooklistService {
         return raw;
     }
 
-    private BooklistRepository.RawBooklist editable(UUID id, HumiteUser actor) {
+    private BooklistRepository.RawBooklist editable(UUID id, HumiteUser actor, Principal principal) {
         BooklistRepository.RawBooklist raw = booklists.findRaw(id);
         boolean editable = raw.visibility() == BooklistVisibility.PRIVATE && !raw.ownerId().equals(actor.id())
                 ? false
                 : raw.kind() == BooklistKind.OFFICIAL
-                    ? actor.canManageFiles()
+                    ? canManageOfficial(principal, actor)
                     : raw.ownerId().equals(actor.id());
         if (!editable) throw ApiException.localizedForbidden("BOOKLIST_EDIT_FORBIDDEN", "error.booklist.edit_forbidden");
         return raw;

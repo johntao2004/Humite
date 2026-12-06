@@ -42,10 +42,26 @@ public class RolePermissionFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (!request.getRequestURI().startsWith("/api/v1/")
-                || authentication == null
+        if (!request.getRequestURI().startsWith("/api/v1/")) {
+            chain.doFilter(request, response);
+            return;
+        }
+        var required = ApiPermissionPolicy.required(
+                request.getMethod(),
+                request.getRequestURI(),
+                request.getQueryString());
+        if (authentication == null
                 || authentication instanceof AnonymousAuthenticationToken
                 || !authentication.isAuthenticated()) {
+            if (!required.isEmpty() && Collections.disjoint(required, permissions.snapshot(null).grants())) {
+                problemWriter.write(
+                        response,
+                        HttpStatus.UNAUTHORIZED,
+                        "AUTH_REQUIRED",
+                        "error.title.unauthorized",
+                        "error.security.auth_required");
+                return;
+            }
             chain.doFilter(request, response);
             return;
         }
@@ -72,10 +88,6 @@ public class RolePermissionFilter extends OncePerRequestFilter {
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(current);
         SecurityContextHolder.setContext(context);
-        var required = ApiPermissionPolicy.required(
-                request.getMethod(),
-                request.getRequestURI(),
-                request.getQueryString());
         if (!required.isEmpty() && Collections.disjoint(required, permissions.snapshot(current).grants())) {
             problemWriter.write(
                     response,

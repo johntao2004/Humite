@@ -91,7 +91,7 @@ public class ArticleController {
  @GetMapping("/{id}") public Object get(@PathVariable UUID id,Principal p){return service.get(id,p);}
  @PostMapping public Object create(@Valid @RequestBody ArticleService.Draft input,Principal p){return service.save(null,input,p);}
  @PutMapping("/{id}") public Object update(@PathVariable UUID id,@Valid @RequestBody ArticleService.Draft input,Principal p){return service.save(id,input,p);}
- @PostMapping("/prepare") @PreAuthorize("hasAnyRole('OWNER','ADMIN')") public Prepared prepare(@Valid @RequestBody Prepare input,Principal p){return new Prepared(service.prepare(input.html(),input.sourceUrl(),p));}
+ @PostMapping("/prepare") @PreAuthorize("isAuthenticated()") public Prepared prepare(@Valid @RequestBody Prepare input,Principal p){return new Prepared(service.prepare(input.html(),input.sourceUrl(),p));}
  @DeleteMapping("/{id}") public ResponseEntity<Void> delete(@PathVariable UUID id,Principal p){service.delete(id,p);return ResponseEntity.noContent().build();}
  @GetMapping("/{id}/reading") public Object reading(@PathVariable UUID id,Principal p){return service.reading(id,p);}
  @PutMapping("/{id}/reading") public ResponseEntity<Void> reading(@PathVariable UUID id,@Valid @RequestBody Reading input,Principal p){service.reading(id,input.state(),input.revision(),p);return ResponseEntity.noContent().build();}

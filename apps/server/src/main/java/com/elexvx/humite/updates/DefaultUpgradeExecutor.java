@@ -130,7 +130,7 @@ public class DefaultUpgradeExecutor implements UpgradeExecutor {
                 : hostnameSupplier;
         this.localCommandRunner = new LocalCommandUpgradeRunner(properties, this.messages, effectiveTimeout);
         this.dockerSocketRunner = new DockerSocketUpgradeRunner(
-                properties, this.messages, json, effectiveDockerClient, effectiveHostname);
+                properties, this.messages, json, effectiveDockerClient, effectiveHostname, this.stepPause);
     }
 
     @EventListener(ContextClosedEvent.class)

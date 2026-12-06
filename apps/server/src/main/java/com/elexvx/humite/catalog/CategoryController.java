@@ -39,7 +39,7 @@ public class CategoryController {
     }
 
     @PostMapping("/categories")
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     CategoryRepository.CategoryDetail create(@Valid @RequestBody CategoryRequest input, Principal principal) {
         return categories.create(input.name(), input.description(), principal);
     }
@@ -50,21 +50,21 @@ public class CategoryController {
     }
 
     @PatchMapping("/categories/{id}")
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     CategoryRepository.CategoryDetail update(@PathVariable UUID id, @Valid @RequestBody CategoryRequest input,
                                              Principal principal) {
         return categories.update(id, input.name(), input.description(), principal);
     }
 
     @DeleteMapping("/categories/{id}")
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     ResponseEntity<Void> delete(@PathVariable UUID id, Principal principal) {
         categories.delete(id, principal);
         return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/categories/order")
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     CategoryRepository.CategoryList reorder(@Valid @RequestBody CategoryOrderRequest input, Principal principal) {
         return categories.reorder(input.categoryIds(), principal);
     }
@@ -86,7 +86,7 @@ public class CategoryController {
     }
 
     @PutMapping("/books/{bookId}/categories")
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     CategoryRepository.CategoryList replaceBookCategories(@PathVariable UUID bookId,
                                                           @Valid @RequestBody BookCategoriesRequest input,
                                                           Principal principal) {

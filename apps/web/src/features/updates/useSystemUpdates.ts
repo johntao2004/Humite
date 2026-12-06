@@ -97,9 +97,7 @@ export function useLocalDismissedUpdateTag(userId?: string | null) {
 export function useSystemUpdatesAccess() {
   const { user } = useAuth();
   const { can } = usePermissions();
-  const canView = Boolean(
-    user && (user.role === "OWNER" || user.role === "ADMIN") && can("settings.updates.view"),
-  );
+  const canView = Boolean(user && can("settings.updates.view"));
   const canManage = Boolean(canView && can("settings.updates.manage"));
   return { user, canView, canManage };
 }

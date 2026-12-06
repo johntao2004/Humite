@@ -121,7 +121,7 @@ export const tokens = {
       display: 48,
       displayLg: 64,
       code: 14,
-      button: 14,
+      button: 16,
       navLink: 14,
     },
     lineHeight: {
@@ -183,5 +183,6 @@ export const tokens = {
     menuMinWidth: 180,
     menuItemHeight: 36,
     menuIconSize: 18,
+    iconSize: 20,
   },
 } as const;

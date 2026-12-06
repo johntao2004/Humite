@@ -12,25 +12,12 @@ export const bookMetadataTitleSx = {
 export const bookMetadataFieldsSx = {
   display: "grid",
   minWidth: 0,
-  gridTemplateColumns: {
-    xs: "minmax(0, 1fr)",
-    sm: "repeat(auto-fill, minmax(min(100%, 240px), 1fr))",
-  },
+  gridTemplateColumns: "minmax(0, 1fr)",
   rowGap: { xs: `${tokens.spacing[3]}px`, sm: `${tokens.spacing[4]}px` },
-  columnGap: { xs: 0, sm: `${tokens.spacing[6]}px` },
   alignItems: "start",
 };
 
-export const bookDetailMetadataFieldsSx = {
-  display: "grid",
-  minWidth: 0,
-  gridTemplateColumns: {
-    xs: "minmax(0, 1fr)",
-    sm: "repeat(auto-fill, minmax(min(100%, 230px), 1fr))",
-  },
-  rowGap: { xs: `${tokens.spacing[3]}px`, sm: `${tokens.spacing[4]}px` },
-  columnGap: { xs: 0, sm: `${tokens.spacing[6]}px` },
-};
+export const bookDetailMetadataFieldsSx = bookMetadataFieldsSx;
 
 export function BookMetadataLayout({ coverUrl, coverAlt, coverActions, children }: {
   coverUrl?: string;

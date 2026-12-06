@@ -1,6 +1,7 @@
 package com.elexvx.humite.ingestion.upload;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.catalog.BookIdentifier;
 import com.elexvx.humite.catalog.knowledge.KnowledgeDraft;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -17,11 +18,22 @@ public final class BookUploadModels {
 
     public record MetadataDraft(
             String title, String subtitle, List<String> authors, List<String> translators, String language,
-            String publisher, String publishedDate, String isbn, String description, String series,
-            BigDecimal seriesIndex, List<String> tags, Integer pageCount, Long wordCount,
-            Map<String, MetadataSource> sources, String targetPath, Boolean publiclyVisible,
+            String publisher, String publishedDate, String isbn, List<BookIdentifier> identifiers, Integer rating,
+            String description, String series, BigDecimal seriesIndex, List<String> tags, Integer pageCount,
+            Long wordCount, Map<String, MetadataSource> sources, String targetPath, Boolean publiclyVisible,
             List<String> subjectCodes, String authorBiography, String tableOfContents, KnowledgeDraft knowledgeDraft,
             List<String> knowledgeTerms) {
+        public MetadataDraft(String title, String subtitle, List<String> authors, List<String> translators, String language,
+                             String publisher, String publishedDate, String isbn, String description, String series,
+                             BigDecimal seriesIndex, List<String> tags, Integer pageCount, Long wordCount,
+                             Map<String, MetadataSource> sources, String targetPath, Boolean publiclyVisible,
+                             List<String> subjectCodes, String authorBiography, String tableOfContents,
+                             KnowledgeDraft knowledgeDraft, List<String> knowledgeTerms) {
+            this(title, subtitle, authors, translators, language, publisher, publishedDate, isbn,
+                    BookIdentifier.deriveFromIsbn(isbn), null, description, series, seriesIndex, tags, pageCount,
+                    wordCount, sources, targetPath, publiclyVisible, subjectCodes, authorBiography, tableOfContents,
+                    knowledgeDraft, knowledgeTerms);
+        }
         public MetadataDraft(String title, String subtitle, List<String> authors, List<String> translators, String language,
                              String publisher, String publishedDate, String isbn, String description, String series,
                              BigDecimal seriesIndex, List<String> tags, Integer pageCount, Long wordCount,
@@ -57,8 +69,8 @@ public final class BookUploadModels {
         }
         public MetadataDraft withPubliclyVisible(Boolean value) {
             return new MetadataDraft(title, subtitle, authors, translators, language, publisher, publishedDate, isbn,
-                    description, series, seriesIndex, tags, pageCount, wordCount, sources, targetPath, value, subjectCodes,
-                    authorBiography, tableOfContents, knowledgeDraft, knowledgeTerms);
+                    identifiers, rating, description, series, seriesIndex, tags, pageCount, wordCount, sources,
+                    targetPath, value, subjectCodes, authorBiography, tableOfContents, knowledgeDraft, knowledgeTerms);
         }
         // 草稿未指定公开状态时默认公开；这里只规范化数据，不执行入库或授权。
         // Missing draft visibility defaults to public; this normalizes data without committing or authorizing ingestion.
@@ -67,6 +79,10 @@ public final class BookUploadModels {
             authors = clean(authors);
             translators = clean(translators);
             tags = clean(tags);
+            identifiers = identifiers == null
+                    ? (isbn != null && !isbn.isBlank() ? BookIdentifier.deriveFromIsbn(isbn) : List.of())
+                    : BookIdentifier.cleanLenient(identifiers);
+            rating = rating != null && rating >= 1 && rating <= 5 ? rating : null;
             subjectCodes = subjectCodes == null ? List.of() : List.copyOf(subjectCodes);
             sources = sources == null ? Map.of() : Map.copyOf(sources);
             knowledgeTerms = knowledgeTerms == null ? null : clean(knowledgeTerms);

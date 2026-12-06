@@ -15,7 +15,7 @@ export function PublicLibraryPage() {
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const { can } = usePermissions();
-  const canQuery = !user || can("library.query");
+  const canQuery = can("library.query");
   const filterParams = useCatalogFilterParams();
   const { query, categoryId, subjectCode, format, sort, activeCount } = filterParams;
   const deferredQuery = useDeferredValue(query);

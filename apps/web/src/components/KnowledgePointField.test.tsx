@@ -28,10 +28,10 @@ function visibleOptions(): string[] {
 
 it("preserves only genuine evidence while allowing shared manual terms", async () => {
   render(<TestProviders><KnowledgePointField id="metadata-knowledge" value={draft} onChange={vi.fn()} aiEnabled={false} /></TestProviders>);
-  const select = screen.getByRole("combobox", { name: "知识点" });
+  const select = screen.getByRole("combobox", { name: "知识条目" });
   expect(select).toBeInTheDocument();
   expect(select).not.toBeDisabled();
-  expect(screen.queryByRole("textbox", { name: "知识点" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "知识条目" })).not.toBeInTheDocument();
 
   fireEvent.mouseDown(select);
   await waitFor(() => expect(visibleOptions()).toContain("有效知识点"));
@@ -58,7 +58,7 @@ it('creates a reusable manual term without manufacturing source evidence', async
   const onTermsChange = vi.fn();
   const onChange = vi.fn();
   render(<TestProviders><KnowledgePointField id="terms" value={draft} onChange={onChange} terms={[]} onTermsChange={onTermsChange} aiEnabled={false} /></TestProviders>);
-  const input = screen.getByRole('combobox', { name: '知识点' });
+  const input = screen.getByRole('combobox', { name: '知识条目' });
   fireEvent.change(input, { target: { value: '新的知识词条' } });
   fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
   await waitFor(() => expect(onTermsChange).toHaveBeenCalledWith(['有效知识点', '新的知识词条']));
@@ -70,7 +70,7 @@ it('clears a search prefix before blur when linking an existing shared term', as
   vi.mocked(api.listMetadataTerms).mockResolvedValue({ items: [{ id: 'shared', kind: 'KNOWLEDGE', value: '共享知识词条', label: '共享知识词条' }] });
   const onTermsChange = vi.fn();
   render(<TestProviders><KnowledgePointField id="shared" terms={[]} onTermsChange={onTermsChange} aiEnabled={false} /></TestProviders>);
-  const input = screen.getByRole('combobox', { name: '知识点' });
+  const input = screen.getByRole('combobox', { name: '知识条目' });
   fireEvent.mouseDown(input);
   fireEvent.change(input, { target: { value: '共享知识' } });
   const option = await screen.findByText('共享知识词条', { selector: '.ant-select-item-option-content' });
@@ -81,7 +81,7 @@ it('clears a search prefix before blur when linking an existing shared term', as
   expect(api.ensureMetadataTerms).not.toHaveBeenCalled();
 });
 
-it('renders English knowledge point label when locale is en', () => {
+it('renders English knowledge entry label when locale is en', () => {
   render(<TestProviders locale="en"><KnowledgePointField id="en-kp" value={draft} onChange={vi.fn()} aiEnabled={false} /></TestProviders>);
-  expect(screen.getByRole('combobox', { name: 'Knowledge Points' })).toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: 'Knowledge Entries' })).toBeInTheDocument();
 });

@@ -34,4 +34,9 @@ class MetadataEditingServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.update(id, null, true, actor));
         verifyNoInteractions(display);
     }
+
+    @Test void skipRenameOnConflictDelegatesToTitleSynchronizer() {
+        service.update(id, null, null, null, null, actor, true);
+        verify(filenames).synchronize(id, "书名", actor, true);
+    }
 }

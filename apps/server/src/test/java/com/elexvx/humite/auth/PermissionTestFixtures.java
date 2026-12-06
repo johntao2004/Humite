@@ -21,8 +21,12 @@ public final class PermissionTestFixtures {
     public static RolePermissionService permissions() {
         var catalog = new RolePermissionService(mock(org.jooq.DSLContext.class), mock(UserRepository.class), mock(AuditService.class));
         var service = mock(RolePermissionService.class);
-        when(service.snapshot(org.mockito.ArgumentMatchers.any(Principal.class))).thenAnswer(invocation -> {
-            Principal principal = invocation.getArgument(0); UserRole role;
+        when(service.snapshot(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            Principal principal = invocation.getArgument(0);
+            if (principal == null) {
+                return new RolePermissionService.Snapshot(UserRole.GUEST, 0, catalog.defaults(UserRole.GUEST));
+            }
+            UserRole role;
             try { role = UserRole.valueOf(principal.getName().toUpperCase(Locale.ROOT)); } catch (IllegalArgumentException e) { role = UserRole.MEMBER; }
             return new RolePermissionService.Snapshot(role, 0, catalog.defaults(role));
         });

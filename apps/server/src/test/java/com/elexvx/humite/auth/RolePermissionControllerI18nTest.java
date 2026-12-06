@@ -268,7 +268,7 @@ class RolePermissionControllerI18nTest {
 
         // PUT with {revision, grants} (without definitions field) must deserialize and return localized definitions
         String validPut = """
-                {"revision":1,"grants":{"ADMIN":["library.view"],"MEMBER":["library.view"]}}
+                {"revision":1,"grants":{"ADMIN":["library.view"],"MEMBER":["library.view"],"GUEST":["library.view"]}}
                 """;
         mvc.perform(put("/api/v1/role-permissions")
                         .with(user("owner").roles("OWNER"))
@@ -303,7 +303,7 @@ class RolePermissionControllerI18nTest {
 
         // INVALID_ROLE_POLICY
         String invalidPolicy = """
-                {"revision":2,"grants":{"ADMIN":["library.view"]}}
+                {"revision":2,"grants":{"ADMIN":["library.view"],"MEMBER":["library.view"]}}
                 """;
         mvc.perform(put("/api/v1/role-permissions")
                         .with(user("owner").roles("OWNER"))
@@ -313,25 +313,24 @@ class RolePermissionControllerI18nTest {
                         .content(invalidPolicy))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_ROLE_POLICY"))
-                .andExpect(jsonPath("$.detail").value("Please provide complete permission grants for both administrators and members."));
+                .andExpect(jsonPath("$.detail").value("Please provide complete permission grants for administrators, members, and guests."));
 
-        // ROLE_PERMISSION_CEILING
-        String ceilingViolation = """
-                {"revision":2,"grants":{"ADMIN":["library.view"],"MEMBER":["library.files"]}}
+        // Uncapped grants allow ADMIN, MEMBER, and GUEST to be granted any valid catalog permission once prerequisites hold
+        String uncappedPut = """
+                {"revision":2,"grants":{"ADMIN":["library.view","roles.manage"],"MEMBER":["library.view","library.files"],"GUEST":["library.view","library.download"]}}
                 """;
         mvc.perform(put("/api/v1/role-permissions")
                         .with(user("owner").roles("OWNER"))
                         .with(csrf())
                         .header("X-Humite-Locale", "en")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(ceilingViolation))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ROLE_PERMISSION_CEILING"))
-                .andExpect(jsonPath("$.detail").value("Requested permissions exceed the security boundary allowed for this role."));
+                        .content(uncappedPut))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(3));
 
         // PERMISSION_DEPENDENCY
         String dependencyViolation = """
-                {"revision":2,"grants":{"ADMIN":["library.edit"],"MEMBER":["library.view"]}}
+                {"revision":3,"grants":{"ADMIN":["library.edit"],"MEMBER":["library.view"],"GUEST":["library.view"]}}
                 """;
         mvc.perform(put("/api/v1/role-permissions")
                         .with(user("owner").roles("OWNER"))

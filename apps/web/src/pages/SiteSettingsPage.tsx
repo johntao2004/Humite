@@ -2,7 +2,7 @@
 // Owner site-personalization edits auto-save and refresh consumers through the shared settings query.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type SiteSettings } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { usePermissions } from "../auth/permissions";
 import { SectionHeader } from "../components/PageHeader";
 import type { AppLocale } from "../domain/types";
 import { useAutoSaveForm } from "../hooks/useAutoSaveForm";
@@ -45,7 +45,7 @@ function validateSiteSettings(
 }
 
 export function SiteSettingsPage() {
-  const { user } = useAuth();
+  const { can } = usePermissions();
   const { t } = useI18n();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["site-settings"], queryFn: ({ signal }) => api.siteSettings(signal) });
@@ -58,7 +58,7 @@ export function SiteSettingsPage() {
   return (
     <SiteSettingsForm
       initial={initial}
-      canEdit={user?.role === "OWNER"}
+      canEdit={can("settings.site.edit")}
       onSaved={(result) => client.setQueryData(["site-settings"], result)}
     />
   );

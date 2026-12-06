@@ -32,6 +32,8 @@ import com.elexvx.humite.users.UserStatus;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
@@ -638,6 +640,132 @@ class SystemUpdateUpgradeTest {
                     anyString(), eq("DOCKER_HELPER_SPAWN_FAILED"), anyString(), eq(null));
             daemon.interrupt();
             daemon.join(1000L);
+        }
+    }
+
+    @Test
+    void dockerSocketFallsBackToCompatibleBareTagTracksStreamingProgressAndRetriesTransientPullFailure(
+            @TempDir Path tempDir) throws Exception {
+        var repo = mock(SystemUpdateRepository.class);
+        var detector = mock(UpdateEnvironmentDetector.class);
+        var audit = mock(AuditService.class);
+        UpgradeCapability dockerCap = new UpgradeCapability(true, "DOCKER_SOCKET", "DOCKER", null, null, List.of());
+        when(detector.detect("v1.2.0")).thenReturn(dockerCap);
+
+        Path sock = tempDir.resolve("docker-compat.sock");
+        AtomicInteger barePullCalls = new AtomicInteger(0);
+        AtomicReference<String> helperCreateBody = new AtomicReference<>();
+        List<String> requests = new ArrayList<>();
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            server.bind(UnixDomainSocketAddress.of(sock));
+            Thread daemon = startCustomMockDaemon(server, requests, (methodTarget, body) -> {
+                if (methodTarget.equals("GET /_ping")) {
+                    return http200("OK");
+                }
+                if (methodTarget.equals("GET /containers/app123/json")) {
+                    return http200("""
+                            {"Id":"app123","Name":"/humite-app","Config":{"User":"1000:1000","Env":["A=1"],"Labels":{"com.docker.compose.project":"humite","com.docker.compose.service":"app"}},"HostConfig":{"Binds":[]},"NetworkSettings":{"Networks":{}}}
+                            """);
+                }
+                if (methodTarget.equals("POST /images/create?fromImage=ghcr.io%2Fjohntao2004%2Fhumite&tag=v1.2.0")) {
+                    return "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 30\r\n\r\n"
+                            + "{\"message\":\"manifest unknown\"}";
+                }
+                if (methodTarget.equals("POST /images/create?fromImage=ghcr.io%2Fjohntao2004%2Fhumite&tag=1.2.0")) {
+                    if (barePullCalls.incrementAndGet() == 1) {
+                        return "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
+                    }
+                    String ndjson = "{\"id\":\"layer1\",\"progressDetail\":{\"current\":25,\"total\":100}}\n"
+                            + "{\"id\":\"layer1\",\"progressDetail\":{\"current\":100,\"total\":100}}\n";
+                    return http200(ndjson);
+                }
+                if (methodTarget.equals("GET /containers/json?all=true")) {
+                    return http200("[]");
+                }
+                if (methodTarget.startsWith("POST /containers/create")) {
+                    helperCreateBody.set(body);
+                    return http200("{\"Id\":\"helper-1\"}");
+                }
+                return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+            });
+
+            var exec = new DefaultUpgradeExecutor(
+                    Runnable::run, props("docker-socket", "", sock.toString()),
+                    repo, detector, audit, HumiteMessages.defaultInstance(), new ObjectMapper(),
+                    new UnixSocketDockerClient(), duration -> {}, () -> "app123"
+            );
+            UpgradeJobView job = job(UpgradeStrategy.DOCKER_SOCKET, UpgradeJobStatus.PENDING, "v1.2.0");
+            exec.executeAsync(job, dockerCap);
+            server.close();
+            daemon.interrupt();
+            daemon.join(1000L);
+
+            assertThat(barePullCalls.get()).isEqualTo(2);
+            verify(repo).updateJobProgress(eq(job.id()), eq(UpgradeJobStatus.PULLING), eq("PULLING"), eq(50), anyString());
+            verify(repo).updateJobProgress(eq(job.id()), eq(UpgradeJobStatus.PULLING), eq("PULLING"), eq(68), anyString());
+            verify(repo).updateJobProgress(eq(job.id()), eq(UpgradeJobStatus.APPLYING), eq("APPLYING"), eq(75), anyString());
+            verify(repo).updateJobProgress(eq(job.id()), eq(UpgradeJobStatus.RESTARTING), eq("RESTARTING"), eq(95), anyString());
+            JsonNode helperJson = new ObjectMapper().readTree(helperCreateBody.get());
+            assertThat(helperJson.path("Image").asString("")).isEqualTo("ghcr.io/johntao2004/humite:1.2.0");
+        }
+    }
+
+    @Test
+    void dockerSocketSupportsRemoteHttpSocketProxyWithoutBindingHostSocket() throws Exception {
+        var repo = mock(SystemUpdateRepository.class);
+        var detector = mock(UpdateEnvironmentDetector.class);
+        var audit = mock(AuditService.class);
+        UpgradeCapability dockerCap = new UpgradeCapability(true, "DOCKER_SOCKET", "DOCKER", null, null, List.of());
+        when(detector.detect("v1.2.0")).thenReturn(dockerCap);
+
+        AtomicReference<String> helperCreateBody = new AtomicReference<>();
+        List<String> requests = new ArrayList<>();
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.INET)) {
+            server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
+            String endpoint = "http://127.0.0.1:" + port;
+
+            Thread daemon = startCustomMockDaemon(server, requests, (methodTarget, body) -> {
+                if (methodTarget.equals("GET /_ping")) {
+                    return http200("OK");
+                }
+                if (methodTarget.equals("GET /containers/app123/json")) {
+                    return http200("""
+                            {"Id":"app123","Name":"/humite-app","Mounts":[{"Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock"}],"Config":{"User":"1000:1000","Env":["HUMITE_UPDATES_DOCKER_SOCKET_PATH=http://docker-proxy:2375"],"Labels":{"com.docker.compose.project":"humite","com.docker.compose.service":"app"}},"HostConfig":{"Binds":[]},"NetworkSettings":{"Networks":{"humite_default":{"Aliases":["app"]},"humite_docker-proxy":{"Aliases":["app"]}}}}
+                            """);
+                }
+                if (methodTarget.startsWith("POST /images/create")) {
+                    return http200("{\"status\":\"ok\"}\n");
+                }
+                if (methodTarget.equals("GET /containers/json?all=true")) {
+                    return http200("[]");
+                }
+                if (methodTarget.startsWith("POST /containers/create")) {
+                    helperCreateBody.set(body);
+                    return http200("{\"Id\":\"helper-proxy\"}");
+                }
+                return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+            });
+
+            var exec = new DefaultUpgradeExecutor(
+                    Runnable::run, props("docker-socket", "", endpoint),
+                    repo, detector, audit, HumiteMessages.defaultInstance(), new ObjectMapper(),
+                    new UnixSocketDockerClient(), duration -> {}, () -> "app123"
+            );
+            UpgradeJobView job = job(UpgradeStrategy.DOCKER_SOCKET, UpgradeJobStatus.PENDING, "v1.2.0");
+            exec.executeAsync(job, dockerCap);
+            server.close();
+            daemon.interrupt();
+            daemon.join(1000L);
+
+            verify(repo).updateJobProgress(eq(job.id()), eq(UpgradeJobStatus.RESTARTING), eq("RESTARTING"), eq(95), anyString());
+            verify(repo, never()).completeJob(any(), eq(UpgradeJobStatus.FAILED), anyString(), anyInt(), anyString(), any(), any(), any());
+            JsonNode helperJson = new ObjectMapper().readTree(helperCreateBody.get());
+            assertThat(helperJson.path("HostConfig").has("Binds")).isFalse();
+            assertThat(helperJson.path("HostConfig").has("GroupAdd")).isFalse();
+            assertThat(helperJson.path("NetworkingConfig").path("EndpointsConfig").has("humite_docker-proxy")).isTrue();
+            assertThat(helperJson.path("Env").toString()).contains("DOCKER_API_URL=" + endpoint);
+            assertThat(helperJson.path("Cmd").get(0).asString("")).contains("DOCKER_API_URL");
         }
     }
 

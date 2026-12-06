@@ -3,7 +3,7 @@
 import { useMemo, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type MailSettings } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { usePermissions } from "../auth/permissions";
 import { AutoSaveError, useAutoSaveForm } from "../hooks/useAutoSaveForm";
 import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
 import { FormControl, InputLabel, MenuItem, Stack, Typography } from "../ui/primitives";
@@ -83,9 +83,9 @@ export function MailSettingsPage() {
 
 function MailForm({ initial }: { initial: MailSettings }) {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { can } = usePermissions();
   const client = useQueryClient();
-  const canEdit = user?.role === "OWNER";
+  const canEdit = can("settings.mail.edit");
   const [recipient, setRecipient] = useState("");
   const [testing, setTesting] = useState(false);
   const [testSent, setTestSent] = useState(false);

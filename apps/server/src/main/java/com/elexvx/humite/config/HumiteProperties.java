@@ -94,9 +94,11 @@ public record HumiteProperties(
             String githubRepo,
             String githubApiBaseUrl,
             String githubToken,
+            String manifestUrl,
             String currentVersion,
             String dockerImage,
             Duration requestTimeout,
+            Duration dockerPullTimeout,
             Duration autoCheckPollDelay,
             String upgradeMode,
             String upgradeCommand,
@@ -105,7 +107,42 @@ public record HumiteProperties(
 
         private static final String DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
         private static final String DEFAULT_DOCKER_IMAGE = "ghcr.io/johntao2004/humite";
+        private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(10);
+        private static final Duration DEFAULT_DOCKER_PULL_TIMEOUT = Duration.ofMinutes(15);
+        private static final Duration DEFAULT_POLL_DELAY = Duration.ofMinutes(15);
 
+        public Updates(
+                String githubOwner,
+                String githubRepo,
+                String githubApiBaseUrl,
+                String githubToken,
+                String currentVersion,
+                String dockerImage,
+                Duration requestTimeout,
+                Duration autoCheckPollDelay,
+                String upgradeMode,
+                String upgradeCommand,
+                String dockerSocketPath,
+                String runtimeOverride) {
+            this(
+                    githubOwner,
+                    githubRepo,
+                    githubApiBaseUrl,
+                    githubToken,
+                    null,
+                    currentVersion,
+                    dockerImage,
+                    requestTimeout,
+                    null,
+                    autoCheckPollDelay,
+                    upgradeMode,
+                    upgradeCommand,
+                    dockerSocketPath,
+                    runtimeOverride
+            );
+        }
+
+        @ConstructorBinding
         public Updates {
             githubOwner = isBlank(githubOwner) ? "johntao2004" : githubOwner.strip();
             githubRepo = isBlank(githubRepo) ? "Humite" : githubRepo.strip();
@@ -116,15 +153,19 @@ public record HumiteProperties(
                     ? DEFAULT_GITHUB_API_BASE_URL
                     : normalizedApiBaseUrl;
             githubToken = githubToken == null ? "" : githubToken.strip();
+            manifestUrl = manifestUrl == null ? "" : manifestUrl.strip();
             currentVersion = currentVersion == null ? "" : currentVersion.strip();
             dockerImage = isBlank(dockerImage)
                     ? DEFAULT_DOCKER_IMAGE
                     : normalizeDockerRepository(dockerImage.strip());
             requestTimeout = requestTimeout == null || requestTimeout.isZero() || requestTimeout.isNegative()
-                    ? Duration.ofSeconds(10)
+                    ? DEFAULT_REQUEST_TIMEOUT
                     : requestTimeout;
+            dockerPullTimeout = dockerPullTimeout == null || dockerPullTimeout.isZero() || dockerPullTimeout.isNegative()
+                    ? DEFAULT_DOCKER_PULL_TIMEOUT
+                    : dockerPullTimeout;
             autoCheckPollDelay = autoCheckPollDelay == null || autoCheckPollDelay.isZero() || autoCheckPollDelay.isNegative()
-                    ? Duration.ofMinutes(15)
+                    ? DEFAULT_POLL_DELAY
                     : autoCheckPollDelay;
             upgradeMode = isBlank(upgradeMode) ? "auto" : upgradeMode.strip().toLowerCase(Locale.ROOT);
             upgradeCommand = upgradeCommand == null ? "" : upgradeCommand.strip();

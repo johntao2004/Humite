@@ -140,7 +140,7 @@ export function BooklistDetailPage() {
         <Alert severity="error" action={<Button color="inherit" onClick={() => void booksQuery.refetch()}>{t("common.retry")}</Button>}>{t("catalog.booklists.contentLoadError")}</Alert>
       ) : books.length ? (
         <Box sx={bookGridSx}>
-          {books.map((book) => <BrowseBookCard key={book.id} book={book} onAdd={user ? setAddBook : undefined} />)}
+          {books.map((book) => <BrowseBookCard key={book.id} book={book} onAdd={user && can("booklists.edit") ? setAddBook : undefined} />)}
         </Box>
       ) : (
         <BookCatalogEmptyState title={query || format !== "ALL" ? t("catalog.booklists.emptyFiltered") : t("catalog.booklists.emptyBooks")}

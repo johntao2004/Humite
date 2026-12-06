@@ -133,6 +133,11 @@ export function createAntdTheme(mode: ReaderTheme) {
       },
       Button: {
         contentFontSize: tokens.typography.fontSize.button,
+        contentFontSizeSM: tokens.typography.fontSize.button,
+        contentFontSizeLG: tokens.typography.fontSize.button,
+        onlyIconSize: tokens.layout.iconSize,
+        onlyIconSizeSM: tokens.layout.iconSize,
+        onlyIconSizeLG: tokens.layout.iconSize,
         controlHeight: tokens.layout.controlHeight,
         controlHeightSM: 32,
         controlHeightLG: 48,

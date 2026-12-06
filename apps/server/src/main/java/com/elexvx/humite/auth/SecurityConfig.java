@@ -93,14 +93,27 @@ public class SecurityConfig {
                                 "/api/v1/auth/login/two-factor/cancel").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/robots.txt").permitAll()
                         .requestMatchers(HttpMethod.GET, "/robots.txt", "/api/v1/site-settings", "/api/v1/site-settings/robots.txt").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/permissions").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/display-books", "/api/v1/display-books/**").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/v1/display-books/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/categories", "/api/v1/categories/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/booklists", "/api/v1/booklists/**").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/articles",
+                                "/api/v1/articles/{id:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}}",
+                                "/api/v1/articles/assets/*",
+                                "/api/v1/knowledge",
+                                "/api/v1/reader-fonts",
+                                "/api/v1/reader-fonts/*/content").permitAll()
+                        .requestMatchers(HttpMethod.HEAD,
+                                "/api/v1/articles",
+                                "/api/v1/articles/{id:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}}",
+                                "/api/v1/articles/assets/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/display-books/**").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/display-books/**").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/display-books/**").authenticated()
-                        .requestMatchers("/api/v1/users/**", "/api/v1/file-operations/**", "/api/v1/recycle-bin/**", "/api/v1/library-roots/**", "/api/v1/system-updates/**").hasAnyRole("OWNER", "ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/library-roots").authenticated()
+                        .requestMatchers("/api/v1/users/**", "/api/v1/file-operations/**", "/api/v1/recycle-bin/**", "/api/v1/library-roots/**", "/api/v1/system-updates/**").authenticated()
                         .requestMatchers("/actuator/**").hasRole("OWNER")
                         .anyRequest().authenticated())
                 .headers(headers -> {

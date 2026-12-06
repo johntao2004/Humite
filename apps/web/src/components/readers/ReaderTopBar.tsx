@@ -26,7 +26,6 @@ import { READER_PROGRESS_HEIGHT } from "./reader-layout";
 
 interface ReaderTopBarProps {
   title: string;
-  subtitle: string;
   format: BookFormat | "ARTICLE";
   notesLabel?: string;
   progressPercent: number;
@@ -43,12 +42,10 @@ interface ReaderTopBarProps {
   privateActions?: boolean;
   notesAvailable?: boolean;
   assistant?: ReactNode;
-  collapsed?: boolean;
 }
 
 export function ReaderTopBar({
   title,
-  subtitle,
   format,
   progressPercent,
   tableOfContentsAvailable,
@@ -65,7 +62,6 @@ export function ReaderTopBar({
   notesLabel,
   notesAvailable = privateActions,
   assistant,
-  collapsed = false,
 }: ReaderTopBarProps) {
   const { t } = useI18n();
   const resolvedTocLabel = tableOfContentsLabel ?? t("reader.toc.title");
@@ -91,15 +87,9 @@ export function ReaderTopBar({
       elevation={0}
       data-reader-format={format}
       data-reader-layout="shared"
-      sx={collapsed ? { ...topNavigationSurfaceSx, minHeight: 0 } : topNavigationSurfaceSx}
+      sx={topNavigationSurfaceSx}
     >
-      {collapsed ? (
-        <Box
-          data-reader-chrome-collapsed="true"
-          sx={{ height: 0, overflow: "hidden", opacity: 0, pointerEvents: "none" }}
-        />
-      ) : (
-        <Toolbar
+      <Toolbar
           component="nav"
           aria-label={t("reader.topBar.navAriaLabel")}
           sx={{
@@ -108,11 +98,20 @@ export function ReaderTopBar({
           }}
         >
           <Tooltip title={resolvedBackLabel}>
-            <IconButton onClick={onBack} color="inherit" aria-label={resolvedBackLabel} sx={touchIconSx}><ArrowBackRounded /></IconButton>
+            <IconButton variant="outlined" onClick={onBack} color="inherit" aria-label={resolvedBackLabel} sx={touchIconSx}><ArrowBackRounded /></IconButton>
           </Tooltip>
-          <Box sx={{ minWidth: 0, ml: 1, flex: 1 }}>
-            <Typography variant="body2" noWrap sx={{ fontWeight: tokens.typography.fontWeight.semibold }}>{title}</Typography>
-            {!compactChrome && <Typography variant="caption" noWrap color="text.secondary" sx={{ display: "block" }}>{subtitle}</Typography>}
+          <Box sx={{ minWidth: 0, ml: { xs: 1, sm: 1.5 }, flex: 1 }}>
+            <Typography
+              variant="subtitle1"
+              noWrap
+              sx={{
+                fontSize: { xs: `${tokens.typography.fontSize.body}px`, sm: `${tokens.typography.fontSize.titleSm}px` },
+                lineHeight: tokens.typography.lineHeight.titleSm,
+                fontWeight: tokens.typography.fontWeight.semibold,
+              }}
+            >
+              {title}
+            </Typography>
           </Box>
           {assistant}
           {compactChrome ? <Stack direction="row" sx={{ alignItems: "center", flexShrink: 0 }}>
@@ -154,13 +153,12 @@ export function ReaderTopBar({
             </Tooltip>}
           </Stack>}
         </Toolbar>
-      )}
       <Box sx={{ height: READER_PROGRESS_HEIGHT, bgcolor: "divider" }}>
         <Box sx={{ height: "100%", width: `${safeProgress}%`, bgcolor: "primary.main", transition: "width 180ms ease" }} />
       </Box>
       <Menu
         anchorEl={moreAnchor}
-        open={Boolean(moreAnchor) && !collapsed}
+        open={Boolean(moreAnchor)}
         onClose={closeMore}
         slotProps={{ paper: { sx: { minWidth: `calc(100vw - ${tokens.spacing[8]}px)`, maxWidth: `calc(100vw - ${tokens.spacing[8]}px)`, maxHeight: `calc(100dvh - ${tokens.spacing[8]}px)`, overflowY: "auto", overscrollBehavior: "contain" } } }}
       >

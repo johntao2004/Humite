@@ -9,6 +9,7 @@ const profile = {
     OWNER: "Owner",
     ADMIN: "Administrator",
     MEMBER: "Member",
+    GUEST: "Guest",
   },
   username: "Username",
   usernameHelper: "3–80 letters, digits, dots, underscores, or hyphens; use the new username on next sign-in.",

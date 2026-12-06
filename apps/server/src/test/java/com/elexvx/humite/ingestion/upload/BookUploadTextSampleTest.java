@@ -54,13 +54,12 @@ class BookUploadTextSampleTest {
     }
 
     @Test
-    void allowsAnAdminAndRejectsMembersOtherOwnersNonReadyAndExpiredDrafts() throws Exception {
+    void allowsUploadersToSampleOwnedDraftsAndRejectsOtherUsersNonReadyAndExpiredDrafts() throws Exception {
         var admin = fixture(UserRole.ADMIN, BookUploadStatus.READY_FOR_REVIEW, null, OffsetDateTime.now().plusHours(1));
         assertTrue(admin.service.sampleText(admin.uploadId, admin.principal).totalSections() > 0);
 
         var member = fixture(UserRole.MEMBER, BookUploadStatus.READY_FOR_REVIEW, null, OffsetDateTime.now().plusHours(1));
-        assertApiCode("UPLOAD_TEXT_FORBIDDEN", () -> member.service.sampleText(member.uploadId, member.principal));
-        verify(member.uploads, never()).findOwned(member.uploadId, member.actorId);
+        assertTrue(member.service.sampleText(member.uploadId, member.principal).totalSections() > 0);
 
         var inProgress = fixture(UserRole.OWNER, BookUploadStatus.RECEIVING, null, OffsetDateTime.now().plusHours(1));
         assertApiCode("UPLOAD_STATE", () -> inProgress.service.sampleText(inProgress.uploadId, inProgress.principal));

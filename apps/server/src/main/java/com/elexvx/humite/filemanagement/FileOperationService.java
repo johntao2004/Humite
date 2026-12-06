@@ -14,7 +14,6 @@ import com.elexvx.humite.filemanagement.FileOperationModels.PreviewRequest;
 import com.elexvx.humite.ingestion.LibraryRoot;
 import com.elexvx.humite.ingestion.LibraryRootRepository;
 import com.elexvx.humite.users.UserRepository;
-import com.elexvx.humite.users.UserRole;
 import java.io.IOException;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
@@ -115,9 +114,6 @@ public class FileOperationService {
     private Preview preview(PreviewRequest input, Principal principal, boolean literalTitle) {
         var actor = users.findByUsername(principal.getName()).orElseThrow();
         requirePermission(principal, input.type());
-        if (input.type() == FileOperationType.PURGE && actor.role() != UserRole.OWNER) {
-            throw ApiException.localizedForbidden("OWNER_REQUIRED", "error.file_op.owner_required");
-        }
         if (input.recycleBinEntryId() != null) return previewRecycle(input, actor.id());
         if (input.type() == FileOperationType.RESTORE || input.type() == FileOperationType.PURGE) {
             throw invalid("PREVIEW_TARGET_REQUIRED", "error.file_op.preview_target_required");
@@ -258,6 +254,21 @@ public class FileOperationService {
             return concurrent.operation();
         }
         if (preview.type() == FileOperationType.RENAME && executor != null) {
+            var execution = operations.claim(operation.id()).orElseThrow(() ->
+                    ApiException.localizedConflict("BOOK_FILE_BUSY", "error.file_op.book_file_busy"));
+            executor.execute(execution);
+            return operations.find(operation.id()).orElse(operation);
+        }
+        return operation;
+    }
+
+    public Operation executeWriteMetadataSync(ExecuteRequest input, String idempotencyKey, Principal principal) {
+        Operation operation = execute(input, idempotencyKey, principal);
+        if (operation.type() != FileOperationType.WRITE_METADATA) {
+            throw ApiException.localizedBadRequest(
+                    "INVALID_OPERATION_TYPE", "error.file_op.invalid_writeback_operation");
+        }
+        if (operation.status() == FileOperationStatus.PLANNED && executor != null) {
             var execution = operations.claim(operation.id()).orElseThrow(() ->
                     ApiException.localizedConflict("BOOK_FILE_BUSY", "error.file_op.book_file_busy"));
             executor.execute(execution);

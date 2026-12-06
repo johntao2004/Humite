@@ -98,7 +98,6 @@ const permissions = {
     saveAction: "Save Permissions",
     confirmTitle: "Save role permissions?",
     confirmContent: "Changes affect all accounts with this role and their signed-in sessions.",
-    pendingChanges: "{count} pending permission changes; edits are preserved when switching pages.",
     selectPageLabel: "Select Page",
     selectPageAriaLabel: "Select permission page",
     sectionAriaLabel: "{page} permissions",
@@ -106,6 +105,10 @@ const permissions = {
     functionColumn: "Page & Action",
     pageAccess: "Page access",
     checkboxAriaLabel: "{role} · {action}",
+    childCheckboxAriaLabel: "{role} · {page} · {action}",
+    treeAriaLabel: "Role permissions tree table",
+    expandAll: "Expand All",
+    collapseAll: "Collapse All",
   },
 } satisfies DeepMessageSchema<typeof zhPermissions>;
 

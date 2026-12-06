@@ -23,6 +23,7 @@ const errors = {
   demoRequestAborted: "Request cancelled",
   demoUserExists: "Username already exists.",
   demoOwnerDisableForbidden: "The owner account cannot be disabled.",
+  demoOwnerDeleteForbidden: "The owner account cannot be deleted.",
   demoOwnerResetForbidden: "Cannot reset the owner account.",
   demoMoveUnsupported: "Moving books is not supported yet.",
   demoTargetExists: "A file already exists at the target path. Humite will not overwrite it.",

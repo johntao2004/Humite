@@ -7,6 +7,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
 import { normalizeAppLocale } from "../i18n/locale-resolution";
 import type { AppLocale } from "../i18n/types";
+import { tokens } from "../theme/tokens";
 
 const triggerSx = {
   width: 36,
@@ -67,7 +68,7 @@ export function SiteLanguageMenu({
         title={hasExplicitPreference ? currentLabel : t("nav.language.autoTitle", { label: currentLabel })}
         sx={sx}
       >
-        <PublicOutlined sx={{ fontSize: 20 }} />
+        <PublicOutlined sx={{ fontSize: tokens.layout.iconSize }} />
       </IconButton>
     </Dropdown>
   );

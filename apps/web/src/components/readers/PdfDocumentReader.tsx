@@ -27,6 +27,7 @@ import { pdfPageBoundarySeparator, pdfTextToReadingBlocks, shouldJoinPdfPageBoun
 import type { ReaderPageLayout } from "./reader-layout";
 import { classifyReaderTapZone, hasReaderTextSelection, isEditableReaderTarget, isReaderHorizontalSwipe, isReaderInteractiveTapTarget } from "./reader-navigation";
 import { PageTurnShade } from "./PageTurnShade";
+import { ReaderFootnotePopover, type ReaderFootnotePopoverData } from "./ReaderFootnotePopover";
 import { readerSelectionFromRect, type ReaderSelection, type TocItem } from "./types";
 import { useReaderPageLayout } from "./use-reader-page-layout";
 import { usePageTurnTransition } from "./use-page-turn-transition";
@@ -36,6 +37,7 @@ GlobalWorkerOptions.workerSrc = pdfWorker;
 export interface PdfSourceBlock {
   block?: PdfReadingBlock;
   pageNumber: number;
+  originalPageNumber?: number;
   imagePage?: boolean;
   chapterIndex?: number;
   footnoteTargetKey?: string;
@@ -147,6 +149,7 @@ export function movePdfFootnotesToChapterEnd(blocks: PdfSourceBlock[], locale: A
       return {
         ...source,
         pageNumber: appendixPageNumber,
+        originalPageNumber: source.originalPageNumber ?? source.pageNumber,
         chapterIndex: chapter.chapterIndex,
         footnoteTargetKey: uniqueTargetKey,
       };
@@ -164,6 +167,7 @@ export function movePdfFootnotesToChapterEnd(blocks: PdfSourceBlock[], locale: A
       return {
         ...source,
         pageNumber: appendixPageNumber,
+        originalPageNumber: source.originalPageNumber ?? source.pageNumber,
         chapterIndex: chapter.chapterIndex,
         referenceTargetKey: uniqueTargetKey,
       };
@@ -189,6 +193,48 @@ export function movePdfFootnotesToChapterEnd(blocks: PdfSourceBlock[], locale: A
     });
     return output;
   });
+}
+
+export interface PdfFootnoteContent extends ReaderFootnotePopoverData {
+  targetKey: string;
+  sourcePage?: number;
+}
+
+export function findPdfFootnoteContent(blocks: readonly PdfSourceBlock[], targetKey: string): PdfFootnoteContent | null {
+  const matchIndex = blocks.findIndex(
+    (source) => source.footnoteTargetKey === targetKey || source.referenceTargetKey === targetKey,
+  );
+  if (matchIndex < 0) return null;
+  const matched = blocks[matchIndex];
+  const block = matched?.block;
+  if (!block || (block.kind !== "footnote" && block.kind !== "reference")) return null;
+  const paragraphs = [block.text];
+  if (block.kind === "footnote") {
+    for (let index = matchIndex + 1; index < blocks.length; index += 1) {
+      const continuation = blocks[index];
+      if (continuation?.block?.kind === "footnote" && !continuation.block.marker && !continuation.footnoteTargetKey) {
+        paragraphs.push(continuation.block.text);
+        continue;
+      }
+      break;
+    }
+  } else {
+    for (let index = matchIndex + 1; index < blocks.length; index += 1) {
+      const continuation = blocks[index];
+      if (continuation?.block?.kind === "paragraph" && !continuation.referenceTargetKey && !continuation.footnoteTargetKey) {
+        paragraphs.push(continuation.block.text);
+        continue;
+      }
+      break;
+    }
+  }
+  return {
+    targetKey,
+    kind: block.kind === "reference" ? "reference" : "footnote",
+    marker: block.marker,
+    paragraphs,
+    sourcePage: matched.originalPageNumber ?? matched.pageNumber,
+  };
 }
 
 function createPdfChapterSourceBlocks(chapterIndex: number): PdfChapterSourceBlocks {
@@ -333,6 +379,10 @@ function sanitizeCssFontUrl(rawUrl?: string): string | null {
 
 type PdfErrorState = { kind: "key"; key: "openError" | "parseError" } | { kind: "raw"; message: string } | null;
 
+function pdfReadingProgress(pageNumber: number, offset: number, sourceCount: number, numPages: number) {
+  return Math.max(0, Math.min(1, (pageNumber - 1 + (offset + 0.5) / Math.max(1, sourceCount)) / Math.max(1, numPages)));
+}
+
 export default function PdfDocumentReader({ bookId, annotations, theme, fontSize, fontFamily, pageTurnEnabled = true, fontSourceUrl, contentUrl, dataRange, readOnly = false, target, targetRevision, onNavigation, onAnnotationActivate, onToggleChrome, onSelect, onPosition }: {
   bookId: string;
   annotations: Annotation[];
@@ -403,8 +453,18 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
   const [textErrorState, setTextErrorState] = useState<PdfErrorState>(null);
   const [errorState, setErrorState] = useState<PdfErrorState>(null);
   const readingTextRef = useRef<HTMLDivElement | null>(null);
+  const readingBlocksRef = useRef<PdfSourceBlock[]>(readingBlocks);
+  useLayoutEffect(() => {
+    readingBlocksRef.current = readingBlocks;
+  }, [readingBlocks]);
   const textCacheRef = useRef(new Map<number, PdfReadingBlock[]>());
   const footnoteOriginRef = useRef(new Map<string, string>());
+  const [activeFootnote, setActiveFootnote] = useState<{
+    targetKey: string;
+    originId: string;
+    anchor: HTMLElement;
+    data: PdfFootnoteContent;
+  } | null>(null);
   const outlineNavigationRef = useRef<TocItem[] | null>(null);
   const printedNavigationSignatureRef = useRef("");
   const initialTargetPageRef = useRef(1);
@@ -414,6 +474,7 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
     pageNumber: 1,
     virtualPageIndex: 0,
     virtualPageCount: 1,
+    progress: 0,
   });
   const initialTargetRef = useRef(target);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -467,13 +528,25 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
 
   useEffect(() => {
     if (turning) return;
+    const unresolvedTarget = pendingSourceTargetRef.current;
     const sourcePosition = pdfSourcePositionAt(sourcePageStartsRef.current, virtualPageIndex, pageNumber);
     const restoredTarget = restoredSourceTargetRef.current;
-    const displayPosition = restoredTarget?.virtualPageIndex === virtualPageIndex
-      ? { pageNumber: restoredTarget.pageNumber, offset: restoredTarget.offset }
-      : sourcePosition;
-    setDisplayedPosition({ pageNumber: displayPosition.pageNumber, virtualPageIndex: displayPosition.offset, virtualPageCount });
-  }, [pageNumber, sourcePageStartRevision, turning, virtualPageCount, virtualPageIndex]);
+    const displayPosition = unresolvedTarget
+      ? { pageNumber: unresolvedTarget.pageNumber, offset: unresolvedTarget.offset }
+      : restoredTarget?.virtualPageIndex === virtualPageIndex
+        ? { pageNumber: restoredTarget.pageNumber, offset: restoredTarget.offset }
+        : sourcePosition;
+    const sourceCount = pdfSourcePageVirtualCount(sourcePageStartsRef.current, displayPosition.pageNumber, virtualPageCount);
+    const progress = document
+      ? pdfReadingProgress(displayPosition.pageNumber, displayPosition.offset, sourceCount, document.numPages)
+      : 0;
+    setDisplayedPosition({
+      pageNumber: displayPosition.pageNumber,
+      virtualPageIndex: displayPosition.offset,
+      virtualPageCount,
+      progress,
+    });
+  }, [document, pageNumber, sourcePageStartRevision, turning, virtualPageCount, virtualPageIndex]);
 
   useEffect(() => {
     let disposed = false;
@@ -481,6 +554,7 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
     outlineNavigationRef.current = null;
     printedNavigationSignatureRef.current = "";
     footnoteOriginRef.current.clear();
+    setActiveFootnote(null);
     sourcePageStartsRef.current.clear();
     pendingSourceTargetRef.current = null;
     restoredSourceTargetRef.current = null;
@@ -644,7 +718,7 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
     if (unresolvedTarget) {
       const locator = `pdf:page=${unresolvedTarget.pageNumber}&offset=${unresolvedTarget.offset}`;
       const sourceCount = pdfSourcePageVirtualCount(sourcePageStartsRef.current, unresolvedTarget.pageNumber, virtualPageCount);
-      const progress = Math.max(0, Math.min(1, (unresolvedTarget.pageNumber - 1 + (unresolvedTarget.offset + 0.5) / sourceCount) / document.numPages));
+      const progress = pdfReadingProgress(unresolvedTarget.pageNumber, unresolvedTarget.offset, sourceCount, document.numPages);
       onPosition(locator, progress);
       return;
     }
@@ -655,7 +729,7 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
       : sourcePosition;
     const locator = `pdf:page=${position.pageNumber}&offset=${position.offset}`;
     const sourceCount = pdfSourcePageVirtualCount(sourcePageStartsRef.current, position.pageNumber, virtualPageCount);
-    const progress = Math.max(0, Math.min(1, (position.pageNumber - 1 + (position.offset + 0.5) / sourceCount) / document.numPages));
+    const progress = pdfReadingProgress(position.pageNumber, position.offset, sourceCount, document.numPages);
     onPosition(locator, progress);
     if (!readOnly) {
       const alreadyPersisted = lastPersistedPositionRef.current
@@ -695,7 +769,8 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
       return;
     }
     const frameLeft = frame.getBoundingClientRect().left;
-    const localX = element.getBoundingClientRect().left - frameLeft;
+    const elementRect = element.getClientRects?.()[0] ?? element.getBoundingClientRect();
+    const localX = elementRect.left - frameLeft;
     const targetIndex = Math.min(
       Math.max(0, virtualPageCount - 1),
       pdfSourceVirtualPageIndex(localX, currentLayout.pagePadding, currentLayout.columnWidth, currentLayout.columnGap, currentLayout.visibleColumns),
@@ -708,15 +783,32 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
     window.requestAnimationFrame(() => element.focus({ preventScroll: true }));
   }, [pageLayout, virtualPageCount]);
 
+  useEffect(() => {
+    setActiveFootnote(null);
+  }, [bookId, pageNumber, virtualPageIndex]);
+
   const openFootnote = useCallback((targetKey: string, anchor: HTMLElement) => {
     footnoteOriginRef.current.set(targetKey, anchor.id);
-    const note = window.document.getElementById(pdfFootnoteTargetId(targetKey));
-    if (note) jumpToPdfElement(note, Number(note.dataset.pdfSourcePage) || pageNumber);
-  }, [jumpToPdfElement, pageNumber]);
+    const data = findPdfFootnoteContent(readingBlocksRef.current, targetKey) ?? {
+      targetKey,
+      kind: anchor.hasAttribute("data-pdf-reference-citation") ? "reference" : "footnote",
+      marker: anchor.textContent?.trim() ?? "",
+      paragraphs: [],
+    };
+    setActiveFootnote((current) => (
+      current?.originId === anchor.id
+        ? null
+        : { targetKey, originId: anchor.id, anchor, data }
+    ));
+  }, []);
 
   const returnToFootnoteReference = useCallback((targetKey: string) => {
     const referenceId = footnoteOriginRef.current.get(targetKey);
-    const reference = referenceId ? window.document.getElementById(referenceId) : null;
+    const escapedKey = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(targetKey) : targetKey;
+    const reference = (referenceId ? window.document.getElementById(referenceId) : null)
+      ?? window.document.querySelector<HTMLElement>(
+        `[data-pdf-footnote-reference="${escapedKey}"], [data-pdf-reference-citation="${escapedKey}"]`,
+      );
     if (reference) jumpToPdfElement(reference, Number(reference.dataset.pdfSourcePage) || pageNumber);
   }, [jumpToPdfElement, pageNumber]);
 
@@ -890,15 +982,31 @@ export default function PdfDocumentReader({ bookId, annotations, theme, fontSize
         <PdfReadingClipFrame width={readingBlocks.length === 0 ? undefined : pageLayout?.articleWidth}>
           {textLoading
             ? <Stack spacing={1.5} sx={{ height: "100%", alignItems: "center", justifyContent: "center" }}><CircularProgress size={30} /><Typography sx={{ color: theme.muted }}>{t("reader.pdf.parsingPage", { page: pageNumber })}</Typography></Stack>
-            : <PdfPagedText textRef={readingTextRef} document={document!} blocks={readingBlocks} sourcePageStarts={sourcePageStartsRef.current} pageNumber={pageNumber} theme={theme} fontFamily={fontFamily} fontSize={fontSize} layout={pageLayout} pageIndex={virtualPageIndex} turning={turning} onPageCountChange={handleVirtualPageCountChange} onOpenFootnote={openFootnote} onReturnToReference={returnToFootnoteReference} onCaptureSelection={() => captureSelection(pageNumber)} />}
+            : <PdfPagedText textRef={readingTextRef} document={document!} blocks={readingBlocks} sourcePageStarts={sourcePageStartsRef.current} pageNumber={pageNumber} theme={theme} fontFamily={fontFamily} fontSize={fontSize} layout={pageLayout} pageIndex={virtualPageIndex} turning={turning} activeFootnoteKey={activeFootnote?.targetKey} onPageCountChange={handleVirtualPageCountChange} onOpenFootnote={openFootnote} onReturnToReference={returnToFootnoteReference} onCaptureSelection={() => captureSelection(pageNumber)} />}
         </PdfReadingClipFrame>
         <PageTurnShade />
       </Box>
       <Stack component="nav" aria-label={t("reader.pdf.navAriaLabel")} className="pdf-reader-pagination" direction="row" spacing={1} sx={{ ...readerWidthSx, flex: `0 0 ${tokens.layout.readerControlHeight}px`, minHeight: tokens.layout.readerControlHeight, alignItems: "center", justifyContent: "center", overflowX: "auto", py: 0.75, bgcolor: theme.background, color: theme.foreground, borderTop: "1px solid", borderColor: "divider" }}>
         <IconButton color="inherit" aria-label={t("reader.pdf.prevPageAriaLabel")} disabled={turning || !canPrevious} onClick={goPrevious} sx={{ width: tokens.layout.touchTarget, height: tokens.layout.touchTarget }}><NavigateBeforeRounded /></IconButton>
-        <Typography variant="body2" sx={{ minWidth: 0, flex: "1 1 auto", textAlign: "center", whiteSpace: "nowrap", color: theme.muted }}>{document ? t("reader.pdf.pageStatus", { page: displayedPosition.pageNumber, total: document.numPages }) : t("reader.pdf.opening")}</Typography>
+        <Typography variant="body2" sx={{ minWidth: 0, flex: "1 1 auto", textAlign: "center", whiteSpace: "nowrap", color: theme.muted }}>
+          {document
+            ? t("reader.pdf.pageStatus", {
+              page: displayedPosition.pageNumber,
+              total: document.numPages,
+              percent: Math.round(displayedPosition.progress * 100),
+            })
+            : t("reader.pdf.opening")}
+        </Typography>
         <IconButton color="inherit" aria-label={t("reader.pdf.nextPageAriaLabel")} disabled={turning || !canNext} onClick={goNext} sx={{ width: tokens.layout.touchTarget, height: tokens.layout.touchTarget }}><NavigateNextRounded /></IconButton>
       </Stack>
+      <ReaderFootnotePopover
+        open={Boolean(activeFootnote)}
+        onClose={() => setActiveFootnote(null)}
+        anchorEl={activeFootnote?.anchor}
+        footnote={activeFootnote?.data ?? null}
+        theme={theme}
+        fontFamily={fontFamily}
+      />
     </Stack>
   );
 }
@@ -907,7 +1015,7 @@ export function PdfReadingClipFrame({ children, width }: { children: ReactNode; 
   return <Box className="pdf-reading-clip-frame" sx={{ height: "100%", minHeight: 0, width: width ? `${width}px` : "100%", maxWidth: "100%", mx: "auto", overflow: "hidden" }}>{children}</Box>;
 }
 
-export function PdfPagedText({ textRef, document, blocks, sourcePageStarts, pageNumber, theme, fontFamily, fontSize, layout, pageIndex, turning, onPageCountChange, onOpenFootnote, onReturnToReference, onCaptureSelection }: {
+export function PdfPagedText({ textRef, document, blocks, sourcePageStarts, pageNumber, theme, fontFamily, fontSize, layout, pageIndex, turning, activeFootnoteKey, onPageCountChange, onOpenFootnote, onReturnToReference, onCaptureSelection }: {
   textRef: RefObject<HTMLDivElement | null>;
   document: PDFDocumentProxy;
   blocks: PdfSourceBlock[];
@@ -919,6 +1027,7 @@ export function PdfPagedText({ textRef, document, blocks, sourcePageStarts, page
   layout: ReaderPageLayout | null;
   pageIndex: number;
   turning: boolean;
+  activeFootnoteKey?: string;
   onPageCountChange: (count: number, sourcePageStarts: Array<[number, number]>) => void;
   onOpenFootnote: (targetKey: string, anchor: HTMLElement) => void;
   onReturnToReference: (targetKey: string) => void;
@@ -933,7 +1042,7 @@ export function PdfPagedText({ textRef, document, blocks, sourcePageStarts, page
   const visibleColumns = layout?.visibleColumns ?? 1;
   const columnWidth = layout?.columnWidth ?? null;
   const columnGap = layout?.columnGap ?? tokens.layout.readerPageGap;
-  const pagePadding = layout?.pagePadding ?? tokens.spacing[5];
+  const pagePadding = layout?.pagePadding ?? 0;
   const displayBlocks = blocks;
   const footnoteTargetKeys = useMemo(() => new Set(
     displayBlocks.flatMap(({ block, footnoteTargetKey }) => block?.kind === "footnote" && footnoteTargetKey ? [footnoteTargetKey] : []),
@@ -1038,7 +1147,7 @@ export function PdfPagedText({ textRef, document, blocks, sourcePageStarts, page
               const sourcePage = part.source.pageNumber;
               const text = part.source.block!.text;
               return <Fragment key={`${sourcePage}-${part.index}`}>
-                <PdfInlineText text={text} pageNumber={sourcePage} blockIndex={part.index} chapterIndex={part.source.chapterIndex ?? 0} sourceStart={part.sourceStart} footnoteTargetKeys={footnoteTargetKeys} referenceTargetKeys={referenceTargetKeys} onOpenFootnote={onOpenFootnote} />
+                <PdfInlineText text={text} pageNumber={sourcePage} blockIndex={part.index} chapterIndex={part.source.chapterIndex ?? 0} sourceStart={part.sourceStart} footnoteTargetKeys={footnoteTargetKeys} referenceTargetKeys={referenceTargetKeys} activeFootnoteKey={activeFootnoteKey} onOpenFootnote={onOpenFootnote} />
                 {partIndex < group.length - 1 && pdfPageBoundarySeparator(text, group[partIndex + 1]!.source.block!.text)}
               </Fragment>;
             })}
@@ -1053,24 +1162,24 @@ export function PdfPagedText({ textRef, document, blocks, sourcePageStarts, page
         return <Fragment key={`${sourcePageNumber}-${index}`}>
           {imagePage
             ? <Box data-pdf-source-page={sourcePageNumber} data-pdf-image-page="" data-pdf-source-marker={sourceStart ? "" : undefined} sx={{ height: "100%", minHeight: "100%", breakInside: "avoid" }}>{imageIsNearViewport && <PdfImageSpread document={document} pageNumber={sourcePageNumber} spread={false} muted={theme.muted} />}</Box>
-            : <PdfReadingBlockView source={source} block={block!} index={index} pageNumber={sourcePageNumber} sourceStart={sourceStart} footnoteTargetKeys={footnoteTargetKeys} referenceTargetKeys={referenceTargetKeys} onOpenFootnote={onOpenFootnote} onReturnToReference={onReturnToReference} />}
+            : <PdfReadingBlockView source={source} block={block!} index={index} pageNumber={sourcePageNumber} sourceStart={sourceStart} footnoteTargetKeys={footnoteTargetKeys} referenceTargetKeys={referenceTargetKeys} activeFootnoteKey={activeFootnoteKey} onOpenFootnote={onOpenFootnote} onReturnToReference={onReturnToReference} />}
         </Fragment>;
       })}
     </Box>
   );
 }
 
-function PdfReadingBlockView({ source, block, index, pageNumber, sourceStart, footnoteTargetKeys, referenceTargetKeys, onOpenFootnote, onReturnToReference }: { source: PdfSourceBlock; block: PdfReadingBlock; index: number; pageNumber: number; sourceStart: boolean; footnoteTargetKeys: ReadonlySet<string>; referenceTargetKeys: ReadonlySet<string>; onOpenFootnote: (targetKey: string, anchor: HTMLElement) => void; onReturnToReference: (targetKey: string) => void }) {
+function PdfReadingBlockView({ source, block, index, pageNumber, sourceStart, footnoteTargetKeys, referenceTargetKeys, activeFootnoteKey, onOpenFootnote, onReturnToReference }: { source: PdfSourceBlock; block: PdfReadingBlock; index: number; pageNumber: number; sourceStart: boolean; footnoteTargetKeys: ReadonlySet<string>; referenceTargetKeys: ReadonlySet<string>; activeFootnoteKey?: string; onOpenFootnote: (targetKey: string, anchor: HTMLElement) => void; onReturnToReference: (targetKey: string) => void }) {
   const { t } = useI18n();
   const chapterIndex = source.chapterIndex ?? 0;
-  const inlineText = (text: string) => <PdfInlineText text={text} pageNumber={pageNumber} blockIndex={index} chapterIndex={chapterIndex} sourceStart={sourceStart} footnoteTargetKeys={footnoteTargetKeys} referenceTargetKeys={referenceTargetKeys} onOpenFootnote={onOpenFootnote} />;
+  const inlineText = (text: string) => <PdfInlineText text={text} pageNumber={pageNumber} blockIndex={index} chapterIndex={chapterIndex} sourceStart={sourceStart} footnoteTargetKeys={footnoteTargetKeys} referenceTargetKeys={referenceTargetKeys} activeFootnoteKey={activeFootnoteKey} onOpenFootnote={onOpenFootnote} />;
   if (block.kind === "footnote") {
     const targetKey = source.footnoteTargetKey;
     return <Box component="aside" role="note" tabIndex={-1} id={targetKey ? pdfFootnoteTargetId(targetKey) : undefined} data-pdf-footnote-key={targetKey} data-pdf-source-page={pageNumber} data-pdf-source-marker={sourceStart ? "" : undefined} sx={{ mt: `${tokens.spacing[6]}px`, pt: `${tokens.spacing[4]}px`, minWidth: 0, maxWidth: "100%", borderTop: 1, borderColor: "divider", scrollMargin: `${tokens.spacing[6]}px`, breakInside: "avoid", overflowWrap: "anywhere" }}>
       <Stack direction="row" sx={{ alignItems: "flex-start", gap: `${tokens.spacing[3]}px`, minWidth: 0, maxWidth: "100%" }}>
         {block.marker && (targetKey
-          ? <Box component="button" type="button" aria-label={t("reader.pdf.returnToReferenceAriaLabel", { marker: block.marker })} onClick={() => onReturnToReference(targetKey)} sx={{ appearance: "none", background: "none", border: 0, borderRadius: 0, p: 0, m: 0, boxShadow: "none", cursor: "pointer", flexShrink: 0, color: "primary.main", fontFamily: "inherit", fontSize: tokens.typography.fontSize.bodySm, fontWeight: tokens.typography.fontWeight.semibold, lineHeight: tokens.typography.lineHeight.body, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" } }}>{block.marker}</Box>
-          : <Box component="span" sx={{ flexShrink: 0, color: "text.secondary", fontSize: tokens.typography.fontSize.bodySm, lineHeight: tokens.typography.lineHeight.body }}>{block.marker}</Box>)}
+          ? <Box component="button" type="button" aria-label={t("reader.pdf.returnToReferenceAriaLabel", { marker: block.marker })} onClick={() => onReturnToReference(targetKey)} sx={{ appearance: "none", background: "none", border: 0, borderRadius: 0, p: 0, m: 0, boxShadow: "none", cursor: "pointer", flexShrink: 0, color: "primary.main", fontFamily: "inherit", fontSize: tokens.typography.fontSize.bodySm, fontWeight: tokens.typography.fontWeight.semibold, lineHeight: tokens.typography.lineHeight.body, "&:hover": { textDecoration: "underline" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" } }}>{block.marker}</Box>
+          : <Box component="span" sx={{ flexShrink: 0, color: "primary.main", fontSize: tokens.typography.fontSize.bodySm, fontWeight: tokens.typography.fontWeight.semibold, lineHeight: tokens.typography.lineHeight.body }}>{block.marker}</Box>)}
         <Typography component="p" sx={{ m: 0, minWidth: 0, maxWidth: "100%", flex: "1 1 auto", color: "text.secondary", fontFamily: "inherit", fontSize: tokens.typography.fontSize.bodySm, lineHeight: tokens.typography.lineHeight.body, overflowWrap: "anywhere", wordBreak: "break-word" }}>{block.text}</Typography>
       </Stack>
     </Box>;
@@ -1092,15 +1201,15 @@ function PdfReadingBlockView({ source, block, index, pageNumber, sourceStart, fo
     const targetKey = source.referenceTargetKey;
     return <Box component="aside" role="doc-biblioentry" tabIndex={targetKey ? -1 : undefined} id={targetKey ? pdfFootnoteTargetId(targetKey) : undefined} data-pdf-reference-key={targetKey} data-pdf-source-page={pageNumber} sx={{ display: "flex", alignItems: "flex-start", gap: `${tokens.spacing[3]}px`, mt: `${tokens.spacing[3]}px`, minWidth: 0, maxWidth: "100%", scrollMargin: `${tokens.spacing[6]}px`, breakInside: "avoid", overflowWrap: "anywhere" }}>
       {block.marker && (targetKey
-        ? <Box component="button" type="button" aria-label={t("reader.pdf.returnToReferenceAriaLabel", { marker: block.marker })} onClick={() => onReturnToReference(targetKey)} sx={{ appearance: "none", background: "none", border: 0, borderRadius: 0, p: 0, m: 0, boxShadow: "none", cursor: "pointer", flexShrink: 0, color: "primary.main", fontFamily: "inherit", fontSize: tokens.typography.fontSize.bodySm, fontWeight: tokens.typography.fontWeight.semibold, lineHeight: tokens.typography.lineHeight.body, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" } }}>{block.marker}</Box>
-        : <Box component="span" sx={{ flexShrink: 0, color: "text.secondary", fontSize: tokens.typography.fontSize.bodySm, lineHeight: tokens.typography.lineHeight.body }}>{block.marker}</Box>)}
+        ? <Box component="button" type="button" aria-label={t("reader.pdf.returnToReferenceAriaLabel", { marker: block.marker })} onClick={() => onReturnToReference(targetKey)} sx={{ appearance: "none", background: "none", border: 0, borderRadius: 0, p: 0, m: 0, boxShadow: "none", cursor: "pointer", flexShrink: 0, color: "primary.main", fontFamily: "inherit", fontSize: tokens.typography.fontSize.bodySm, fontWeight: tokens.typography.fontWeight.semibold, lineHeight: tokens.typography.lineHeight.body, "&:hover": { textDecoration: "underline" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" } }}>{block.marker}</Box>
+        : <Box component="span" sx={{ flexShrink: 0, color: "primary.main", fontSize: tokens.typography.fontSize.bodySm, fontWeight: tokens.typography.fontWeight.semibold, lineHeight: tokens.typography.lineHeight.body }}>{block.marker}</Box>)}
       <Typography component="p" sx={{ m: 0, minWidth: 0, maxWidth: "100%", flex: "1 1 auto", color: "text.secondary", fontFamily: "inherit", fontSize: tokens.typography.fontSize.bodySm, lineHeight: tokens.typography.lineHeight.body, overflowWrap: "anywhere", wordBreak: "break-word" }}>{block.text}</Typography>
     </Box>;
   }
   return <Typography component="p" data-pdf-source-page={pageNumber} sx={{ m: 0, mb: `${tokens.spacing[5]}px`, color: "inherit", fontFamily: "inherit", fontSize: "inherit", lineHeight: tokens.typography.lineHeight.body, textAlign: "justify", textIndent: index === 0 ? 0 : "2em" }}>{inlineText(block.text)}</Typography>;
 }
 
-function PdfInlineText({ text, pageNumber, blockIndex, chapterIndex = 0, sourceStart = false, footnoteTargetKeys, referenceTargetKeys, onOpenFootnote }: { text: string; pageNumber: number; blockIndex: number; chapterIndex?: number; sourceStart?: boolean; footnoteTargetKeys: ReadonlySet<string>; referenceTargetKeys: ReadonlySet<string>; onOpenFootnote: (targetKey: string, anchor: HTMLElement) => void }) {
+function PdfInlineText({ text, pageNumber, blockIndex, chapterIndex = 0, sourceStart = false, footnoteTargetKeys, referenceTargetKeys, activeFootnoteKey, onOpenFootnote }: { text: string; pageNumber: number; blockIndex: number; chapterIndex?: number; sourceStart?: boolean; footnoteTargetKeys: ReadonlySet<string>; referenceTargetKeys: ReadonlySet<string>; activeFootnoteKey?: string; onOpenFootnote: (targetKey: string, anchor: HTMLElement) => void }) {
   const { t } = useI18n();
   return splitPdfInlineFootnoteReferences(text).map((part, partIndex) => {
     if (part.kind === "text") return <Box component="span" data-pdf-text data-pdf-source-page={pageNumber} data-pdf-source-marker={sourceStart && partIndex === 0 ? "" : undefined} key={`${partIndex}-${part.text}`}>{part.text}</Box>;
@@ -1109,7 +1218,11 @@ function PdfInlineText({ text, pageNumber, blockIndex, chapterIndex = 0, sourceS
     const isFootnoteReference = footnoteTargetKeys.has(footnoteKey);
     const targetKey = isFootnoteReference ? footnoteKey : referenceTargetKeys.has(referenceKey) ? referenceKey : undefined;
     const id = `pdf-footnote-ref-${pageNumber}-${targetKey}-${blockIndex}-${partIndex}`;
-    if (!targetKey) return <Box component="span" data-pdf-source-page={pageNumber} data-pdf-source-marker={sourceStart && partIndex === 0 ? "" : undefined} key={id} sx={{ fontSize: "0.72em", lineHeight: 1, verticalAlign: "super" }}>{part.marker}</Box>;
+    if (!targetKey) {
+      if (part.raw) return <Box component="span" data-pdf-text data-pdf-source-page={pageNumber} data-pdf-source-marker={sourceStart && partIndex === 0 ? "" : undefined} key={`${partIndex}-${part.raw}`}>{part.raw}</Box>;
+      return <Box component="span" data-pdf-source-page={pageNumber} data-pdf-source-marker={sourceStart && partIndex === 0 ? "" : undefined} key={id} sx={{ fontSize: "0.72em", lineHeight: 1, verticalAlign: "super", whiteSpace: "nowrap" }}>{part.marker}</Box>;
+    }
+    const isOpen = activeFootnoteKey === targetKey;
     return (
       <Box
         component="button"
@@ -1119,10 +1232,12 @@ function PdfInlineText({ text, pageNumber, blockIndex, chapterIndex = 0, sourceS
         id={id}
         data-pdf-footnote-reference={isFootnoteReference ? targetKey : undefined}
         data-pdf-reference-citation={isFootnoteReference ? undefined : targetKey}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
         aria-label={isFootnoteReference ? t("reader.pdf.viewFootnoteAriaLabel", { marker: part.marker }) : t("reader.pdf.viewReferenceAriaLabel", { marker: part.marker })}
         onClick={(event: MouseEvent<HTMLButtonElement>) => onOpenFootnote(targetKey, event.currentTarget)}
         key={id}
-        sx={{ appearance: "none", background: "none", border: 0, borderRadius: 0, display: "inline", minWidth: 0, p: 0, m: 0, boxShadow: "none", cursor: "pointer", color: "inherit", fontFamily: "inherit", fontSize: "0.72em", fontWeight: "inherit", lineHeight: 1, verticalAlign: "super", textIndent: 0, textDecoration: "none", "&:hover": { textDecoration: "underline" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" } }}
+        sx={{ appearance: "none", background: "none", border: 0, borderRadius: 0, display: "inline", minWidth: 0, p: 0, m: 0, boxShadow: "none", cursor: "pointer", color: "primary.main", fontFamily: "inherit", fontSize: "0.72em", fontWeight: tokens.typography.fontWeight.semibold, lineHeight: 1, verticalAlign: "super", whiteSpace: "nowrap", textIndent: 0, textDecoration: isOpen ? "underline" : "none", "&:hover": { textDecoration: "underline" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" } }}
       >
         {part.marker}
       </Box>

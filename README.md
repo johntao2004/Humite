@@ -66,14 +66,39 @@ docker compose up -d
 
 > 如需从本地源码构建镜像再启动，可执行 `docker compose up -d --build`。
 
-### 首次启动与日常运维
+### 首次启动、NAS 一键升级与旧版本升级
 
 - **创建主人（Owner）账号**：服务就绪后在浏览器打开 **`http://localhost:8080/setup`**（若修改过 `HUMITE_HTTP_PORT` 请替换为对应端口），按引导创建首个 **Owner** 账户。完成初始化后即可在管理设置中配置存储目录扫描、家庭成员权限、动态验证码（2FA）加密书库、在线元数据与 AI 辅助。
+- **零密钥发现新版本**：Humite 默认无需填写 GitHub Token，会自动通过公开静态清单与 Atom 源检查新版本（不再受匿名 GitHub REST API 每小时 60 次限流困扰）。
+- **按需开启应用内“一键升级”**：
+  - 默认 `compose.yaml` 保持**最小权限原则**，不挂载 `/var/run/docker.sock`；页面发现新版本后会给出安全的命令行升级步骤。
+  - **方案 A · 受限代理边车模式（推荐）**：通过独立隔离的 `docker-socket-proxy`（仅放行容器与镜像更新接口，禁用 `exec`/卷挂载/密钥访问）开启设置页一键升级：
+    ```bash
+    bash docker/deploy.sh --self-update-proxy
+    # 或手动执行：
+    docker compose -f compose.yaml -f docker/compose.socket-proxy.yaml up -d
+    ```
+  - **方案 B · 宿主机组权限挂载模式**：仅向 `app` 容器挂载 `/var/run/docker.sock`，不以 `root` 运行应用，`deploy.sh` 会自动探测宿主机 Docker Socket 的 GID 并写入 `.env`：
+    ```bash
+    bash docker/deploy.sh --self-update
+    # 如需手动指定宿主机 docker 组 GID：
+    HUMITE_DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) docker compose -f compose.yaml -f docker/compose.self-update.yaml up -d
+    ```
+  - 关闭一键升级并恢复默认最小权限：`bash docker/deploy.sh --disable-self-update`。
+- **国内网络与镜像加速**：可在 `.env` 中设置 `HUMITE_IMAGE`（例如 `ghcr.nju.edu.cn/johntao2004/humite:latest`）与 `HUMITE_DOCKER_PROXY_IMAGE`，并按需调整 `HUMITE_UPDATES_DOCKER_PULL_TIMEOUT`（默认 `15m`）。开启应用内一键升级时，Humite 会沿用 `HUMITE_IMAGE` 的仓库前缀拉取对应版本镜像，同时兼容 `v1.1.0` 与 `1.1.0` 标签格式。
+- **从 `v1.0.x` 旧版本平滑升级**：
+  - 旧版本镜像尚未注入发版语义版本号且默认未挂载一键升级配置，升级到新版建议先在项目目录执行一次命令行更新（数据库卷 `humite-postgres` 与密钥/字体数据卷 `humite-data` 会完整保留，无需重新初始化）：
+    ```bash
+    git pull
+    bash docker/deploy.sh --self-update-proxy   # 如暂不开启一键升级，直接运行 bash docker/deploy.sh
+    ```
+  - 若使用手动 Docker Compose 部署，可执行 `docker compose pull && docker compose up -d --remove-orphans`。完成这次更新后，后续新版本即可直接在设置页点击“一键升级”。
 - **常用容器运维命令**：
 
 | 操作 | 快捷脚本（已安装 pnpm） | 原生 Docker Compose 命令 |
 | --- | --- | --- |
 | 启动 / 更新服务 | `pnpm docker:up` | `bash docker/deploy.sh` |
+| 启用边车代理一键升级 | `bash docker/deploy.sh --self-update-proxy` | `docker compose -f compose.yaml -f docker/compose.socket-proxy.yaml up -d` |
 | 本地源码重建并启动 | `pnpm docker:build` | `docker compose up -d --build` |
 | 查看实时运行日志 | `pnpm docker:logs` | `docker compose logs -f` |
 | 停止并移除容器（保留数据卷） | `pnpm docker:down` | `docker compose down` |
@@ -180,6 +205,12 @@ docker compose up -d
 | `HUMITE_UPLOAD_MAX_COVER_SIZE` | `20971520` | 封面图片上传上限（字节，默认 20 MiB） |
 | `HUMITE_METADATA_OPEN_LIBRARY_ENABLED` | `true` | 是否默认开启 Open Library 在线书目匹配 |
 | `HUMITE_UID` / `HUMITE_GID` | `1000` / `1000` | 容器进程 UID / GID，建议与 NAS 挂载目录权限保持一致 |
+| `HUMITE_IMAGE` | `ghcr.io/johntao2004/humite:latest` | 应用镜像地址（可改为国内加速镜像源，一键升级会自动沿用同一仓库前缀） |
+| `HUMITE_DOCKER_PROXY_IMAGE` | `ghcr.io/tecnativa/docker-socket-proxy:latest` | 启用 `--self-update-proxy` 时使用的受限代理镜像 |
+| `HUMITE_SELF_UPDATE` | `off` | `deploy.sh` 记忆的一键升级模式（`off` / `proxy` / `socket`） |
+| `HUMITE_DOCKER_GID` | `999` | `--self-update` 模式下挂载 `/var/run/docker.sock` 的宿主机组 GID（`deploy.sh` 自动探测） |
+| `HUMITE_UPDATES_MANIFEST_URL` | 官方 `updates` 分支静态清单 | 自定义静态版本清单 URL（零密钥检查更新） |
+| `HUMITE_UPDATES_DOCKER_PULL_TIMEOUT` | `15m` | 一键升级拉取新版本镜像的超时时间 |
 | `TZ` | `Asia/Shanghai` | 容器与数据库时区 |
 
 ---

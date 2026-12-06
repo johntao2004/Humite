@@ -6,6 +6,7 @@ import com.elexvx.humite.ai.AiMetadataService;
 import com.elexvx.humite.ai.AiSettingsService;
 import com.elexvx.humite.audit.AuditService;
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.catalog.BookIdentifier;
 import com.elexvx.humite.catalog.DisplayCatalogService;
 import com.elexvx.humite.catalog.knowledge.KnowledgeDraft;
 import com.elexvx.humite.catalog.knowledge.KnowledgeDraftService;
@@ -72,7 +73,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class BookUploadService {
     private static final Logger log = LoggerFactory.getLogger(BookUploadService.class);
     private static final Set<String> METADATA_SOURCE_FIELDS = Set.of("title", "subtitle", "authors", "translators",
-            "language", "publisher", "publishedDate", "isbn", "description", "authorBiography",
+            "language", "publisher", "publishedDate", "isbn", "identifiers", "rating", "description", "authorBiography",
             "tableOfContents", "subjectCodes", "series", "seriesIndex", "tags");
 
     private final BookUploadRepository uploads;
@@ -285,10 +286,18 @@ public class BookUploadService {
         if (requested.title() != null && !requested.title().isBlank()) {
             target = com.elexvx.humite.filemanagement.BookTitleFilename.inDirectory(target, requested.title(), upload.format(), paths);
         }
+        List<BookIdentifier> normalizedIdentifiers = requested.identifiers() != null
+                ? BookIdentifier.normalize(requested.identifiers())
+                : BookIdentifier.deriveFromIsbn(blank(requested.isbn()));
+        String effectiveIsbn = requested.identifiers() != null
+                ? BookIdentifier.extractIsbn(normalizedIdentifiers)
+                : blank(requested.isbn());
+        Integer normalizedRating = BookIdentifier.normalizeRating(requested.rating());
         MetadataDraft sanitized = new MetadataDraft(draftTitle(requested.title()), blank(requested.subtitle()), clean(requested.authors()),
                 clean(requested.translators()), blank(requested.language()), blank(requested.publisher()), blank(requested.publishedDate()),
-                blank(requested.isbn()), blank(requested.description()), blank(requested.series()), requested.seriesIndex(), clean(requested.tags()),
-                upload.draftMetadata().pageCount(), upload.draftMetadata().wordCount(), requested.sources(), target, requested.publiclyVisible(), com.elexvx.humite.catalog.ThemaSubjects.validate(requested.subjectCodes()),
+                effectiveIsbn, normalizedIdentifiers, normalizedRating, blank(requested.description()), blank(requested.series()),
+                requested.seriesIndex(), clean(requested.tags()), upload.draftMetadata().pageCount(), upload.draftMetadata().wordCount(),
+                requested.sources(), target, requested.publiclyVisible(), com.elexvx.humite.catalog.ThemaSubjects.validate(requested.subjectCodes()),
                 blank(requested.authorBiography()), blank(requested.tableOfContents()),
                 requested.knowledgeDraft() == null ? upload.draftMetadata().knowledgeDraft() : requested.knowledgeDraft(),
                 validateKnowledgeTerms(requested.knowledgeTerms() == null
@@ -304,9 +313,10 @@ public class BookUploadService {
         markChanges(sources, upload.draftMetadata(), sanitized, requested.sources(), upload.metadataCandidates());
         MetadataDraft normalized = new MetadataDraft(sanitized.title(), sanitized.subtitle(), sanitized.authors(),
                 sanitized.translators(), sanitized.language(), sanitized.publisher(), sanitized.publishedDate(), sanitized.isbn(),
-                sanitized.description(), sanitized.series(), sanitized.seriesIndex(), sanitized.tags(), sanitized.pageCount(),
-                sanitized.wordCount(), sources, sanitized.targetPath(), sanitized.publiclyVisible(), sanitized.subjectCodes(),
-                sanitized.authorBiography(), sanitized.tableOfContents(), sanitized.knowledgeDraft(), sanitized.knowledgeTerms());
+                sanitized.identifiers(), sanitized.rating(), sanitized.description(), sanitized.series(), sanitized.seriesIndex(),
+                sanitized.tags(), sanitized.pageCount(), sanitized.wordCount(), sources, sanitized.targetPath(),
+                sanitized.publiclyVisible(), sanitized.subjectCodes(), sanitized.authorBiography(), sanitized.tableOfContents(),
+                sanitized.knowledgeDraft(), sanitized.knowledgeTerms());
         if (!uploads.updateDraft(id, normalized)) {
             throw ApiException.localizedConflict("UPLOAD_STATE", "error.upload.state_committing_no_edit");
         }
@@ -409,9 +419,6 @@ public class BookUploadService {
 
     private UploadTextSource requireTextSource(UUID id, Principal principal) {
         var manager = actorUser(principal);
-        if (!manager.canManageFiles()) {
-            throw ApiException.localizedForbidden("UPLOAD_TEXT_FORBIDDEN", "error.upload.text_forbidden");
-        }
         var upload = requireReady(owned(id, manager.id()));
         if (upload.expiresAt() == null || !upload.expiresAt().isAfter(OffsetDateTime.now())) {
             throw ApiException.localizedConflict("UPLOAD_EXPIRED", "error.upload.expired_for_text");
@@ -439,11 +446,12 @@ public class BookUploadService {
 
     private MetadataDraft namedDraft(MetadataDraft draft, BookFormat format) {
         return new MetadataDraft(draft.title(), draft.subtitle(), draft.authors(), draft.translators(), draft.language(),
-                draft.publisher(), draft.publishedDate(), draft.isbn(), draft.description(), draft.series(), draft.seriesIndex(),
-                draft.tags(), draft.pageCount(), draft.wordCount(), draft.sources(),
+                draft.publisher(), draft.publishedDate(), draft.isbn(), draft.identifiers(), draft.rating(),
+                draft.description(), draft.series(), draft.seriesIndex(), draft.tags(), draft.pageCount(),
+                draft.wordCount(), draft.sources(),
                 com.elexvx.humite.filemanagement.BookTitleFilename.inDirectory(draft.targetPath(), draft.title(), format, paths),
-                draft.publiclyVisible(), draft.subjectCodes(), draft.authorBiography(), draft.tableOfContents(), draft.knowledgeDraft(),
-                draft.knowledgeTerms());
+                draft.publiclyVisible(), draft.subjectCodes(), draft.authorBiography(), draft.tableOfContents(),
+                draft.knowledgeDraft(), draft.knowledgeTerms());
     }
 
     private List<String> validateKnowledgeTerms(List<String> values) {
@@ -579,8 +587,10 @@ public class BookUploadService {
             var inspection = inspector.inspect(target, upload.format());
             var attributes = Files.readAttributes(target, java.nio.file.attribute.BasicFileAttributes.class);
             ExtractedBook metadata = new ExtractedBook(draft.title(), draft.subtitle(), draft.authors(), draft.translators(),
-                    draft.description(), draft.language(), draft.publisher(), draft.publishedDate(), draft.isbn(), draft.series(),
-                    draft.seriesIndex(), draft.tags(), upload.coverCacheKey(), draft.pageCount(), draft.wordCount(), draft.subjectCodes(), draft.authorBiography(), draft.tableOfContents());
+                    draft.description(), draft.language(), draft.publisher(), draft.publishedDate(), draft.isbn(),
+                    draft.identifiers(), draft.rating(), draft.series(), draft.seriesIndex(), draft.tags(),
+                    upload.coverCacheKey(), draft.pageCount(), draft.wordCount(), draft.subjectCodes(),
+                    draft.authorBiography(), draft.tableOfContents());
             String sourcesJson = json.writeValueAsString(draft.sources());
             String[] overrides = draft.sources().entrySet().stream().filter(entry -> entry.getValue() == MetadataSource.MANUAL)
                     .map(Map.Entry::getKey).toArray(String[]::new);
@@ -750,6 +760,8 @@ public class BookUploadService {
         validateLength(draft.publisher(), 500);
         validateLength(draft.publishedDate(), 40);
         validateLength(draft.isbn(), 40);
+        BookIdentifier.normalize(draft.identifiers());
+        BookIdentifier.normalizeRating(draft.rating());
         validateLength(draft.description(), 20_000);
         validateLength(draft.series(), 500);
         validateLength(draft.authorBiography(), 20_000);
@@ -844,6 +856,8 @@ public class BookUploadService {
         mark(sources, "publisher", before.publisher(), after.publisher(), requestedSources, after, candidates);
         mark(sources, "publishedDate", before.publishedDate(), after.publishedDate(), requestedSources, after, candidates);
         mark(sources, "isbn", before.isbn(), after.isbn(), requestedSources, after, candidates);
+        mark(sources, "identifiers", before.identifiers(), after.identifiers(), requestedSources, after, candidates);
+        mark(sources, "rating", before.rating(), after.rating(), requestedSources, after, candidates);
         mark(sources, "description", before.description(), after.description(), requestedSources, after, candidates);
         mark(sources, "authorBiography", before.authorBiography(), after.authorBiography(), requestedSources, after, candidates);
         mark(sources, "tableOfContents", before.tableOfContents(), after.tableOfContents(), requestedSources, after, candidates);
@@ -880,6 +894,9 @@ public class BookUploadService {
             case "publisher" -> blank(candidate.publisher()) != null && Objects.equals(blank(candidate.publisher()), draft.publisher());
             case "publishedDate" -> blank(candidate.publishedDate()) != null && Objects.equals(blank(candidate.publishedDate()), draft.publishedDate());
             case "isbn" -> blank(candidate.isbn()) != null && Objects.equals(blank(candidate.isbn()), draft.isbn());
+            case "identifiers" -> blank(candidate.isbn()) != null && draft.identifiers() != null
+                    && draft.identifiers().size() == 1
+                    && Objects.equals(blank(candidate.isbn()), BookIdentifier.extractIsbn(draft.identifiers()));
             case "description" -> blank(candidate.description()) != null && Objects.equals(blank(candidate.description()), draft.description());
             case "tags" -> candidate.tags() != null && !candidate.tags().isEmpty() && clean(candidate.tags()).equals(draft.tags());
             default -> false;

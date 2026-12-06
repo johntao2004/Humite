@@ -408,7 +408,7 @@ export function LoginPage() {
         {errorMessage && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage}</Alert>}
         <Button type="submit" variant="contained" size="large" disabled={loading} sx={{ width: { xs: "100%", sm: "auto" } }}>{loading ? t("auth.login.submitting") : t("auth.login.submit")}</Button>
       </Form>
-      <Typography variant="body2" sx={{ mt: 2 }}><Link to="/forgot-password">{t("auth.login.forgotPassword")}</Link></Typography>
+      <Typography variant="body2" sx={{ mt: 2 }}><Link className="bk-auth-link" to="/forgot-password">{t("auth.login.forgotPassword")}</Link></Typography>
       {setupStatus.isSuccess && !setupStatus.isFetching && setupStatus.data.initialized === false && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>
           {t("auth.login.firstTimePrompt")}<Link to="/setup">{t("auth.login.createOwner")}</Link>

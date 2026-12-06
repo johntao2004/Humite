@@ -8,6 +8,8 @@ import jakarta.servlet.http.HttpSession;
 import java.time.Instant;
 import java.util.List;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,8 +18,16 @@ public class SessionLifecycleService {
     private final DSLContext db;
     private final UserRepository users;
     private final AuditService audit;
+    private final RolePermissionService permissions;
     public SessionLifecycleService(DSLContext db, UserRepository users, AuditService audit) {
-        this.db=db; this.users=users; this.audit=audit;
+        this(db, users, audit, (RolePermissionService) null);
+    }
+    @Autowired
+    public SessionLifecycleService(DSLContext db, UserRepository users, AuditService audit, ObjectProvider<RolePermissionService> permissions) {
+        this(db, users, audit, permissions == null ? null : permissions.getIfAvailable());
+    }
+    private SessionLifecycleService(DSLContext db, UserRepository users, AuditService audit, RolePermissionService permissions) {
+        this.db=db; this.users=users; this.audit=audit; this.permissions=permissions;
     }
     public int maxMinutes() {
         return db.fetchOne("select session_max_minutes from security_settings where id=1").get(0,Integer.class);
@@ -25,7 +35,10 @@ public class SessionLifecycleService {
     @Transactional
     public int savePolicy(String username, int minutes) {
         var actor=users.findByUsername(username).orElseThrow();
-        if(actor.role()!=UserRole.OWNER) throw ApiException.localizedForbidden("OWNER_REQUIRED","error.session.owner_required");
+        boolean allowed = permissions != null
+                ? permissions.snapshot(() -> username).grants().contains("settings.security.edit")
+                : actor.role() == UserRole.OWNER;
+        if(!allowed) throw ApiException.localizedForbidden("OWNER_REQUIRED","error.session.owner_required");
         if(minutes<5 || minutes>43200) throw ApiException.localizedConflict("INVALID_SESSION_DURATION","error.session.invalid_duration");
         db.execute("update security_settings set session_max_minutes=?,updated_at=now() where id=1",minutes);
         audit.record(actor.id(),"SESSION_POLICY_CHANGED","SECURITY","sessions",null,null,null,null,"SUCCEEDED","{}");

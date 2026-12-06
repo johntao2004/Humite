@@ -1,6 +1,7 @@
 package com.elexvx.humite.ingestion;
 
 import com.elexvx.humite.catalog.BookFormat;
+import com.elexvx.humite.catalog.BookIdentifier;
 import com.elexvx.humite.filemanagement.FileInspector.Inspection;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.ZoneOffset;
@@ -10,16 +11,30 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 @Repository
 public class CatalogIngestionRepository {
     private final DSLContext dsl;
+    private final ObjectMapper json;
 
     public CatalogIngestionRepository(DSLContext dsl) {
+        this(dsl, new ObjectMapper());
+    }
+
+    @Autowired
+    public CatalogIngestionRepository(DSLContext dsl, ObjectProvider<ObjectMapper> jsonProvider) {
+        this(dsl, jsonProvider == null ? new ObjectMapper() : jsonProvider.getIfAvailable(ObjectMapper::new));
+    }
+
+    private CatalogIngestionRepository(DSLContext dsl, ObjectMapper json) {
         this.dsl = dsl;
+        this.json = json == null ? new ObjectMapper() : json;
     }
 
     public String quickFingerprint(UUID rootId, String normalizedPath) {
@@ -172,11 +187,14 @@ public class CatalogIngestionRepository {
     private void insertBook(UUID bookId, ExtractedBook metadata, String sourcesJson, String[] overrides) {
         dsl.execute("""
                 insert into books(id, title, sort_title, subtitle, primary_author, description, language, publisher,
-                  published_date, isbn, series_index, cover_cache_key, metadata_sources, metadata_overrides, subject_codes, author_biography, table_of_contents)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::text[], ?, ?)
+                  published_date, isbn, identifiers, rating, series_index, cover_cache_key, metadata_sources,
+                  metadata_overrides, subject_codes, author_biography, table_of_contents)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::smallint, ?, ?, ?::jsonb, ?, ?::text[], ?, ?)
                 """, bookId, metadata.title(), metadata.title().toLowerCase(Locale.ROOT), metadata.subtitle(), metadata.author(),
                 metadata.description(), metadata.language(), metadata.publisher(), metadata.publishedDate(), metadata.isbn(),
-                metadata.seriesIndex(), metadata.coverCacheKey(), sourcesJson == null ? "{}" : sourcesJson, overrides, metadata.subjectCodes().toArray(String[]::new), metadata.authorBiography(), metadata.tableOfContents());
+                writeIdentifiers(metadata.identifiers()), metadata.rating(), metadata.seriesIndex(), metadata.coverCacheKey(),
+                sourcesJson == null ? "{}" : sourcesJson, overrides, metadata.subjectCodes().toArray(String[]::new),
+                metadata.authorBiography(), metadata.tableOfContents());
     }
 
     private void insertFile(UUID fileId, UUID bookId, UUID rootId, String relativePath, String normalizedPath,
@@ -208,13 +226,24 @@ public class CatalogIngestionRepository {
                   language = case when not ('language' = any(metadata_overrides)) then ? else language end,
                   publisher = case when not ('publisher' = any(metadata_overrides)) then ? else publisher end,
                   published_date = case when not ('publishedDate' = any(metadata_overrides)) then ? else published_date end,
-                  isbn = case when not ('isbn' = any(metadata_overrides)) then ? else isbn end,
+                  isbn = case when not ('isbn' = any(metadata_overrides)) and not ('identifiers' = any(metadata_overrides)) then ? else isbn end,
+                  identifiers = case when not ('identifiers' = any(metadata_overrides)) and not ('isbn' = any(metadata_overrides)) then ?::jsonb else identifiers end,
+                  rating = case when not ('rating' = any(metadata_overrides)) then ?::smallint else rating end,
                   series_index = case when not ('seriesIndex' = any(metadata_overrides)) then ? else series_index end,
                   cover_cache_key = coalesce(?, cover_cache_key), updated_at = now() where id = ?
                 """, metadata.title(), metadata.title().toLowerCase(Locale.ROOT), metadata.subtitle(), metadata.author(),
                 metadata.description(), metadata.authorBiography(), metadata.tableOfContents(), metadata.subjectCodes().toArray(String[]::new),
                 metadata.language(), metadata.publisher(), metadata.publishedDate(), metadata.isbn(),
+                writeIdentifiers(metadata.identifiers()), metadata.rating(),
                 metadata.seriesIndex(), metadata.coverCacheKey(), bookId);
+    }
+
+    private String writeIdentifiers(List<BookIdentifier> identifiers) {
+        try {
+            return json.writeValueAsString(identifiers == null ? List.of() : identifiers);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     private void applySeries(UUID bookId, String series, boolean force) {

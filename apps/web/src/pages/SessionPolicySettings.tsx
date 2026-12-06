@@ -3,7 +3,7 @@
 import { type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { usePermissions } from "../auth/permissions";
 import { SectionHeader } from "../components/PageHeader";
 import { AutoSaveError, useAutoSaveForm } from "../hooks/useAutoSaveForm";
 import { useI18n, type I18nContextValue } from "../i18n/I18nContext";
@@ -27,12 +27,12 @@ function validateSessionMinutes(
 
 export function SessionPolicySettings() {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { can } = usePermissions();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["session-policy"], queryFn: api.sessionPolicy });
   if (query.isPending) return <Skeleton active />;
   if (query.isError || !query.data) return <Alert severity="error">{t("settings.security.session.loadError")}</Alert>;
-  return <SessionPolicyForm initialMinutes={query.data.maxMinutes} canEdit={user?.role === "OWNER"} onSaved={(result) => client.setQueryData(["session-policy"], result)} />;
+  return <SessionPolicyForm initialMinutes={query.data.maxMinutes} canEdit={can("settings.security.edit")} onSaved={(result) => client.setQueryData(["session-policy"], result)} />;
 }
 
 function SessionPolicyForm({ initialMinutes, canEdit, onSaved }: {

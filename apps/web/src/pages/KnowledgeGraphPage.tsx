@@ -20,7 +20,7 @@ import { useI18n } from '../i18n/I18nContext';
 import { tokens } from '../theme/tokens';
 import { useHumiteTheme } from '../theme/HumiteThemeProvider';
 import { buildKnowledgeGraph, filterBooksByNode, knowledgeKey, searchKnowledgeBooks } from './knowledge-graph-model';
-import { fetchVirtualLibraryBooks } from './virtual-library-query';
+import { fetchPublicVirtualLibraryBooks, fetchVirtualLibraryBooks } from './virtual-library-query';
 import './knowledge-graph.css';
 
 const KnowledgeNetwork = lazy(() => import('./KnowledgeNetwork').then(module => ({ default: module.KnowledgeNetwork })));
@@ -57,12 +57,21 @@ export function KnowledgeGraphPage() {
   const [generationMessage, setGenerationMessage] = useState('');
   const graphRef = useRef<GraphInstance | null>(null);
   const { can, canVisit } = usePermissions();
-  const canGenerate = can("knowledge.generate");
+  const canGenerate = Boolean(user) && can("knowledge.generate");
   const mayConfigure = can("settings.ai.edit") && Boolean(canVisit?.("/settings", "#services/ai"));
   const { requireAiAvailable, presentAiUnavailableError, dialog: aiAvailabilityDialog } = useAiAvailability(mayConfigure);
-  const knowledgeQueryKey = ['book-knowledge', user?.id];
-  const catalog = useQuery({ queryKey: ['books', 'knowledge-graph', user?.id, locale], queryFn: ({ signal }) => fetchVirtualLibraryBooks(signal, locale), enabled: Boolean(user) });
-  const knowledgeQuery = useQuery({ queryKey: knowledgeQueryKey, queryFn: ({ signal }) => api.listBookKnowledge(signal), enabled: Boolean(user), refetchInterval: generating ? false : 30000 });
+  const knowledgeQueryKey = ['book-knowledge', user?.id ?? 'guest'];
+  const catalog = useQuery({
+    queryKey: ['books', 'knowledge-graph', user?.id ?? 'guest', locale],
+    queryFn: ({ signal }) => (user ? fetchVirtualLibraryBooks(signal, locale) : fetchPublicVirtualLibraryBooks(signal, locale)),
+    enabled: Boolean(user) || can("knowledge.view"),
+  });
+  const knowledgeQuery = useQuery({
+    queryKey: knowledgeQueryKey,
+    queryFn: ({ signal }) => api.listBookKnowledge(signal),
+    enabled: Boolean(user) || can("knowledge.view"),
+    refetchInterval: generating ? false : 30000,
+  });
   const knowledge = knowledgeQuery.data ?? NO_KNOWLEDGE;
   const knowledgeByBookId = useMemo(() => new Map(knowledge.map(item => [item.bookId, item])), [knowledge]);
   const selectedBookSet = useMemo(() => new Set(selectedBooks), [selectedBooks]);

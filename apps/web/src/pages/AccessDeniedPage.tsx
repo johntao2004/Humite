@@ -4,7 +4,11 @@ import { Button } from "../ui/buttons";
 import { HttpErrorPage } from "./HttpErrorPage";
 
 export type AccessDeniedReason = "AUTHENTICATION_REQUIRED" | "INSUFFICIENT_ROLE";
-export function AccessDeniedPage({ reason, returnTo }: { reason: AccessDeniedReason; returnTo: string }) {
+export function AccessDeniedPage({ reason, returnTo, hidePublicCatalog = false }: {
+  reason: AccessDeniedReason;
+  returnTo: string;
+  hidePublicCatalog?: boolean;
+}) {
   const { t } = useI18n();
   const authenticationRequired = reason === "AUTHENTICATION_REQUIRED";
   return <HttpErrorPage fullHeight={authenticationRequired}
@@ -17,6 +21,6 @@ export function AccessDeniedPage({ reason, returnTo }: { reason: AccessDeniedRea
       {authenticationRequired
         ? <Button component={Link} to="/login" state={{ from: returnTo }} variant="contained" size="large">{t("errors.accessDenied.loginAction")}</Button>
         : <Button component={Link} to="/library/all" variant="contained" size="large">{t("errors.accessDenied.returnLibraryAction")}</Button>}
-      <Button component={Link} to="/library" variant="outlined" size="large">{t("errors.accessDenied.publicCatalogAction")}</Button>
+      {!hidePublicCatalog && <Button component={Link} to="/library" variant="outlined" size="large">{t("errors.accessDenied.publicCatalogAction")}</Button>}
     </>} />;
 }

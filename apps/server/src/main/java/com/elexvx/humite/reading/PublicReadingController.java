@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -46,6 +47,19 @@ public class PublicReadingController {
                  @RequestHeader(value = HttpHeaders.RANGE, required = false) String range,
                  HttpServletRequest request,
                  HttpServletResponse response) throws Exception {
+        streamContent(bookId, range, request, response, false);
+    }
+
+    @GetMapping("/download")
+    void download(@PathVariable UUID bookId,
+                  @RequestHeader(value = HttpHeaders.RANGE, required = false) String range,
+                  HttpServletRequest request,
+                  HttpServletResponse response) throws Exception {
+        streamContent(bookId, range, request, response, true);
+    }
+
+    private void streamContent(UUID bookId, String range, HttpServletRequest request,
+                               HttpServletResponse response, boolean attachment) throws Exception {
         var publicBook = display.findPublic(bookId);
         if (!publicBook.available()) {
             throw ApiException.localizedNotFound("BOOK_FILE_NOT_FOUND", "error.reading.book_file_unavailable");
@@ -69,6 +83,10 @@ public class PublicReadingController {
             throw exception;
         }
         try {
+            if (attachment) {
+                String filename = "book-" + bookId + "." + file.format().name().toLowerCase(java.util.Locale.ROOT);
+                response.setHeader(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(filename).build().toString());
+            }
             BookContentResponse.write(response, path, file.format(), selected, size,
                     HttpMethod.HEAD.matches(request.getMethod()));
         } finally {

@@ -4,8 +4,8 @@ import { usePermissions } from "../auth/permissions";
 import { EmptyState } from "../ui/empty-state";
 import { PageContainer, SectionHeader } from "../components/PageHeader";
 import { Alert } from "@/ui/feedback";
-import { Button } from "@/ui/buttons";
 import { CircularProgress } from "@/ui/feedback";
+import { CloudUploadOutlined } from "@/ui/icons";
 import { FormControl } from "@/ui/primitives";
 import { InputLabel } from "@/ui/primitives";
 import { MenuItem } from "@/ui/primitives";
@@ -16,9 +16,9 @@ import { Switch } from "@/ui/forms";
 import { TextField } from "@/ui/forms";
 import { Typography } from "@/ui/primitives";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { api } from "../api/client";
-import { readerFontFamily } from "../components/readers/reader-fonts";
+import { readerFontDisplayName, readerFontFamily } from "../components/readers/reader-fonts";
 import type { ReaderFont } from "../domain/types";
 import { useI18n } from "../i18n/I18nContext";
 import type { MessageKey } from "../i18n/messages";
@@ -49,17 +49,13 @@ export function ReaderFontsPage() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [kind, setKind] = useState<ReaderFont["kind"]>("SERIF");
-  const [licenseNote, setLicenseNote] = useState("");
+  const [dragActive, setDragActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<FontMessageState>(null);
   const [notice, setNotice] = useState<FontMessageState>(null);
 
   const fonts = fontsQuery.data ?? [];
-  const getFontDisplayName = (font: ReaderFont) =>
-    font.source === "PRESET" && font.id === "source-han-sans-sc"
-      ? t("settings.fonts.presetSourceHanSans")
-      : font.displayName;
 
   const upload = async (file: File) => {
     const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
@@ -82,13 +78,11 @@ export function ReaderFontsPage() {
         kind,
         filename: file.name,
         sizeBytes: file.size,
-        licenseNote: licenseNote.trim() || undefined,
       });
       await api.uploadReaderFontContent(created.id, file, setUploadProgress);
       await queryClient.invalidateQueries({ queryKey: ["reader-fonts", "admin"] });
       await queryClient.invalidateQueries({ queryKey: ["reader-fonts"] });
       setDisplayName("");
-      setLicenseNote("");
       setNotice({ kind: "key", key: "settings.fonts.uploadSuccess" });
     } catch (reason) {
       setError(
@@ -122,6 +116,34 @@ export function ReaderFontsPage() {
 
   const errorMessage = error === null ? "" : error.kind === "raw" ? error.message : t(error.key);
   const noticeMessage = notice === null ? "" : notice.kind === "raw" ? notice.message : t(notice.key);
+  const uploadDisabled = busy || !can("settings.fonts.edit");
+
+  const handleDragEnter = (event: DragEvent<HTMLButtonElement>) => {
+    if (uploadDisabled) return;
+    event.preventDefault();
+    setDragActive(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLButtonElement>) => {
+    if (uploadDisabled) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (!dragActive) setDragActive(true);
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLButtonElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    if (uploadDisabled) return;
+    const file = event.dataTransfer?.files?.[0];
+    if (file) void upload(file);
+  };
 
   return (
     <PageContainer>
@@ -135,32 +157,18 @@ export function ReaderFontsPage() {
 
       <Stack className="bk-settings-stack">
         <Stack className="bk-settings-card" spacing={2}>
-          <SectionHeader
-            title={t("settings.fonts.uploadCardTitle")}
-            action={
-              <>
-                <input
-                  ref={inputRef}
-                  hidden
-                  type="file"
-                  accept=".woff2,.woff,.ttf,.otf"
-                  onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                    const file = event.target.files?.[0];
-                    if (file) void upload(file);
-                  }}
-                />
-                <Button
-                  variant="contained"
-                  startIcon={busy ? <CircularProgress size={18} color="inherit" /> : undefined}
-                  disabled={busy || !can("settings.fonts.edit")}
-                  onClick={() => inputRef.current?.click()}
-                >
-                  {busy
-                    ? t("settings.fonts.uploadingProgress", { progress: uploadProgress })
-                    : t("settings.fonts.selectFile")}
-                </Button>
-              </>
-            }
+          <SectionHeader title={t("settings.fonts.uploadCardTitle")} />
+          <input
+            ref={inputRef}
+            className="bk-visually-hidden"
+            tabIndex={-1}
+            aria-hidden="true"
+            type="file"
+            accept=".woff2,.woff,.ttf,.otf"
+            onChange={(event: ChangeEvent<HTMLInputElement>) => {
+              const file = event.target.files?.[0];
+              if (file) void upload(file);
+            }}
           />
           <div className="bk-settings-field-grid">
             <TextField
@@ -181,17 +189,29 @@ export function ReaderFontsPage() {
                 <MenuItem value="SANS">{t("settings.fonts.kinds.SANS")}</MenuItem>
               </Select>
             </FormControl>
-            <TextField
-              className="bk-settings-field-full"
-              label={t("settings.fonts.licenseNoteLabel")}
-              value={licenseNote}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => setLicenseNote(event.target.value)}
-              fullWidth
-            />
+            <button
+              type="button"
+              className={`bk-settings-field-full bk-font-upload-dropzone${dragActive ? " bk-font-upload-dropzone--active" : ""}`}
+              disabled={uploadDisabled}
+              onClick={() => inputRef.current?.click()}
+              onDragEnter={handleDragEnter}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+            >
+              <span className="bk-font-upload-dropzone__icon" aria-hidden="true">
+                {busy ? <CircularProgress size={24} color="inherit" /> : <CloudUploadOutlined fontSize="inherit" />}
+              </span>
+              <span className="bk-font-upload-dropzone__prompt">
+                {busy
+                  ? t("settings.fonts.uploadingProgress", { progress: uploadProgress })
+                  : dragActive
+                    ? t("settings.fonts.dropzoneActive")
+                    : t("settings.fonts.dropzonePrompt")}
+              </span>
+              <span className="bk-font-upload-dropzone__hint">{t("settings.fonts.formatHint")}</span>
+            </button>
           </div>
-          <Typography component="p" variant="caption" color="text.secondary">
-            {t("settings.fonts.formatHint")}
-          </Typography>
         </Stack>
 
         <Stack className="bk-settings-card" spacing={2}>
@@ -201,7 +221,7 @@ export function ReaderFontsPage() {
           {fonts.length > 0 && (
             <div className="bk-settings-toggle-list">
               {fonts.map((font) => {
-                const fontDisplayName = getFontDisplayName(font);
+                const fontDisplayName = readerFontDisplayName(font, t);
                 return (
                   <Stack
                     key={font.id}

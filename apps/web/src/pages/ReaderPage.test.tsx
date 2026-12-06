@@ -285,6 +285,10 @@ describe("ReaderPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reading settings" }));
     expect(await screen.findByText("Reading Settings")).toBeInTheDocument();
     expect(screen.getByText("Source Han Sans SC")).toBeInTheDocument();
+    expect(screen.getByText("LXGW WenKai Screen")).toBeInTheDocument();
+    expect(screen.getByText("Zhuque Fangsong")).toBeInTheDocument();
+    expect(screen.getByText("Noto Serif SC")).toBeInTheDocument();
+    expect(screen.getByText("Literata")).toBeInTheDocument();
     expect(screen.getByText("Follow system")).toBeInTheDocument();
     expect(screen.getByText("Paper")).toBeInTheDocument();
     expect(screen.getByText("Night")).toBeInTheDocument();
@@ -347,5 +351,37 @@ describe("ReaderPage", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
 
     expect(await screen.findByRole("heading", { name: "Under the Lamp" })).toBeInTheDocument();
+  });
+
+  it("keeps reader navigation visible when tapping the content area on mobile", async () => {
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const { container } = render(
+        <TestProviders initialPath="/reader/book-1">
+          <Routes><Route path="/reader/:bookId" element={<ReaderPage />} /></Routes>
+        </TestProviders>,
+      );
+
+      expect(await screen.findByRole("heading", { name: "灯下" })).toBeInTheDocument();
+      const topNav = screen.getByRole("navigation", { name: "阅读器顶部导航" });
+      const article = screen.getByRole("article", { name: "EPUB 阅读正文" });
+
+      fireEvent.click(article);
+
+      expect(topNav).toBeVisible();
+      expect(container.querySelector("[data-reader-chrome-collapsed]")).toBeNull();
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
   });
 });

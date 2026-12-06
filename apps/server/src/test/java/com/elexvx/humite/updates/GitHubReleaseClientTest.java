@@ -62,7 +62,7 @@ class GitHubReleaseClientTest {
         when(http.send(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<InputStream>>any()))
                 .thenAnswer(inv -> textResponse(inv.getArgument(0), 200, payload, Map.of("ETag", List.of("\"etag-1\""))));
 
-        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK);
+        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK, false);
 
         FetchOutcome stable = client.fetchLatest(UpdateChannel.STABLE, null);
         assertThat(stable.status()).isEqualTo(FetchStatus.OK);
@@ -287,7 +287,7 @@ class GitHubReleaseClientTest {
                 });
 
         var client = new GitHubReleaseClient(
-                properties("https://api.github.com", ""), json, http, FIXED_CLOCK);
+                properties("https://api.github.com", ""), json, http, FIXED_CLOCK, false);
         FetchOutcome outcome = client.fetchLatest(UpdateChannel.STABLE, "\"etag\r\nbad\"");
 
         assertThat(outcome.status()).isEqualTo(FetchStatus.OK);
@@ -352,7 +352,7 @@ class GitHubReleaseClientTest {
                     ));
                 });
 
-        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK);
+        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK, false);
         FetchOutcome paginated = client.fetchLatest(UpdateChannel.STABLE, "\"prev\"");
         assertThat(paginated.status()).isEqualTo(FetchStatus.OK);
         assertThat(paginated.etag()).isEqualTo("\"page1-etag\"");
@@ -378,7 +378,7 @@ class GitHubReleaseClientTest {
                                     + (n + 1) + ">; rel=\"next\"")));
                 });
         var fallbackClient = new GitHubReleaseClient(
-                properties("https://api.github.com", ""), json, latestFallbackHttp, FIXED_CLOCK);
+                properties("https://api.github.com", ""), json, latestFallbackHttp, FIXED_CLOCK, false);
         FetchOutcome fallbackOutcome = fallbackClient.fetchLatest(UpdateChannel.STABLE, null);
         assertThat(fallbackOutcome.status()).isEqualTo(FetchStatus.OK);
         assertThat(fallbackOutcome.latestRelease()).isNotNull();
@@ -390,7 +390,7 @@ class GitHubReleaseClientTest {
     void handlesDeflateDecompressionBombsRfc1123RetryAfterRedirectsInterruptsInvalidConfigAndNullFields()
             throws Exception {
         var http = mock(HttpClient.class);
-        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK);
+        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK, false);
 
         // 1. Valid deflate payload
         byte[] deflated = deflate("[{\"tag_name\":\"v1.5.0\",\"draft\":false,\"prerelease\":false}]");
@@ -477,6 +477,133 @@ class GitHubReleaseClientTest {
         assertThat(mixedOutcome.latestRelease()).isNotNull();
         assertThat(mixedOutcome.latestRelease().tagName()).isEqualTo("v1.7.0");
         assertThat(mixedOutcome.latestRelease().publishedAt()).isNull();
+    }
+
+    @Test
+    void keylessClientReadsStaticManifestAndCachesWithPrefixedEtagWithoutCallingApi() throws Exception {
+        var http = mock(HttpClient.class);
+        var requests = new java.util.ArrayList<HttpRequest>();
+        String manifestJson = """
+                {
+                  "schemaVersion": 1,
+                  "stable": {
+                    "tagName": "v1.1.0",
+                    "name": "Humite v1.1.0",
+                    "body": "## Release 1.1.0\\n- Keyless updates",
+                    "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.1.0",
+                    "prerelease": false,
+                    "publishedAt": "2026-12-06T12:00:00Z"
+                  },
+                  "prerelease": {
+                    "tagName": "v1.2.0-rc.1",
+                    "name": "Humite v1.2.0-rc.1",
+                    "body": "RC notes",
+                    "htmlUrl": "https://github.com/johntao2004/Humite/releases/tag/v1.2.0-rc.1",
+                    "prerelease": true,
+                    "publishedAt": "2026-12-06T15:00:00Z"
+                  }
+                }
+                """;
+        when(http.send(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<InputStream>>any()))
+                .thenAnswer(inv -> {
+                    HttpRequest req = inv.getArgument(0);
+                    requests.add(req);
+                    if (req.headers().firstValue("If-None-Match").isPresent()) {
+                        return textResponse(req, 304, "", Map.of("ETag", List.of("\"m-v1\"")));
+                    }
+                    return textResponse(req, 200, manifestJson, Map.of("ETag", List.of("\"m-v1\"")));
+                });
+
+        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK);
+        FetchOutcome stable = client.fetchLatest(UpdateChannel.STABLE, null);
+        assertThat(stable.status()).isEqualTo(FetchStatus.OK);
+        assertThat(stable.etag()).isEqualTo("m:\"m-v1\"");
+        assertThat(stable.latestRelease().tagName()).isEqualTo("v1.1.0");
+        assertThat(requests.getFirst().uri().toString())
+                .isEqualTo("https://raw.githubusercontent.com/johntao2004/Humite/updates/updates.json");
+        assertThat(requests.getFirst().headers().firstValue("Authorization")).isEmpty();
+
+        FetchOutcome notModified = client.fetchLatest(UpdateChannel.PRERELEASE, stable.etag());
+        assertThat(notModified.status()).isEqualTo(FetchStatus.NOT_MODIFIED);
+        assertThat(notModified.etag()).isEqualTo("m:\"m-v1\"");
+        assertThat(requests.get(1).headers().firstValue("If-None-Match")).contains("\"m-v1\"");
+
+        FetchOutcome pre = client.fetchLatest(UpdateChannel.PRERELEASE, null);
+        assertThat(pre.status()).isEqualTo(FetchStatus.OK);
+        assertThat(pre.latestRelease().tagName()).isEqualTo("v1.2.0-rc.1");
+        assertThat(pre.latestRelease().prerelease()).isTrue();
+    }
+
+    @Test
+    void keylessClientFallsBackFromMissingManifestToPublicAtomFeedAndRejectsXxe() throws Exception {
+        String atomXml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <feed xmlns="http://www.w3.org/2005/Atom">
+                  <title>Release notes from Humite</title>
+                  <entry>
+                    <id>tag:github.com,2008:Repository/1/v1.2.0-rc.1</id>
+                    <updated>2026-12-06T16:00:00Z</updated>
+                    <link rel="alternate" type="text/html" href="https://github.com/johntao2004/Humite/releases/tag/v1.2.0-rc.1"/>
+                    <title>Humite v1.2.0 RC1</title>
+                    <content type="html">&lt;p&gt;Preview build&lt;/p&gt;</content>
+                  </entry>
+                  <entry>
+                    <id>tag:github.com,2008:Repository/1/v1.1.0</id>
+                    <updated>2026-12-06T14:00:00Z</updated>
+                    <link rel="alternate" type="text/html" href="https://github.com/johntao2004/Humite/releases/tag/v1.1.0"/>
+                    <title>Humite v1.1.0</title>
+                    <content type="html">&lt;h2&gt;Highlights&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;One-click NAS upgrade&lt;/li&gt;&lt;/ul&gt;</content>
+                  </entry>
+                </feed>
+                """;
+        var http = mock(HttpClient.class);
+        var uris = new java.util.ArrayList<String>();
+        when(http.send(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<InputStream>>any()))
+                .thenAnswer(inv -> {
+                    HttpRequest req = inv.getArgument(0);
+                    uris.add(req.uri().toString());
+                    if (req.uri().toString().endsWith("/updates.json")) {
+                        return textResponse(req, 404, "not found", Map.of());
+                    }
+                    if (req.headers().firstValue("If-None-Match").orElse("").contains("\"atom-etag\"")) {
+                        return textResponse(req, 304, "", Map.of("ETag", List.of("\"atom-etag\"")));
+                    }
+                    return textResponse(req, 200, atomXml, Map.of("ETag", List.of("\"atom-etag\"")));
+                });
+
+        var client = new GitHubReleaseClient(properties("https://api.github.com", ""), json, http, FIXED_CLOCK);
+        FetchOutcome stable = client.fetchLatest(UpdateChannel.STABLE, "m:\"stale-manifest-etag\"");
+        assertThat(stable.status()).isEqualTo(FetchStatus.OK);
+        assertThat(stable.etag()).isEqualTo("a:\"atom-etag\"");
+        assertThat(stable.latestRelease().tagName()).isEqualTo("v1.1.0");
+        assertThat(stable.latestRelease().body()).contains("Highlights").contains("One-click NAS upgrade");
+        assertThat(uris).containsExactly(
+                "https://raw.githubusercontent.com/johntao2004/Humite/updates/updates.json",
+                "https://github.com/johntao2004/Humite/releases.atom");
+
+        FetchOutcome notModAtom = client.fetchLatest(UpdateChannel.STABLE, stable.etag());
+        assertThat(notModAtom.status()).isEqualTo(FetchStatus.NOT_MODIFIED);
+        assertThat(notModAtom.etag()).isEqualTo("a:\"atom-etag\"");
+
+        FetchOutcome prerelease = client.fetchLatest(UpdateChannel.PRERELEASE, null);
+        assertThat(prerelease.status()).isEqualTo(FetchStatus.OK);
+        assertThat(prerelease.latestRelease().tagName()).isEqualTo("v1.2.0-rc.1");
+
+        // Malicious XXE DOCTYPE must be rejected cleanly
+        when(http.send(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<InputStream>>any()))
+                .thenAnswer(inv -> {
+                    HttpRequest req = inv.getArgument(0);
+                    if (req.uri().toString().endsWith("/updates.json")) {
+                        return textResponse(req, 404, "not found", Map.of());
+                    }
+                    if (req.uri().toString().endsWith("/releases.atom")) {
+                        return textResponse(req, 200, "<?xml version=\"1.0\"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><feed xmlns=\"http://www.w3.org/2005/Atom\"/>", Map.of());
+                    }
+                    return textResponse(req, 403, "{}", Map.of("X-RateLimit-Remaining", List.of("0")));
+                });
+        FetchOutcome xxeOutcome = client.fetchLatest(UpdateChannel.STABLE, null);
+        assertThat(xxeOutcome.status()).isEqualTo(FetchStatus.INVALID_RESPONSE);
+        assertThat(xxeOutcome.errorCode()).isEqualTo("GITHUB_INVALID_PAYLOAD");
     }
 
     private static HumiteProperties properties(String baseUrl, String token) {

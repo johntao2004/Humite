@@ -12,7 +12,7 @@ vi.mock("../auth/AuthContext", async (importOriginal) => {
     ...actual,
     useAuth: () => ({ user: { role: authState.role } }),
     RequireAuth: ({ children, roles }: { children: React.ReactNode; roles?: string[] }) =>
-      roles?.includes(authState.role) ? children : <p role="alert">权限不足</p>,
+      (!roles || roles.includes(authState.role)) ? children : <p role="alert">权限不足</p>,
   };
 });
 vi.mock("./UsersPage", () => ({ UsersPage: () => <p>用户面板</p> }));

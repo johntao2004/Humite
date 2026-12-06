@@ -284,9 +284,10 @@ public class BookUploadRepository {
     private MetadataDraft withEmptyTitle(MetadataDraft draft) {
         if (draft == null || draft.title() != null) return draft;
         return new MetadataDraft("", draft.subtitle(), draft.authors(), draft.translators(), draft.language(), draft.publisher(),
-                draft.publishedDate(), draft.isbn(), draft.description(), draft.series(), draft.seriesIndex(), draft.tags(),
-                draft.pageCount(), draft.wordCount(), draft.sources(), draft.targetPath(), draft.publiclyVisible(),
-                draft.subjectCodes(), draft.authorBiography(), draft.tableOfContents(), draft.knowledgeDraft(), draft.knowledgeTerms());
+                draft.publishedDate(), draft.isbn(), draft.identifiers(), draft.rating(), draft.description(),
+                draft.series(), draft.seriesIndex(), draft.tags(), draft.pageCount(), draft.wordCount(),
+                draft.sources(), draft.targetPath(), draft.publiclyVisible(), draft.subjectCodes(),
+                draft.authorBiography(), draft.tableOfContents(), draft.knowledgeDraft(), draft.knowledgeTerms());
     }
 
     private String write(Object value) {

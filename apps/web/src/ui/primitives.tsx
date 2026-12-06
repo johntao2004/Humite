@@ -499,7 +499,7 @@ function Overlay({ open, onClose, anchorEl, anchorPosition, children, sx, role =
       overlay.style.maxWidth = `${Math.max(0, width - gap * 2)}px`;
       // DOM 矩形使用显示坐标，固定 CSS 偏移使用未缩放逻辑坐标。
       // DOM rectangles use displayed coordinates; fixed CSS offsets use unzoomed coordinates.
-      const measuredAnchor = anchorEl?.getBoundingClientRect();
+      const measuredAnchor = anchorEl?.getClientRects?.()[0] ?? anchorEl?.getBoundingClientRect();
       const rect = measuredAnchor && { left: measuredAnchor.left / scale, top: measuredAnchor.top / scale, width: measuredAnchor.width / scale, height: measuredAnchor.height / scale };
       const measuredBox = overlay.getBoundingClientRect();
       const box = { width: measuredBox.width / scale, height: measuredBox.height / scale };

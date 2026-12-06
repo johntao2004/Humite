@@ -1,10 +1,13 @@
 package com.elexvx.humite.users;
 
 import com.elexvx.humite.audit.AuditService;
+import com.elexvx.humite.auth.RolePermissionService;
 import com.elexvx.humite.common.ApiException;
 import jakarta.validation.constraints.*;
 import java.net.URI;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
@@ -17,8 +20,17 @@ public class SiteSettingsService {
     private final ObjectMapper json;
     private final UserRepository users;
     private final AuditService audit;
+    private final RolePermissionService permissions;
     public SiteSettingsService(DSLContext db, ObjectMapper json, UserRepository users, AuditService audit) {
-        this.db=db; this.json=json; this.users=users; this.audit=audit;
+        this(db, json, users, audit, (RolePermissionService) null);
+    }
+    @Autowired
+    public SiteSettingsService(DSLContext db, ObjectMapper json, UserRepository users, AuditService audit,
+                               ObjectProvider<RolePermissionService> permissions) {
+        this(db, json, users, audit, permissions == null ? null : permissions.getIfAvailable());
+    }
+    private SiteSettingsService(DSLContext db, ObjectMapper json, UserRepository users, AuditService audit, RolePermissionService permissions) {
+        this.db=db; this.json=json; this.users=users; this.audit=audit; this.permissions=permissions;
     }
     public static final String DEFAULT_LANGUAGE = "zh-CN";
 
@@ -59,7 +71,10 @@ public class SiteSettingsService {
     @Transactional
     public Settings save(String username, Settings settings) {
         var actor=users.findByUsername(username).orElseThrow();
-        if(actor.role()!=UserRole.OWNER) throw ApiException.localizedForbidden("OWNER_REQUIRED","error.site.owner_required");
+        boolean allowed = permissions != null
+                ? permissions.snapshot(() -> username).grants().contains("settings.site.edit")
+                : actor.role() == UserRole.OWNER;
+        if(!allowed) throw ApiException.localizedForbidden("OWNER_REQUIRED","error.site.owner_required");
         var clean=normalize(settings);
         db.execute("update site_settings set settings=?::jsonb,updated_at=now() where id=1",json.writeValueAsString(clean));
         audit.record(actor.id(),"SITE_SETTINGS_CHANGED","SITE","site-settings",null,null,null,null,"SUCCEEDED","{}");

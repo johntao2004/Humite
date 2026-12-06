@@ -1,5 +1,6 @@
 package com.elexvx.humite.reading;
 
+import com.elexvx.humite.auth.RolePermissionService;
 import com.elexvx.humite.common.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -11,6 +12,8 @@ import java.security.Principal;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.CacheControl;
@@ -30,44 +33,53 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Profile("api")
 @RequestMapping("/api/v1/reader-fonts")
-// 登录用户读取字体，管理角色登记、上传及切换状态。
-// Signed-in users read fonts; management roles register, upload and change font status.
+// 读者读取字体（含被授权访客），管理权限由 RBAC 控制。
+// Permitted readers/guests read fonts; management actions follow RBAC grants.
 public class ReaderFontController {
     private final ReaderFontService service;
+    private final RolePermissionService permissions;
 
     public ReaderFontController(ReaderFontService service) {
+        this(service, (RolePermissionService) null);
+    }
+
+    @Autowired
+    public ReaderFontController(ReaderFontService service, ObjectProvider<RolePermissionService> permissionsProvider) {
+        this(service, permissionsProvider == null ? null : permissionsProvider.getIfAvailable());
+    }
+
+    private ReaderFontController(ReaderFontService service, RolePermissionService permissions) {
         this.service = service;
+        this.permissions = permissions;
     }
 
     @GetMapping
-    @PreAuthorize("isAuthenticated()")
     ReaderFontList list(@RequestParam(defaultValue = "false") boolean includeDisabled, Principal principal) {
-        if (includeDisabled && !isManager(principal)) {
+        if (includeDisabled && !canViewDisabledFonts(principal)) {
             throw ApiException.localizedForbidden("FONT_ADMIN_REQUIRED", "error.font.admin_required");
         }
         return new ReaderFontList(service.list(includeDisabled));
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     ReaderFontService.ReaderFontView create(@Valid @RequestBody CreateReaderFont input, Principal principal) {
         return service.create(input.displayName(), input.kind(), input.filename(), input.sizeBytes(), input.licenseNote(), principal);
     }
 
     @PutMapping(path = "/{id}/content", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     ReaderFontService.ReaderFontView content(@PathVariable UUID id, HttpServletRequest request, Principal principal) throws IOException {
         return service.receive(id, request.getContentLengthLong(), request.getInputStream(), principal);
     }
 
     @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     ReaderFontService.ReaderFontView status(@PathVariable UUID id, @Valid @RequestBody UpdateReaderFont input, Principal principal) {
         return service.setStatus(id, input.status(), principal);
     }
 
     @GetMapping("/{id}/content")
-    @PreAuthorize("isAuthenticated()")
     ResponseEntity<FileSystemResource> content(@PathVariable UUID id) {
         ReaderFontService.FontContent content = service.content(id);
         return ResponseEntity.ok()
@@ -76,7 +88,11 @@ public class ReaderFontController {
                 .body(content.resource());
     }
 
-    private boolean isManager(Principal principal) {
+    private boolean canViewDisabledFonts(Principal principal) {
+        if (principal == null) return false;
+        if (permissions != null) {
+            return permissions.snapshot(principal).grants().contains("settings.fonts.view");
+        }
         return principal instanceof org.springframework.security.core.Authentication authentication
                 && authentication.getAuthorities().stream().anyMatch(authority -> authority.getAuthority().equals("ROLE_OWNER") || authority.getAuthority().equals("ROLE_ADMIN"));
     }

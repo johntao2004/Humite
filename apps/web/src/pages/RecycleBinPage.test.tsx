@@ -25,7 +25,7 @@ describe("RecycleBinPage", () => {
     render(<TestProviders initialPath="/recycle-bin"><Routes><Route path="/recycle-bin" element={<RecycleBinPage />} /></Routes></TestProviders>);
 
     expect(await screen.findByRole("heading", { name: "回收站" })).toBeInTheDocument();
-    expect(screen.getByText("条目会在这里保留 30 天。恢复时不会覆盖同路径的新文件；到期后自动清理，只有站点所有者可以提前永久清理。")).toBeInTheDocument();
+    expect(screen.getByText("条目会在这里保留 30 天")).toBeInTheDocument();
     const table = await screen.findByRole("table", { name: "回收站列表" });
     expect(await within(table).findByText("声之来信")).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "剩余" })).toBeInTheDocument();
@@ -104,6 +104,7 @@ describe("RecycleBinPage", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "Recycle Bin" })).toBeInTheDocument();
+    expect(screen.getByText("Items are kept here for 30 days.")).toBeInTheDocument();
     expect(await screen.findByText(`${demoRecycleBin.length} pending`)).toBeInTheDocument();
     const table = await screen.findByRole("table", { name: "Recycle bin list" });
     expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([

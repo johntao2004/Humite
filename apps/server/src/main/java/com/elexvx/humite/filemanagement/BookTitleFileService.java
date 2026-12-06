@@ -26,10 +26,16 @@ public class BookTitleFileService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void synchronize(UUID bookId, String title, Principal principal) {
+        synchronize(bookId, title, principal, false);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void synchronize(UUID bookId, String title, Principal principal, boolean skipRenameOnConflict) {
         for (var file : books.findActiveFiles(bookId)) {
             String target = BookTitleFilename.inDirectory(file.relativePath(), title, file.format(), paths);
             if (target.equals(file.relativePath())) continue;
             if (file.status() != BookFileStatus.AVAILABLE) {
+                if (skipRenameOnConflict) continue;
                 throw ApiException.localizedConflict("BOOK_FILE_UNAVAILABLE", "error.title_sync.file_unavailable");
             }
             // Reuse the permission, fingerprint, root, collision and idempotency checks of explicit file operations.
@@ -38,6 +44,7 @@ public class BookTitleFileService {
             String stem = filename.substring(0, filename.length() - file.format().name().length() - 1);
             var preview = files.previewTitleRename(file, stem, principal);
             if (!preview.conflicts().isEmpty()) {
+                if (skipRenameOnConflict) continue;
                 var conflict = preview.conflicts().getFirst();
                 throw ApiException.localizedConflict(
                         conflict.code(), "error.title_sync.conflict", conflict.message());

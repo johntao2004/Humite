@@ -5,6 +5,7 @@ import { UserRoleControl } from "../components/UserRoleControl";
 // 账户管理提交创建、状态与凭据操作；临时密码展示不进入普通持久偏好。
 // Account management submits creation/status/credential actions; temporary credentials are not ordinary persisted preferences.
 import { EmptyState } from "../ui/empty-state";
+import { DeleteUserDialog } from "../components/DeleteUserDialog";
 import { RevokeSessionsDialog } from "../components/RevokeSessionsDialog";
 import { DataTable, Form, Input, Select, TableAction } from "@/ui/antd";
 import { IconButton } from "@/ui/buttons";
@@ -60,6 +61,7 @@ export function UsersPage() {
   const [credentials, setCredentials] = useState<{ username: string; temporaryPassword: string } | null>(null);
   const [notice, setNotice] = useState<UsersNotice>(null);
   const [revokeTarget, setRevokeTarget] = useState<ManagedUser | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ManagedUser | null>(null);
 
   const toggle = async (user: ManagedUser) => {
     try {
@@ -134,7 +136,7 @@ export function UsersPage() {
               size="middle"
               pagination={pagination}
               dataSource={usersQuery.data ?? []}
-              scroll={{ x: tokens.spacing[24] * 8 }}
+              scroll={{ x: "max-content" }}
               columns={[
                 { title: t("settings.users.columns.user"), key: "identity", render: (_, user) => <UserIdentity user={user} sessionUser={sessionUser} /> },
                 { title: t("settings.users.columns.role"), key: "role", render: (_, user) => <UserRoleChip user={user} /> },
@@ -143,7 +145,7 @@ export function UsersPage() {
                 { title: t("settings.users.columns.enabled"), key: "enabled", width: tokens.spacing[16], render: (_, user) => (
                   <Switch
                     checked={user.status === "ACTIVE"}
-                    disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser)}
+                    disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser, can("roles.manage"))}
                     onChange={() => void toggle(user)}
                     slotProps={{
                       input: {
@@ -154,12 +156,19 @@ export function UsersPage() {
                     }}
                   />
                 ) },
-                { title: t("settings.users.columns.actions"), key: "actions", width: "25%", render: (_, user) => (can("roles.manage") && user.role !== "OWNER") || (can("settings.users.manage") && canManageAccountActions(user, sessionUser)) ? (
-                  <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+                { title: t("settings.users.columns.actions"), key: "actions", render: (_, user) => (can("roles.manage") && user.role !== "OWNER") || (can("settings.users.manage") && canManageAccountActions(user, sessionUser, can("roles.manage"))) ? (
+                  <Stack direction="row" spacing={1} sx={{ flexWrap: "nowrap", alignItems: "center", whiteSpace: "nowrap" }}>
                     <UserRoleControl user={user} />
-                    {can("settings.users.manage") && canManageAccountActions(user, sessionUser) && <>
+                    {can("settings.users.manage") && canManageAccountActions(user, sessionUser, can("roles.manage")) && <>
                       <TableAction onClick={() => void resetPassword(user)}>{t("settings.users.actions.temporaryPassword")}</TableAction>
                       <TableAction onClick={() => setRevokeTarget(user)}>{t("settings.users.actions.revokeSessions")}</TableAction>
+                      <TableAction
+                        danger
+                        aria-label={t("settings.users.actions.deleteAriaLabel", { name: user.displayName })}
+                        onClick={() => setDeleteTarget(user)}
+                      >
+                        {t("settings.users.actions.delete")}
+                      </TableAction>
                     </>}
                   </Stack>
                 ) : "—" },
@@ -173,6 +182,7 @@ export function UsersPage() {
                 key={user.id}
                 user={user}
                 sessionUser={sessionUser}
+                onDelete={async user => { setDeleteTarget(user); }}
                 onResetPassword={resetPassword}
                 onRevokeSessions={async user => { setRevokeTarget(user); }}
                 onToggle={toggle}
@@ -185,7 +195,7 @@ export function UsersPage() {
 
       <CreateUserDialog
         open={createOpen}
-        allowAdmin={sessionUser?.role === "OWNER"}
+        allowAdmin={sessionUser?.role === "OWNER" || can("roles.manage")}
         onClose={() => setCreateOpen(false)}
         onCreated={(result) => {
           client.setQueryData<ManagedUser[]>(["users", locale], (current = []) => [result.user, ...current]);
@@ -202,15 +212,32 @@ export function UsersPage() {
           void client.invalidateQueries({ queryKey: ["active-sessions"] });
         }}
       />
+      <DeleteUserDialog
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={(deleted) => {
+          void client.cancelQueries({ queryKey: ["users"] });
+          client.setQueryData<ManagedUser[]>(["users", locale], (current = []) =>
+            current.filter((item) => item.id !== deleted.id));
+          client.removeQueries({ queryKey: ["users"], predicate: (item) => item.queryKey[1] !== locale });
+          void client.invalidateQueries({ queryKey: ["active-sessions"] });
+          setNotice({
+            kind: "key",
+            key: "settings.users.notices.deleted",
+            params: { name: deleted.displayName },
+          });
+        }}
+      />
       <CredentialsDialog value={credentials} onClose={() => setCredentials(null)} />
       <Snackbar open={Boolean(noticeMessage)} autoHideDuration={4000} onClose={() => setNotice(null)} message={noticeMessage} />
     </PageContainer>
   );
 }
 
-function UserCard({ user, sessionUser, onResetPassword, onRevokeSessions, onToggle }: {
+function UserCard({ user, sessionUser, onDelete, onResetPassword, onRevokeSessions, onToggle }: {
   user: ManagedUser;
   sessionUser: SessionUser | null;
+  onDelete: (user: ManagedUser) => Promise<void>;
   onResetPassword: (user: ManagedUser) => Promise<void>;
   onRevokeSessions: (user: ManagedUser) => Promise<void>;
   onToggle: (user: ManagedUser) => Promise<void>;
@@ -239,7 +266,7 @@ function UserCard({ user, sessionUser, onResetPassword, onRevokeSessions, onTogg
       </Stack>
       <Stack spacing={1.25} sx={{ mt: `${tokens.spacing[4]}px` }}>
         <UserRoleControl user={user} />
-        {can("settings.users.manage") && canManageAccountActions(user, sessionUser) && (
+        {can("settings.users.manage") && canManageAccountActions(user, sessionUser, can("roles.manage")) && (
           <Stack direction="row" spacing={1} sx={{ width: "100%" }}>
             <Button size="medium" variant="outlined" onClick={() => void onResetPassword(user)} sx={{ flex: 1, minWidth: 0 }}>{t("settings.users.actions.temporaryPassword")}</Button>
             <Button size="medium" variant="outlined" onClick={() => void onRevokeSessions(user)} sx={{ flex: 1, minWidth: 0 }}>{t("settings.users.actions.revokeSessions")}</Button>
@@ -249,7 +276,7 @@ function UserCard({ user, sessionUser, onResetPassword, onRevokeSessions, onTogg
           <Typography variant="body2" color="text.secondary">{t("settings.users.accountStatus")}</Typography>
           <Switch
             checked={user.status === "ACTIVE"}
-            disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser)}
+            disabled={!can("settings.users.manage") || !canToggleAccount(user, sessionUser, can("roles.manage"))}
             onChange={() => void onToggle(user)}
             slotProps={{
               input: {
@@ -260,6 +287,17 @@ function UserCard({ user, sessionUser, onResetPassword, onRevokeSessions, onTogg
             }}
           />
         </Stack>
+        {can("settings.users.manage") && canManageAccountActions(user, sessionUser, can("roles.manage")) && (
+          <Button
+            size="medium"
+            variant="outlined"
+            color="error"
+            aria-label={t("settings.users.actions.deleteAriaLabel", { name: user.displayName })}
+            onClick={() => void onDelete(user)}
+          >
+            {t("settings.users.actions.delete")}
+          </Button>
+        )}
       </Stack>
     </Box>
   );
@@ -300,12 +338,12 @@ function UserStatus({ user }: { user: ManagedUser }) {
   );
 }
 
-function canManageAccountActions(user: ManagedUser, sessionUser: SessionUser | null) {
-  return user.role !== "OWNER" && user.id !== sessionUser?.id && (sessionUser?.role === "OWNER" || user.role === "MEMBER");
+function canManageAccountActions(user: ManagedUser, sessionUser: SessionUser | null, canManageRoles = false) {
+  return user.role !== "OWNER" && user.id !== sessionUser?.id && (sessionUser?.role === "OWNER" || canManageRoles || user.role === "MEMBER");
 }
 
-function canToggleAccount(user: ManagedUser, sessionUser: SessionUser | null) {
-  return user.role !== "OWNER" && user.id !== sessionUser?.id && !(sessionUser?.role === "ADMIN" && user.role !== "MEMBER");
+function canToggleAccount(user: ManagedUser, sessionUser: SessionUser | null, canManageRoles = false) {
+  return canManageAccountActions(user, sessionUser, canManageRoles);
 }
 
 function CreateUserDialog({ open, allowAdmin, onClose, onCreated }: {

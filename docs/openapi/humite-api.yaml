@@ -1189,6 +1189,16 @@ paths:
       responses:
         '200': { description: Private reading overview, content: { application/json: { schema: { $ref: '#/components/schemas/ReadingOverview' } } } }
         '401': { description: Authentication required }
+  /books/{id}/status:
+    patch:
+      tags: [Catalog]
+      operationId: updateBookStatus
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BookStatusRequest' } } } }
+      responses:
+        '200': { description: Updated reading/archive state and public visibility, content: { application/json: { schema: { $ref: '#/components/schemas/BookStatusResponse' } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /books/{id}/metadata:
     get:
       tags: [Catalog]
@@ -1202,7 +1212,22 @@ paths:
       parameters: [{ $ref: '#/components/parameters/Id' }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MetadataRequest' } } } }
       responses:
-        '200': { description: Database metadata and optional write-back preview, content: { application/json: { schema: { type: object, required: [metadata], properties: { metadata: { $ref: '#/components/schemas/BookMetadata' }, writeBackPreview: { $ref: '#/components/schemas/FileOperationPreview' } } } } } }
+        '200':
+          description: Database metadata and optional write-back preview or operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [metadata]
+                properties:
+                  metadata: { $ref: '#/components/schemas/BookMetadata' }
+                  writeBackPreview: { $ref: '#/components/schemas/FileOperationPreview' }
+                  writeBackOperation: { oneOf: [{ $ref: '#/components/schemas/FileOperation' }, { type: 'null' }] }
+        '409':
+          description: File operation conflict detected during automatic rename or write-back
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/FileOperationConflictProblem' }
   /ai/providers:
     get:
       tags: [AI]
@@ -2265,6 +2290,8 @@ components:
         status: { $ref: '#/components/schemas/BookFileStatus' }
         tags: { type: array, items: { type: string } }
         subjectCodes: { type: array, items: { type: string, maxLength: 32 } }
+        isRead: { type: boolean }
+        archived: { type: boolean }
     BookPage: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Book' } }, nextCursor: { type: [string, 'null'] } } }
     BrowseBook:
       type: object
@@ -2462,6 +2489,26 @@ components:
     MetadataSource: { type: string, enum: [FILE, FILENAME, OPEN_LIBRARY, WIKIDATA, AI, MANUAL] }
     CoverSource: { type: string, enum: [EMBEDDED, PDF_FIRST_PAGE, OPEN_LIBRARY, CUSTOM, GENERATED] }
     BookUploadStatus: { type: string, enum: [RECEIVING, INSPECTING, ENRICHING, READY_FOR_REVIEW, COMMITTING, SUCCEEDED, DUPLICATE, FAILED, CANCELLED, EXPIRED] }
+    BookIdentifier:
+      type: object
+      required: [type, value]
+      properties:
+        type: { type: string, maxLength: 64 }
+        value: { type: string, maxLength: 128 }
+    BookStatusRequest:
+      type: object
+      properties:
+        isRead: { type: [boolean, 'null'] }
+        archived: { type: [boolean, 'null'] }
+        publiclyVisible: { type: [boolean, 'null'] }
+    BookStatusResponse:
+      type: object
+      required: [bookId, isRead, archived, publiclyVisible]
+      properties:
+        bookId: { type: string, format: uuid }
+        isRead: { type: boolean }
+        archived: { type: boolean }
+        publiclyVisible: { type: boolean }
     PublicBookMetadata:
       type: object
       required: [id, title, authors, translators, tags, subjectCodes, coverUrl, sources, knowledgeTerms]
@@ -2475,6 +2522,8 @@ components:
         publisher: { type: [string, 'null'] }
         publishedDate: { type: [string, 'null'] }
         isbn: { type: [string, 'null'] }
+        identifiers: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/BookIdentifier' } }
+        rating: { type: [integer, 'null'], minimum: 0, maximum: 5 }
         description: { type: [string, 'null'] }
         series: { type: [string, 'null'] }
         seriesIndex: { type: [number, 'null'] }
@@ -2488,7 +2537,32 @@ components:
     BookMetadata:
       type: object
       required: [id, title, authors, translators, tags, subjectCodes, sources]
-      properties: { knowledgeTerms: { type: array, maxItems: 50, items: { type: string, maxLength: 60 } }, publiclyVisible: { type: boolean }, authorBiography: { type: [string, "null"], maxLength: 20000 }, tableOfContents: { type: [string, "null"], maxLength: 40000 }, id: { type: string, format: uuid }, title: { type: string }, subtitle: { type: [string, 'null'] }, authors: { type: array, items: { type: string } }, translators: { type: array, items: { type: string } }, language: { type: [string, 'null'], maxLength: 1024 }, publisher: { type: [string, 'null'] }, publishedDate: { type: [string, 'null'] }, isbn: { type: [string, 'null'] }, description: { type: [string, 'null'] }, series: { type: [string, 'null'] }, seriesIndex: { type: [number, 'null'] }, tags: { type: array, items: { type: string } }, subjectCodes: { type: array, items: { type: string, maxLength: 32 } }, coverCacheKey: { type: [string, 'null'] }, coverUrl: { type: [string, 'null'] }, sources: { type: object, additionalProperties: { $ref: '#/components/schemas/MetadataSource' } } }
+      properties:
+        knowledgeTerms: { type: array, maxItems: 50, items: { type: string, maxLength: 60 } }
+        publiclyVisible: { type: boolean }
+        isRead: { type: [boolean, 'null'] }
+        archived: { type: [boolean, 'null'] }
+        authorBiography: { type: [string, "null"], maxLength: 20000 }
+        tableOfContents: { type: [string, "null"], maxLength: 40000 }
+        id: { type: string, format: uuid }
+        title: { type: string }
+        subtitle: { type: [string, 'null'] }
+        authors: { type: array, items: { type: string } }
+        translators: { type: array, items: { type: string } }
+        language: { type: [string, 'null'], maxLength: 1024 }
+        publisher: { type: [string, 'null'] }
+        publishedDate: { type: [string, 'null'] }
+        isbn: { type: [string, 'null'] }
+        identifiers: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/BookIdentifier' } }
+        rating: { type: [integer, 'null'], minimum: 0, maximum: 5 }
+        description: { type: [string, 'null'] }
+        series: { type: [string, 'null'] }
+        seriesIndex: { type: [number, 'null'] }
+        tags: { type: array, items: { type: string } }
+        subjectCodes: { type: array, items: { type: string, maxLength: 32 } }
+        coverCacheKey: { type: [string, 'null'] }
+        coverUrl: { type: [string, 'null'] }
+        sources: { type: object, additionalProperties: { $ref: '#/components/schemas/MetadataSource' } }
     BookMetadataDraft:
       type: object
       required: [title, authors, translators, tags, sources, targetPath]
@@ -2507,6 +2581,8 @@ components:
         publisher: { type: [string, 'null'], maxLength: 500 }
         publishedDate: { type: [string, 'null'], maxLength: 40 }
         isbn: { type: [string, 'null'], maxLength: 40 }
+        identifiers: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/BookIdentifier' } }
+        rating: { type: [integer, 'null'], minimum: 0, maximum: 5 }
         description: { type: [string, 'null'], maxLength: 20000 }
         series: { type: [string, 'null'], maxLength: 500 }
         seriesIndex: { type: [number, 'null'] }
@@ -2772,7 +2848,38 @@ components:
       properties: { id: { type: string, format: uuid }, bookId: { type: string, format: uuid }, bookTitle: { type: string }, bookAuthor: { type: string }, format: { $ref: '#/components/schemas/BookFormat' }, coverUrl: { type: string }, originalPath: { type: string }, trashPath: { type: string }, sizeBytes: { type: integer, format: int64 }, deletedBy: { type: string }, deletedAt: { type: string, format: date-time }, expiresAt: { type: string, format: date-time }, fingerprint: { type: string } }
     MetadataRequest:
       type: object
-      properties: { publiclyVisible: { type: boolean }, authorBiography: { type: [string, "null"], maxLength: 20000 }, tableOfContents: { type: [string, "null"], maxLength: 40000 }, knowledgeTerms: { type: array, maxItems: 50, items: { type: string, maxLength: 60 } }, knowledgeDraft: { oneOf: [{ $ref: '#/components/schemas/KnowledgeDraft' }, { type: 'null' }] }, title: { type: string }, subtitle: { type: string }, authors: { type: array, items: { type: string } }, translators: { type: array, items: { type: string } }, language: { type: [string, 'null'], maxLength: 1024 }, publisher: { type: string }, publishedDate: { type: string }, isbn: { type: string }, description: { type: string }, series: { type: string }, seriesIndex: { type: number }, tags: { type: array, items: { type: string } }, subjectCodes: { type: array, maxItems: 4, items: { type: string, maxLength: 32 } }, manualFields: { type: array, items: { type: string } }, writeBack: { type: boolean }, bookFileId: { type: string, format: uuid }, expectedFingerprint: { type: string } }
+      properties:
+        publiclyVisible: { type: boolean }
+        authorBiography: { type: [string, "null"], maxLength: 20000 }
+        tableOfContents: { type: [string, "null"], maxLength: 40000 }
+        knowledgeTerms: { type: array, maxItems: 50, items: { type: string, maxLength: 60 } }
+        knowledgeDraft: { oneOf: [{ $ref: '#/components/schemas/KnowledgeDraft' }, { type: 'null' }] }
+        title: { type: string }
+        subtitle: { type: string }
+        authors: { type: array, items: { type: string } }
+        translators: { type: array, items: { type: string } }
+        language: { type: [string, 'null'], maxLength: 1024 }
+        publisher: { type: string }
+        publishedDate: { type: string }
+        isbn: { type: string }
+        identifiers: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/BookIdentifier' } }
+        rating: { type: [integer, 'null'], minimum: 0, maximum: 5 }
+        description: { type: string }
+        series: { type: string }
+        seriesIndex: { type: number }
+        tags: { type: array, items: { type: string } }
+        subjectCodes: { type: array, maxItems: 4, items: { type: string, maxLength: 32 } }
+        manualFields: { type: array, items: { type: string } }
+        writeBack: { type: boolean }
+        confirmFileConflicts: { type: [boolean, 'null'] }
+        bookFileId: { type: string, format: uuid }
+        expectedFingerprint: { type: string }
+    FileOperationConflictProblem:
+      allOf:
+        - { $ref: '#/components/schemas/Problem' }
+        - type: object
+          properties:
+            conflicts: { type: array, items: { $ref: '#/components/schemas/FileConflict' } }
 
     AiAvailabilityView:
       type: object

@@ -1,4 +1,4 @@
-import type { Book, BookKnowledge } from '../domain/types';
+import type { BookKnowledge } from '../domain/types';
 import { getActiveLocale } from '../i18n/active-locale';
 import { compareLocaleText, toLocaleLower } from '../i18n/format';
 import type { AppLocale } from '../i18n/types';
@@ -63,18 +63,18 @@ export function buildKnowledgeGraph(
   };
 }
 
-export function searchKnowledgeBooks(
-  books: Book[],
+export function searchKnowledgeBooks<T extends { id: string; title: string; author: string }>(
+  books: T[],
   knowledge: BookKnowledge[],
   query: string,
   locale: AppLocale = getActiveLocale(),
-) {
+): T[] {
   const value = knowledgeKey(query, locale);
   if (!value) return books;
   const matched = new Set(knowledge.filter(item => item.points.some(point => knowledgeKey(point.name, locale).includes(value))).map(item => item.bookId));
   return books.filter(book => matched.has(book.id) || [book.title, book.author].some(text => knowledgeKey(text, locale).includes(value)));
 }
-export function filterBooksByNode(books: Book[], node?: KnowledgeNode) {
+export function filterBooksByNode<T extends { id: string }>(books: T[], node?: KnowledgeNode): T[] {
   if (!node) return books;
   const ids = new Set(node.data.bookIds);
   return books.filter(book => ids.has(book.id));

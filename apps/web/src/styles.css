@@ -1,14 +1,7 @@
 @import "antd/dist/reset.css";
 @import "./theme/tokens.css";
 @import url("/fonts/humite-serif.css");
-
-@font-face {
-  font-family: "Source Han Sans SC";
-  src: url("/fonts/source-han-sans-sc-regular.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
+@import url("/fonts/preset-fonts.css");
 
 html,
 body,
@@ -172,6 +165,7 @@ html:has(.ant-drawer-open) {
   min-height: var(--layout-control-height);
   border-radius: var(--radius-md);
   font-family: var(--typography-font-family-body);
+  font-size: var(--typography-font-size-button);
   font-weight: var(--typography-font-weight-medium);
   text-transform: none;
 }
@@ -235,10 +229,16 @@ html:has(.ant-drawer-open) {
   border-radius: var(--radius-full);
 }
 
+.bk-icon[data-optical-scale] > .anticon > svg {
+  transform: scale(var(--bk-icon-scale, 1));
+  transform-origin: center;
+}
+
 .bk-icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-size: var(--layout-icon-size);
 }
 
 .bk-icon-button > span {
@@ -246,6 +246,12 @@ html:has(.ant-drawer-open) {
   align-items: center;
   justify-content: center;
   line-height: 1;
+}
+
+.bk-button.bk-icon-button,
+.bk-icon-button .bk-icon,
+.bk-top-nav-control .bk-icon {
+  font-size: var(--layout-icon-size);
 }
 
 .bk-card,
@@ -512,6 +518,24 @@ html:has(.ant-drawer-open) {
   color: inherit;
 }
 
+.bk-auth-link {
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.bk-auth-link:hover,
+.bk-auth-link:focus-visible {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.bk-auth-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+  border-radius: var(--radius-xs, 4px);
+}
+
 .bk-circular-progress {
   display: inline-flex;
   align-items: center;
@@ -520,14 +544,6 @@ html:has(.ant-drawer-open) {
 
 .bk-circular-progress .ant-spin {
   color: var(--color-primary);
-}
-
-@font-face {
-  font-family: "Alibaba PuHuiTi";
-  src: url("/fonts/alibaba-puhuiti-regular.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
 }
 
 /* Keep modal controls reachable even on short and narrow viewports. */
@@ -759,13 +775,13 @@ html:has(.ant-drawer-open) {
   min-height: 32px;
   padding-inline: var(--spacing-sm);
   border-radius: var(--radius-sm);
-  font-size: var(--typography-font-size-caption);
+  font-size: var(--typography-font-size-button);
 }
 
 .ant-btn-lg {
   min-height: 48px;
   padding-inline: var(--spacing-lg);
-  font-size: var(--typography-font-size-title-sm);
+  font-size: var(--typography-font-size-button);
 }
 
 .ant-btn-icon-only,
@@ -818,7 +834,7 @@ html:has(.ant-drawer-open) {
   min-height: 0;
 }
 
-/* Global icon-only back button matching mobile settings subpage navigation. */
+/* Global icon-only back button matching outlined controls and mobile settings subpage navigation. */
 .bk-back-button {
   display: inline-flex;
   align-items: center;
@@ -829,11 +845,11 @@ html:has(.ant-drawer-open) {
   min-width: var(--layout-icon-button-size);
   min-height: var(--layout-icon-button-size);
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
   background: var(--color-surface-card);
   color: var(--color-text-primary);
-  font-size: 20px;
+  font-size: var(--layout-icon-size);
   text-decoration: none;
   cursor: pointer;
   appearance: none;
@@ -862,7 +878,7 @@ html:has(.ant-drawer-open) {
     height: 32px;
     min-width: 32px;
     min-height: 32px;
-    font-size: 18px;
+    font-size: var(--layout-icon-size);
   }
 }
 
@@ -951,6 +967,11 @@ textarea.ant-input[rows="1"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-size: var(--layout-icon-size);
+}
+
+.bk-ai-icon-button .bk-icon {
+  font-size: var(--layout-icon-size);
 }
 
 .bk-input-action-group .ant-input-compact-first-item:not(.ant-input-compact-last-item),
@@ -1729,7 +1750,7 @@ textarea.ant-input[rows="1"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 20px;
+  font-size: var(--layout-icon-size);
   line-height: 1;
 }
 
@@ -1966,6 +1987,11 @@ textarea.ant-input[rows="1"] {
     min-width: 28px !important;
     height: 28px !important;
     min-height: 28px !important;
+    font-size: var(--typography-font-size-body);
+  }
+
+  .bk-catalog-card .bk-catalog-card__menu.bk-icon-button .bk-icon {
+    font-size: var(--typography-font-size-body);
   }
 
   .bk-catalog-card--book .bk-catalog-card__menu.bk-icon-button {

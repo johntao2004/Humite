@@ -107,20 +107,19 @@ function hasDemoUpdatePermission(
 ): boolean {
   if (!user) return false;
   if (user.role === "OWNER") return true;
-  if (user.role !== "ADMIN") return false;
   try {
     const stored = sessionStorage.getItem("humite-demo-role-permissions");
     if (stored) {
       const parsed = JSON.parse(stored) as { grants?: Record<string, string[]> };
-      const adminGrants = parsed?.grants?.ADMIN;
-      if (Array.isArray(adminGrants)) {
-        return adminGrants.includes(permission);
+      const roleGrants = parsed?.grants?.[user.role];
+      if (Array.isArray(roleGrants)) {
+        return roleGrants.includes(permission);
       }
     }
   } catch {
-    // Fall back to default ADMIN grants when sessionStorage is unavailable or invalid.
+    // Fall back to default role grants when sessionStorage is unavailable or invalid.
   }
-  return true;
+  return user.role === "ADMIN";
 }
 
 export async function demoGetSystemUpdateStatus(user: SessionUser | null): Promise<SystemUpdateStatusView> {

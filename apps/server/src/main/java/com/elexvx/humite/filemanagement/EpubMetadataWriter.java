@@ -1,5 +1,6 @@
 package com.elexvx.humite.filemanagement;
 
+import com.elexvx.humite.catalog.BookIdentifier;
 import com.elexvx.humite.catalog.BookMetadataRepository.BookMetadata;
 import com.elexvx.humite.common.HumiteMessages;
 import java.io.ByteArrayInputStream;
@@ -213,9 +214,24 @@ public class EpubMetadataWriter {
             replaceLanguages(document, metadataElement, metadata.language());
             setDc(document, metadataElement, "publisher", metadata.publisher());
             setDc(document, metadataElement, "description", metadata.description());
-            setDc(document, metadataElement, "identifier", metadata.isbn());
+            replaceIdentifiers(document, metadataElement, metadata);
             replaceSubjects(document, metadataElement, metadata.tags());
-            setMeta(document, metadataElement, "calibre:series", metadata.series());
+            if (metadata.series() != null && !metadata.series().isBlank()) {
+                setMeta(document, metadataElement, "calibre:series", metadata.series());
+            } else {
+                removeMeta(metadataElement, "calibre:series");
+            }
+            if (metadata.seriesIndex() != null) {
+                setMeta(document, metadataElement, "calibre:series_index",
+                        metadata.seriesIndex().stripTrailingZeros().toPlainString());
+            } else {
+                removeMeta(metadataElement, "calibre:series_index");
+            }
+            if (metadata.rating() != null) {
+                setMeta(document, metadataElement, "calibre:rating", String.valueOf(metadata.rating()));
+            } else {
+                removeMeta(metadataElement, "calibre:rating");
+            }
             setMeta(document, metadataElement, "humite:authorBiography", metadata.authorBiography());
             setMeta(document, metadataElement, "humite:tableOfContents", metadata.tableOfContents());
             for (String code : metadata.subjectCodes()) {
@@ -285,6 +301,55 @@ public class EpubMetadataWriter {
             subject.setTextContent(tag);
             metadata.appendChild(subject);
         }
+    }
+
+    private void replaceIdentifiers(Document document, Element metadataElement, BookMetadata metadata) {
+        List<BookIdentifier> identifiers = metadata.identifiers() != null && !metadata.identifiers().isEmpty()
+                ? metadata.identifiers()
+                : BookIdentifier.deriveFromIsbn(metadata.isbn());
+        String uniqueId = document.getDocumentElement().getAttribute("unique-identifier");
+        var nodes = metadataElement.getElementsByTagNameNS(DC, "identifier");
+        List<Element> existing = new ArrayList<>();
+        for (int index = 0; index < nodes.getLength(); index++) {
+            existing.add((Element) nodes.item(index));
+        }
+        Element preservedUnique = null;
+        for (Element node : existing) {
+            if (!uniqueId.isBlank() && uniqueId.equals(node.getAttribute("id"))) {
+                preservedUnique = node;
+            } else {
+                metadataElement.removeChild(node);
+            }
+        }
+        if (identifiers.isEmpty()) return;
+        String opfNs = "http://www.idpf.org/2007/opf";
+        for (int index = 0; index < identifiers.size(); index++) {
+            BookIdentifier entry = identifiers.get(index);
+            if (preservedUnique != null && index == 0
+                    && "ISBN".equalsIgnoreCase(entry.type())
+                    && "ISBN".equalsIgnoreCase(preservedUnique.getAttributeNS(opfNs, "scheme"))) {
+                preservedUnique.setTextContent(entry.value());
+                continue;
+            }
+            Element element = document.createElementNS(DC, "dc:identifier");
+            if (entry.type() != null && !entry.type().isBlank()) {
+                element.setAttributeNS(opfNs, "opf:scheme", entry.type());
+            }
+            element.setTextContent(entry.value());
+            metadataElement.appendChild(element);
+        }
+    }
+
+    private void removeMeta(Element metadata, String name) {
+        var nodes = metadata.getElementsByTagNameNS("*", "meta");
+        List<Element> toRemove = new ArrayList<>();
+        for (int index = 0; index < nodes.getLength(); index++) {
+            Element candidate = (Element) nodes.item(index);
+            if (name.equals(candidate.getAttribute("name"))) {
+                toRemove.add(candidate);
+            }
+        }
+        toRemove.forEach(metadata::removeChild);
     }
 
     private void setMeta(Document document, Element metadata, String name, String value) {

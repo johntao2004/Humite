@@ -48,10 +48,18 @@ class UploadPrecheckServiceTest {
         assertThatThrownBy(() -> service.check(HASH,2L*1024*1024*1024+1,principal)).isInstanceOf(ApiException.class);
         verifyNoInteractions(books,uploads);
     }
-    @Test void rejectsAUserWhoCannotManageFilesEvenIfTheCallerBypassesTheController() {
-        actor(Set.of("library.view"));
+    @Test void allowsAMemberWithUploadPermissionAndRejectsWithoutUploadGrant() {
+        actor(Set.of("library.view", "library.upload"));
         when(permissions.actor(principal)).thenReturn(new HumiteUser(actorId,"member","Member","hash",UserRole.MEMBER,UserStatus.ACTIVE,false,null,null));
+        when(books.hasAvailableFingerprint(HASH, 4)).thenReturn(true);
+        assertThat(service.check(HASH,4,principal)).isEqualTo(UploadPrecheckService.Match.CATALOG);
+        verify(permissions).require(principal, "library.upload");
+        verify(books).hasAvailableFingerprint(HASH, 4);
+
+        doThrow(ApiException.forbidden("PERMISSION_DENIED", "没有上传权限。"))
+                .when(permissions).require(principal, "library.upload");
         assertThatThrownBy(() -> service.check(HASH,4,principal)).isInstanceOf(ApiException.class);
-        verifyNoInteractions(books,uploads);
+        verifyNoMoreInteractions(books);
+        verifyNoInteractions(uploads);
     }
 }

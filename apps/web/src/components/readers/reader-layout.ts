@@ -37,10 +37,10 @@ export function readerSpreadEnabled(surfaceWidth: number) {
   return surfaceWidth >= READER_SPREAD_MIN_WIDTH;
 }
 
-export function readerPagePaddingForWidth(surfaceWidth: number) {
-  if (surfaceWidth < tokens.layout.breakpointMobile) return tokens.spacing[5];
-  if (surfaceWidth < tokens.layout.breakpointTablet) return tokens.spacing[10];
-  return tokens.spacing[12];
+export function readerPagePaddingForWidth(_surfaceWidth: number) {
+  // 外层 readerWidthSx 已提供与页眉、底部翻页栏对齐的水平边距，避免正文再叠加二次内边距。
+  // Outer readerWidthSx already supplies horizontal gutters aligned with chrome bars; avoid double inset padding.
+  return 0;
 }
 
 export function readerPageLayout({ surfaceWidth, contentWidth }: { surfaceWidth: number; contentWidth: number }): ReaderPageLayout {
@@ -49,12 +49,9 @@ export function readerPageLayout({ surfaceWidth, contentWidth }: { surfaceWidth:
   const spread = readerSpreadEnabled(safeSurfaceWidth);
   const visibleColumns = spread ? 2 : 1;
   const pagePadding = readerPagePaddingForWidth(safeSurfaceWidth);
-  const columnGap = Math.max(READER_PAGE_GAP, pagePadding + tokens.spacing[2]);
+  const columnGap = spread ? tokens.spacing[12] + tokens.spacing[2] : READER_PAGE_GAP;
   const availableForColumns = Math.max(1, safeContentWidth - pagePadding * 2 - columnGap * (visibleColumns - 1));
-  const columnWidth = Math.max(1, Math.min(
-    READER_MAX_PAGE_MEASURE,
-    Math.floor(availableForColumns / visibleColumns),
-  ));
+  const columnWidth = Math.max(1, Math.floor(availableForColumns / visibleColumns));
   const groupWidth = columnWidth * visibleColumns + columnGap * (visibleColumns - 1);
 
   return {

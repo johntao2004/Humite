@@ -38,8 +38,11 @@ import {
 import type {
   AppLocale,
   Book,
+  BookIdentifier,
   BookKnowledge,
   BookKnowledgeDraft,
+  BookStatus,
+  BookStatusInput,
   MetadataTerm,
   MetadataTermInput,
   MetadataTermKind,
@@ -68,6 +71,7 @@ import type {
   MetadataProviderSettings,
   MetadataProviderSettingsInput,
   FileOperation,
+  FileConflict,
   FileTaskHistoryPage,
   FileOperationPreview,
   FileOperationType,
@@ -633,6 +637,113 @@ let demoMetadataProviders: MetadataProviderSettings = { providers: [
 ] };
 
 const demoMetadataTerms: MetadataTerm[] = [];
+type DemoBookMetadataOverride = Omit<BookMetadata, "id" | "coverCacheKey" | "coverUrl" | "publiclyVisible" | "isRead" | "archived">;
+const demoBookMetadataOverrides = new Map<string, DemoBookMetadataOverride>();
+const demoUserBookStates = new Map<string, { isRead: boolean; archived: boolean }>();
+
+function demoBookStateKey(bookId: string): string {
+  return `${demoSessionUser()?.id ?? "anonymous"}:${bookId}`;
+}
+
+function getDemoBookState(bookId: string): { isRead: boolean; archived: boolean } {
+  return demoUserBookStates.get(demoBookStateKey(bookId)) ?? { isRead: false, archived: false };
+}
+
+function withDemoBookState(book: Book): Book {
+  const state = getDemoBookState(book.id);
+  return {
+    ...book,
+    isRead: state.isRead,
+    archived: state.archived,
+  };
+}
+
+const MAX_IDENTIFIERS = 30;
+
+function normalizeBookIdentifiers(identifiers?: BookIdentifier[]): BookIdentifier[] {
+  if (!identifiers || identifiers.length === 0) return [];
+  const normalized: BookIdentifier[] = [];
+  const seen = new Set<string>();
+  for (const entry of identifiers) {
+    const type = entry.type.trim();
+    const value = entry.value.trim();
+    if (!type && !value) continue;
+    if (Boolean(type) !== Boolean(value)) {
+      throw new ApiRequestError("书号类型和编号必须同时填写", 400, "INVALID_BOOK_IDENTIFIER");
+    }
+    const key = `${type}\u0000${value}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push({ type, value });
+    }
+  }
+  return normalized.slice(0, MAX_IDENTIFIERS);
+}
+
+function syncIsbnInIdentifiers(current: readonly BookIdentifier[], isbn?: string): BookIdentifier[] {
+  const cleanIsbn = isbn?.trim() || undefined;
+  const result: BookIdentifier[] = [];
+  let replaced = false;
+  for (const entry of current) {
+    if (entry.type.trim().toUpperCase() === "ISBN") {
+      if (!replaced && cleanIsbn) {
+        result.push({ type: "ISBN", value: cleanIsbn });
+        replaced = true;
+      }
+    } else {
+      result.push(entry);
+    }
+  }
+  if (!replaced && cleanIsbn) {
+    result.unshift({ type: "ISBN", value: cleanIsbn });
+  }
+  return result.slice(0, MAX_IDENTIFIERS);
+}
+
+function normalizeBookRating(rating?: number | null): number | undefined {
+  if (typeof rating !== "number" || !Number.isFinite(rating) || rating < 1 || rating > 5) return undefined;
+  return Math.round(rating);
+}
+
+function resolveDemoBookMetadata(bookId: string, locale: AppLocale): BookMetadata {
+  const rawBook = books.find((candidate) => candidate.id === bookId);
+  if (!rawBook) throw new Error(translate(locale, "errors.demoBookNotFound"));
+  const book = localizeDemoBook(rawBook, locale);
+  const saved = demoBookMetadataOverrides.get(bookId);
+  const state = getDemoBookState(bookId);
+  const isbn = saved ? (saved.isbn ?? "") : "";
+  const identifiers = saved?.identifiers !== undefined
+    ? saved.identifiers
+    : isbn.trim()
+      ? [{ type: "ISBN", value: isbn.trim() }]
+      : [];
+  return {
+    id: book.id,
+    title: saved?.title ?? book.title,
+    subtitle: saved?.subtitle,
+    authors: saved?.authors ?? [book.author],
+    translators: saved?.translators ?? [],
+    description: saved ? saved.description : book.description,
+    language: saved ? saved.language : (locale === "en" ? "en" : "zh-CN"),
+    publisher: saved ? saved.publisher : (locale === "en" ? "Humite Press" : "Humite典藏"),
+    publishedDate: saved ? saved.publishedDate : "2026",
+    isbn,
+    identifiers,
+    rating: saved?.rating,
+    series: saved ? saved.series : (book.series ?? (locale === "en" ? "Lantern Collection" : "灯火集")),
+    seriesIndex: saved?.seriesIndex,
+    tags: saved?.tags ?? book.tags,
+    subjectCodes: saved?.subjectCodes ?? book.subjectCodes ?? [],
+    knowledgeTerms: saved?.knowledgeTerms,
+    knowledgeDraft: saved?.knowledgeDraft,
+    authorBiography: saved?.authorBiography,
+    tableOfContents: saved?.tableOfContents,
+    sources: saved?.sources ?? {},
+    publiclyVisible: displayBookIds.includes(bookId),
+    isRead: state.isRead,
+    archived: state.archived,
+  };
+}
 
 export const api = {
   siteSettings: async (signal?: AbortSignal): Promise<SiteSettings> => {
@@ -911,7 +1022,7 @@ export const api = {
     const query = toLocaleLower(input.q?.trim() ?? "", locale);
     const filtered = books
       .filter((book) => book.status === "AVAILABLE")
-      .map((book) => localizeDemoBook(book, locale))
+      .map((book) => withDemoBookState(localizeDemoBook(book, locale)))
       .filter((book) => matchesThema(book.subjectCodes, input.subjectCode)
       && (!input.format || book.format === input.format)
       && (!input.categoryId || categories.some((category) => category.id === input.categoryId && category.bookIds.includes(book.id)))
@@ -1276,21 +1387,29 @@ export const api = {
   async getDisplayBookMetadata(bookId: string): Promise<PublicBookMetadata> {
     if (!demoMode) return request(`/display-books/${bookId}/metadata`);
     await api.getDisplayBook(bookId);
-    const locale = getActiveLocale();
-    const rawBook = books.find(candidate => candidate.id === bookId);
-    if (!rawBook) throw new Error(translate(locale, "errors.demoBookNotFound"));
-    const book = localizeDemoBook(rawBook, locale);
-    const metadata: PublicBookMetadata = { id: book.id, title: book.title, authors: [book.author], translators: [],
-      description: book.description, language: locale === "en" ? "en" : "zh-CN", publisher: locale === "en" ? "Humite Press" : "Humite典藏", publishedDate: "2026",
-      isbn: "", series: book.series ?? (locale === "en" ? "Lantern Collection" : "灯火集"), tags: book.tags, subjectCodes: book.subjectCodes ?? [], sources: {} };
+    const metadata = resolveDemoBookMetadata(bookId, getActiveLocale());
     return {
-      id: metadata.id, title: metadata.title, subtitle: metadata.subtitle, authors: metadata.authors,
-      translators: metadata.translators, language: metadata.language, publisher: metadata.publisher,
-      publishedDate: metadata.publishedDate, isbn: metadata.isbn, description: metadata.description,
-      series: metadata.series, seriesIndex: metadata.seriesIndex, tags: metadata.tags,
-      subjectCodes: metadata.subjectCodes, coverUrl: `/api/v1/display-books/${bookId}/cover`,
-      sources: metadata.sources, authorBiography: metadata.authorBiography,
-      tableOfContents: metadata.tableOfContents, knowledgeTerms: metadata.knowledgeTerms,
+      id: metadata.id,
+      title: metadata.title,
+      subtitle: metadata.subtitle,
+      authors: metadata.authors,
+      translators: metadata.translators,
+      language: metadata.language,
+      publisher: metadata.publisher,
+      publishedDate: metadata.publishedDate,
+      isbn: metadata.isbn,
+      identifiers: metadata.identifiers,
+      rating: metadata.rating,
+      description: metadata.description,
+      series: metadata.series,
+      seriesIndex: metadata.seriesIndex,
+      tags: metadata.tags,
+      subjectCodes: metadata.subjectCodes,
+      coverUrl: `/api/v1/display-books/${bookId}/cover`,
+      sources: metadata.sources,
+      authorBiography: metadata.authorBiography,
+      tableOfContents: metadata.tableOfContents,
+      knowledgeTerms: metadata.knowledgeTerms,
     };
   },
 
@@ -1334,7 +1453,7 @@ export const api = {
     const locale = getActiveLocale();
     const book = books.find((candidate) => candidate.id === id);
     if (!book) throw new Error(translate(locale, "errors.demoBookNotFound"));
-    return localizeDemoBook(book, locale);
+    return withDemoBookState(localizeDemoBook(book, locale));
   },
 
   async getReadingPosition(bookId: string): Promise<ReadingPosition | null> {
@@ -1399,53 +1518,155 @@ export const api = {
   async getBookMetadata(bookId: string): Promise<BookMetadata> {
     if (!demoMode) return request(`/books/${bookId}/metadata`);
     await pause(80);
+    return resolveDemoBookMetadata(bookId, getActiveLocale());
+  },
+
+  async updateBookStatus(bookId: string, input: BookStatusInput): Promise<BookStatus> {
+    if (!demoMode) return request(`/books/${bookId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+    await pause(80);
     const locale = getActiveLocale();
-    const rawBook = books.find((candidate) => candidate.id === bookId);
-    if (!rawBook) throw new Error(translate(locale, "errors.demoBookNotFound"));
-    const book = localizeDemoBook(rawBook, locale);
+    const book = books.find((candidate) => candidate.id === bookId);
+    if (!book) throw new ApiRequestError(translate(locale, "errors.demoBookNotFound"), 404, "BOOK_NOT_FOUND");
+    const currentState = getDemoBookState(bookId);
+    const nextState = {
+      isRead: input.isRead ?? currentState.isRead,
+      archived: input.archived ?? currentState.archived,
+    };
+    if (input.isRead !== undefined || input.archived !== undefined) {
+      demoUserBookStates.set(demoBookStateKey(bookId), nextState);
+    }
+    if (input.publiclyVisible !== undefined) {
+      displayBookIds = input.publiclyVisible
+        ? [...new Set([...displayBookIds, bookId])]
+        : displayBookIds.filter((id) => id !== bookId);
+      displayRevision += 1;
+    }
     return {
-      id: book.id,
-      title: book.title,
-      authors: [book.author],
-      translators: [],
-      description: book.description,
-      language: locale === "en" ? "en" : "zh-CN",
-      publisher: locale === "en" ? "Humite Press" : "Humite典藏",
-      publishedDate: "2026",
-      isbn: "",
-      series: book.series ?? (locale === "en" ? "Lantern Collection" : "灯火集"),
-      tags: book.tags,
-      subjectCodes: book.subjectCodes ?? [],
-      sources: {},
+      bookId,
+      isRead: nextState.isRead,
+      archived: nextState.archived,
       publiclyVisible: displayBookIds.includes(bookId),
     };
   },
 
-  async updateBookMetadata(book: Book, input: Omit<BookMetadata, "id" | "coverCacheKey" | "coverUrl"> & { writeBack: boolean; manualFields?: string[] }): Promise<{ metadata: BookMetadata; writeBackPreview?: FileOperationPreview }> {
+  async updateBookMetadata(
+    book: Book,
+    input: Omit<BookMetadata, "id" | "coverCacheKey" | "coverUrl"> & {
+      writeBack: boolean;
+      manualFields?: string[];
+      confirmFileConflicts?: boolean;
+    },
+  ): Promise<{ metadata: BookMetadata; writeBackPreview?: FileOperationPreview; writeBackOperation?: FileOperation }> {
     if (!demoMode) return request(`/books/${book.id}/metadata`, {
       method: "PATCH",
       body: JSON.stringify({ ...input, bookFileId: book.fileId, expectedFingerprint: book.fingerprint }),
     });
     await pause(160);
+    const locale = getActiveLocale();
+    const rawBook = books.find((candidate) => candidate.id === book.id);
+    if (!rawBook) throw new ApiRequestError(translate(locale, "errors.demoBookNotFound"), 404, "BOOK_NOT_FOUND");
+    const currentBook = localizeDemoBook(rawBook, locale);
+    const nextTitle = input.title.trim();
+    const titleChanged = nextTitle.length > 0 && nextTitle !== currentBook.title;
+    const renameTargetPath = titleChanged ? demoRenameTarget(currentBook, nextTitle) : undefined;
+    const hasRenameConflict = Boolean(renameTargetPath?.includes("已存在"));
+    if (hasRenameConflict && !input.confirmFileConflicts) {
+      const conflicts: FileConflict[] = [{
+        code: "TARGET_EXISTS",
+        message: translate(locale, "errors.demoTargetExists"),
+        path: renameTargetPath,
+      }];
+      throw new ApiRequestError(conflicts[0].message, 409, "FILE_OPERATION_CONFLICT", undefined, undefined, undefined, conflicts);
+    }
+
+    const previousMetadata = resolveDemoBookMetadata(book.id, locale);
+    const hasManualFields = input.manualFields !== undefined;
+    const manualFields = input.manualFields ?? [];
+    let normalizedIdentifiers = previousMetadata.identifiers ?? [];
+    let normalizedIsbn = previousMetadata.isbn?.trim() || undefined;
+    if (hasManualFields ? manualFields.includes("identifiers") : input.identifiers !== undefined) {
+      normalizedIdentifiers = normalizeBookIdentifiers(input.identifiers);
+      const firstIsbn = normalizedIdentifiers.find((entry) => entry.type.toUpperCase() === "ISBN" && entry.value)?.value;
+      normalizedIsbn = firstIsbn || undefined;
+    } else if (hasManualFields ? manualFields.includes("isbn") : input.isbn !== undefined) {
+      normalizedIsbn = input.isbn?.trim() || undefined;
+      normalizedIdentifiers = syncIsbnInIdentifiers(normalizedIdentifiers, normalizedIsbn);
+    }
+    const normalizedRating = (hasManualFields ? manualFields.includes("rating") : input.rating !== undefined)
+      ? normalizeBookRating(input.rating)
+      : previousMetadata.rating;
+
     markDemoBookEdited(book.id);
+    let nextRelativePath = currentBook.relativePath;
+    if (titleChanged && renameTargetPath && !hasRenameConflict) {
+      const prefix = `${currentBook.libraryRoot}/`;
+      nextRelativePath = renameTargetPath.startsWith(prefix) ? renameTargetPath.slice(prefix.length) : renameTargetPath;
+      markDemoBookRenamed(book.id);
+    }
+
     books = books.map((candidate) => candidate.id === book.id ? {
       ...candidate,
-      title: input.title,
+      title: nextTitle || candidate.title,
       author: input.authors.join(" / "),
       series: input.series,
       description: input.description ?? "",
       tags: input.tags,
       subjectCodes: input.subjectCodes ?? [],
+      relativePath: nextRelativePath,
     } : candidate);
+
     if (input.publiclyVisible !== undefined) {
-      displayBookIds = input.publiclyVisible ? [...new Set([...displayBookIds, book.id])] : displayBookIds.filter(id => id !== book.id);
+      displayBookIds = input.publiclyVisible ? [...new Set([...displayBookIds, book.id])] : displayBookIds.filter((id) => id !== book.id);
       displayRevision++;
     }
-    const metadata: BookMetadata = { id: book.id, ...input };
-    return {
-      metadata,
-      writeBackPreview: input.writeBack ? await this.previewFileOperation({ ...book, ...metadata, description: metadata.description ?? "" }, "WRITE_METADATA") : undefined,
+
+    const savedOverride: DemoBookMetadataOverride = {
+      title: nextTitle || currentBook.title,
+      subtitle: input.subtitle,
+      authors: [...input.authors],
+      translators: [...input.translators],
+      language: input.language,
+      publisher: input.publisher,
+      publishedDate: input.publishedDate,
+      isbn: normalizedIsbn ?? "",
+      identifiers: normalizedIdentifiers,
+      rating: normalizedRating,
+      description: input.description,
+      series: input.series,
+      seriesIndex: input.seriesIndex,
+      tags: [...input.tags],
+      subjectCodes: input.subjectCodes ?? [],
+      knowledgeTerms: input.knowledgeTerms ?? previousMetadata.knowledgeTerms,
+      knowledgeDraft: input.knowledgeDraft ?? previousMetadata.knowledgeDraft,
+      authorBiography: input.authorBiography,
+      tableOfContents: input.tableOfContents,
+      sources: { ...input.sources },
     };
+    demoBookMetadataOverrides.set(book.id, savedOverride);
+
+    const metadata = resolveDemoBookMetadata(book.id, locale);
+    let writeBackPreview: FileOperationPreview | undefined;
+    let writeBackOperation: FileOperation | undefined;
+    if (input.writeBack) {
+      const updatedBook = withDemoBookState(localizeDemoBook(books.find((candidate) => candidate.id === book.id)!, locale));
+      writeBackPreview = await this.previewFileOperation(updatedBook, "WRITE_METADATA");
+      if (writeBackPreview.conflicts.length === 0) {
+        writeBackOperation = {
+          id: randomId(),
+          type: "WRITE_METADATA",
+          status: "SUCCEEDED",
+          sourcePath: writeBackPreview.sourcePath,
+          targetPath: writeBackPreview.targetPath,
+          createdAt: new Date().toISOString(),
+          stage: translate(locale, "errors.demoUploadVerifiedStage"),
+        };
+        operations = [writeBackOperation, ...operations];
+      }
+    }
+    return { metadata, writeBackPreview, writeBackOperation };
   },
 
   async updateBookCover(bookId: string, cover: Blob): Promise<void> {
@@ -1509,6 +1730,15 @@ export const api = {
   async revokeUserSessions(userId: string): Promise<void> {
     if (!demoMode) return request(`/users/${userId}/sessions/revoke`, { method: "POST" });
     await pause();
+  },
+
+  async deleteUser(userId: string): Promise<void> {
+    if (!demoMode) return request(`/users/${userId}`, { method: "DELETE" });
+    await pause();
+    const user = users.find((candidate) => candidate.id === userId);
+    if (!user) throw new Error(translate(getActiveLocale(), "settings.users.deleteDialog.userNotFound"));
+    if (user.role === "OWNER") throw new Error(translate(getActiveLocale(), "errors.demoOwnerDeleteForbidden"));
+    users = users.filter((candidate) => candidate.id !== userId);
   },
 
   async previewFileOperation(book: Book, type: FileOperationType, targetPath?: string, targetRootId?: string): Promise<FileOperationPreview> {

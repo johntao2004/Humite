@@ -28,7 +28,7 @@ describe("UsersPage", () => {
     expect(await screen.findByRole("region", { name: "移动端用户列表" })).toBeInTheDocument();
     expect(screen.getAllByRole("article")).toHaveLength(3);
     expect(screen.getAllByText("账户状态")).toHaveLength(3);
-    expect(screen.getAllByText("共 3 条").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("共 3 条")).not.toBeInTheDocument();
     const mobileList = screen.getByRole("region", { name: "移动端用户列表" });
     const resetButtons = within(mobileList).getAllByRole("button", { name: "临时密码" });
     const revokeButtons = within(mobileList).getAllByRole("button", { name: "退出全部会话" });
@@ -41,7 +41,7 @@ describe("UsersPage", () => {
     expect(screen.queryByText("立即撤销会话，保留其个人阅读数据。")).not.toBeInTheDocument();
   });
 
-  it("paginates users at 5 items per page by default with concise total text", async () => {
+  it("paginates users at 5 items per page by default without total text", async () => {
     vi.spyOn(api, "listUsers").mockResolvedValue(
       Array.from({ length: 6 }, (_, index) => ({
         id: `u-${index + 1}`,
@@ -59,7 +59,7 @@ describe("UsersPage", () => {
     const mobileList = await screen.findByRole("region", { name: "移动端用户列表" });
     expect(within(mobileList).getAllByRole("article")).toHaveLength(5);
     expect(within(mobileList).queryByText("用户 6")).not.toBeInTheDocument();
-    expect(within(mobileList).getByText("共 6 条")).toBeInTheDocument();
+    expect(within(mobileList).queryByText("共 6 条")).not.toBeInTheDocument();
     expect(screen.queryByText(/第 1–/)).not.toBeInTheDocument();
 
     fireEvent.click(within(mobileList).getByTitle("2"));
@@ -113,16 +113,27 @@ describe("UsersPage", () => {
     const expectedEnLogin = formatDateTime("2026-10-20T08:30:00Z", "en", { dateStyle: "medium", timeStyle: "short" });
     expect(within(table).getByText(expectedEnLogin)).toBeInTheDocument();
 
-    // Display names only (no login usernames) and Change Role inside Account Actions.
+    // Display names only (no login usernames) and Change Role inside Account Actions on a single row.
     expect(table).not.toHaveTextContent("owner-login");
     expect(table).not.toHaveTextContent("member-login");
-    expect(within(table).getByRole("button", { name: "Change Role" })).toBeInTheDocument();
-    expect(within(table).getByRole("button", { name: "Temporary Password" })).toBeInTheDocument();
-    expect(within(table).getByRole("button", { name: "Revoke All Sessions" })).toBeInTheDocument();
+    const changeRoleButton = within(table).getByRole("button", { name: "Change Role" });
+    const tempPasswordButton = within(table).getByRole("button", { name: "Temporary Password" });
+    const revokeSessionsButton = within(table).getByRole("button", { name: "Revoke All Sessions" });
+    const deleteButton = within(table).getByRole("button", { name: "Delete Alex" });
+    expect(changeRoleButton).toBeInTheDocument();
+    expect(tempPasswordButton).toBeInTheDocument();
+    expect(revokeSessionsButton).toBeInTheDocument();
+    expect(deleteButton).toBeInTheDocument();
+    const actionsRow = changeRoleButton.parentElement!;
+    expect(actionsRow).toBe(tempPasswordButton.parentElement);
+    expect(actionsRow).toBe(revokeSessionsButton.parentElement);
+    expect(actionsRow).toBe(deleteButton.parentElement);
+    expect(getComputedStyle(actionsRow).flexDirection).toBe("row");
+    expect(getComputedStyle(actionsRow).flexWrap).toBe("nowrap");
 
     const mobileList = screen.getByRole("region", { name: "Mobile user list" });
     expect(within(mobileList).getAllByText("Account Status")).toHaveLength(2);
-    expect(within(mobileList).getByText("2 items")).toBeInTheDocument();
+    expect(within(mobileList).queryByText("2 items")).not.toBeInTheDocument();
     expect(mobileList).not.toHaveTextContent("member-login");
   });
 
@@ -214,5 +225,69 @@ describe("UsersPage", () => {
     expect(updateRoleSpy).toHaveBeenCalledWith("user-member-role-test", "ADMIN");
     expect(within(table).getByText("Administrator")).toBeInTheDocument();
     expect(within(table).queryByText("Member")).not.toBeInTheDocument();
+  });
+
+  it("confirms and executes user deletion without exposing usernames and updates dialog copy on error/locale switch", async () => {
+    const owner: ManagedUser = {
+      id: "user-owner",
+      username: "owner-login",
+      displayName: "林",
+      role: "OWNER",
+      status: "ACTIVE",
+      mustChangePassword: false,
+      preferredLanguage: null,
+      createdAt: "2026-10-01T00:00:00Z",
+    };
+    const member: ManagedUser = {
+      id: "user-member-delete-test",
+      username: "member-delete-login",
+      displayName: "小陈",
+      role: "MEMBER",
+      status: "ACTIVE",
+      mustChangePassword: false,
+      preferredLanguage: null,
+      createdAt: "2026-10-02T00:00:00Z",
+    };
+    let currentUsers: ManagedUser[] = [owner, member];
+    vi.spyOn(api, "listUsers").mockImplementation(async () => currentUsers);
+    const deleteSpy = vi.spyOn(api, "deleteUser")
+      .mockRejectedValueOnce(new Error("服务器暂时忙碌"))
+      .mockImplementationOnce(async (id) => {
+        currentUsers = currentUsers.filter((candidate) => candidate.id !== id);
+      });
+
+    render(
+      <TestProviders initialPath="/admin/users" locale="zh-CN">
+        <SiteLanguageMenu />
+        <UsersPage />
+      </TestProviders>,
+    );
+
+    const table = await screen.findByRole("table", { name: "用户列表" });
+    expect(within(table).queryByRole("button", { name: "删除林" })).not.toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: "删除小陈" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "删除用户" });
+    expect(dialog).toHaveTextContent("小陈");
+    expect(dialog).not.toHaveTextContent("member-delete-login");
+
+    // Failed delete keeps modal open and surfaces error alert
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("服务器暂时忙碌");
+
+    // Live locale switch translates open confirmation dialog cleanly
+    fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
+    const enDialog = await screen.findByRole("dialog", { name: "Delete User" });
+    fireEvent.click(within(enDialog).getByRole("button", { name: "Delete User" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Delete User" })).not.toBeInTheDocument();
+    });
+    expect(deleteSpy).toHaveBeenCalledTimes(2);
+    expect(deleteSpy).toHaveBeenLastCalledWith("user-member-delete-test");
+    expect(within(screen.getByRole("table", { name: "Users" })).queryByText("小陈")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Mobile user list" })).queryByText("小陈")).not.toBeInTheDocument();
+    expect(await screen.findByText("小陈 deleted")).toBeInTheDocument();
   });
 });

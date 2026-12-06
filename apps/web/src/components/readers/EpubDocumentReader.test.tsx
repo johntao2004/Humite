@@ -185,6 +185,10 @@ describe("EpubDocumentReader flow", () => {
     expect(screen.queryByRole("navigation", { name: "文章 翻页" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "文章 上一页" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "文章 下一页" })).not.toBeInTheDocument();
+    expect(mocks.rendition.themes.register).toHaveBeenCalledWith("page", expect.objectContaining({
+      main: expect.objectContaining({ width: "100% !important", "max-width": "none !important" }),
+      "p, h1, h2, h3, blockquote": expect.objectContaining({ "max-width": "none !important" }),
+    }));
 
     act(() => {
       (mocks.callbacks.relocated as (location: { start: { cfi: string; percentage: number } }) => void)({
@@ -331,5 +335,71 @@ describe("EpubDocumentReader flow", () => {
     expect(screen.getByRole("button", { name: "EPUB previous page" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "EPUB next page" })).toBeInTheDocument();
     expect(screen.getByText("0% read · Swipe to turn pages")).toBeInTheDocument();
+  });
+
+  it("opens same-document EPUB footnotes in a floating popover without jumping away", async () => {
+    Object.defineProperty(mocks.contentsDocument, "defaultView", { configurable: true, value: window });
+    mocks.contentsDocument.body.innerHTML = `
+      <p>做好下列各项改革工作<a id="ref-3" epub:type="noteref" href="#fn-3">[3]</a>。</p>
+      <p><a id="chap-link" href="#section-2">跳转到第二节</a></p>
+      <h2 id="section-2">第二节</h2>
+      <aside id="fn-3" epub:type="footnote"><p>[3] 指土地改革工作。<a href="#ref-3">↩</a></p></aside>
+    `;
+    render(<TestProviders><EpubDocumentReader {...baseProps()} /></TestProviders>);
+    await waitFor(() => expect(mocks.rendition.display).toHaveBeenCalledTimes(1));
+
+    const footnoteLink = mocks.contentsDocument.getElementById("ref-3")!;
+    const clickEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    act(() => {
+      footnoteLink.dispatchEvent(clickEvent);
+    });
+
+    expect(clickEvent.defaultPrevented).toBe(true);
+    expect(mocks.rendition.display).toHaveBeenCalledTimes(1);
+    const popover = await screen.findByRole("dialog", { name: "文中注释 [3]" });
+    expect(popover).toHaveTextContent("指土地改革工作。");
+
+    // Non-footnote heading links pass through without opening a footnote popover.
+    const headingEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    act(() => {
+      mocks.contentsDocument.getElementById("chap-link")!.dispatchEvent(headingEvent);
+    });
+    expect(headingEvent.defaultPrevented).toBe(false);
+
+    // Clicking Escape inside the EPUB document closes the popover cleanly.
+    act(() => {
+      mocks.contentsDocument.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "文中注释 [3]" })).not.toBeInTheDocument());
+  });
+
+  it("loads cross-section EPUB footnotes into the floating popover without calling rendition.display", async () => {
+    const notesDoc = document.implementation.createHTMLDocument("Notes");
+    notesDoc.body.innerHTML = `<ol><li id="fn-4" role="doc-endnote">跨章节的第四条注释内容。</li></ol>`;
+    const chapterSection = { href: "Text/chapter1.xhtml", document: mocks.contentsDocument, load: vi.fn() };
+    const notesSection = { href: "Text/notes.xhtml", document: null as Document | null, load: vi.fn(async () => { notesSection.document = notesDoc; return notesDoc.documentElement; }) };
+    Object.assign(mocks.contents, { sectionIndex: 0 });
+    Object.assign(mocks.book, {
+      spine: {
+        get: vi.fn((target: string | number) => (target === 0 || target === "Text/chapter1.xhtml" ? chapterSection : target === "Text/notes.xhtml" ? notesSection : null)),
+      },
+      load: vi.fn(),
+    });
+    mocks.contentsDocument.body.innerHTML = `<p>正文内容<sup><a id="ref-4" href="notes.xhtml#fn-4">[4]</a></sup>。</p>`;
+
+    render(<TestProviders><EpubDocumentReader {...baseProps()} /></TestProviders>);
+    await waitFor(() => expect(mocks.rendition.display).toHaveBeenCalledTimes(1));
+
+    const link = mocks.contentsDocument.getElementById("ref-4")!;
+    const clickEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    act(() => {
+      link.dispatchEvent(clickEvent);
+    });
+
+    expect(clickEvent.defaultPrevented).toBe(true);
+    const popover = await screen.findByRole("dialog", { name: "文中注释 [4]" });
+    await waitFor(() => expect(popover).toHaveTextContent("跨章节的第四条注释内容。"));
+    expect(mocks.rendition.display).toHaveBeenCalledTimes(1);
+    expect(notesSection.load).toHaveBeenCalledOnce();
   });
 });

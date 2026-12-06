@@ -9,6 +9,8 @@ import com.elexvx.humite.updates.SystemUpdateModels.UpgradeCapability;
 import com.elexvx.humite.updates.UpdateEnvironmentDetector.CommandProbeStatus;
 import com.elexvx.humite.updates.UpdateEnvironmentDetector.SocketProbeStatus;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
@@ -322,6 +324,55 @@ class UpdateEnvironmentDetectorTest {
             assertThat(resp.bodyText()).isEqualTo("OK");
             serverThread.join(2000L);
         }
+    }
+
+    @Test
+    void remoteHttpProxyPingProbeSupportsOkUnreachableAndRejectsInvalidUri() throws Exception {
+        try (ServerSocketChannel okServer = ServerSocketChannel.open(StandardProtocolFamily.INET)) {
+            okServer.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            int okPort = ((InetSocketAddress) okServer.getLocalAddress()).getPort();
+            Thread okThread = startSingleResponseUdsServer(
+                    okServer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK");
+
+            String endpoint = "http://127.0.0.1:" + okPort;
+            assertThat(UpdateEnvironmentDetector.defaultDockerSocketProbe(endpoint))
+                    .isEqualTo(SocketProbeStatus.OK);
+            okThread.join(2000L);
+        }
+
+        try (ServerSocketChannel detectServer = ServerSocketChannel.open(StandardProtocolFamily.INET)) {
+            detectServer.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            int detectPort = ((InetSocketAddress) detectServer.getLocalAddress()).getPort();
+            Thread detectThread = startSingleResponseUdsServer(
+                    detectServer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK");
+
+            String endpoint = "http://127.0.0.1:" + detectPort;
+            var detector = new UpdateEnvironmentDetector(
+                    props("auto", "", endpoint, "docker"),
+                    HumiteMessages.defaultInstance(),
+                    () -> false,
+                    ep -> SocketProbeStatus.OK,
+                    cmd -> CommandProbeStatus.NOT_CONFIGURED
+            );
+            UpgradeCapability cap = detector.detect("v1.2.0");
+            assertThat(cap.supported()).isTrue();
+            assertThat(cap.mode()).isEqualTo("DOCKER_SOCKET");
+            detectThread.join(2000L);
+        }
+
+        try (ServerSocketChannel errServer = ServerSocketChannel.open(StandardProtocolFamily.INET)) {
+            errServer.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            int errPort = ((InetSocketAddress) errServer.getLocalAddress()).getPort();
+            Thread errThread = startSingleResponseUdsServer(
+                    errServer, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\nFAIL");
+
+            assertThat(UpdateEnvironmentDetector.defaultDockerSocketProbe("http://127.0.0.1:" + errPort))
+                    .isEqualTo(SocketProbeStatus.UNREACHABLE);
+            errThread.join(2000L);
+        }
+
+        assertThat(UpdateEnvironmentDetector.defaultDockerSocketProbe("http://docker-proxy:2375/invalid-path"))
+                .isEqualTo(SocketProbeStatus.UNREACHABLE);
     }
 
     private static Thread startMultiFrameUdsServer(ServerSocketChannel server, String[] frames, long delayMs) {

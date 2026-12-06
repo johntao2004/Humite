@@ -27,7 +27,6 @@ public class UploadPrecheckService {
     public Match check(String fingerprint, long sizeBytes, Principal principal) {
         permissions.require(principal, "library.upload");
         var actor = permissions.actor(principal);
-        if (!actor.canManageFiles()) throw ApiException.localizedForbidden("ACCESS_DENIED", "error.upload.forbidden");
         if (fingerprint == null || !fingerprint.matches("sha256:[0-9a-f]{64}")
                 || sizeBytes <= 0 || sizeBytes > properties.upload().maxFileSize()) {
             throw ApiException.localizedBadRequest("INVALID_UPLOAD_PRECHECK", "error.upload.precheck_invalid");

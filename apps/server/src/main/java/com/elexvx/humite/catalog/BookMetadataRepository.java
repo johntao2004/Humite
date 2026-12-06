@@ -23,8 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 // Persistence boundary for bibliography, contributors and manual override markers used by scanning and editing.
 public class BookMetadataRepository {
     private static final Set<String> EDITABLE_FIELDS = Set.of("title", "subtitle", "authors", "translators",
-            "language", "publisher", "publishedDate", "isbn", "description", "series", "seriesIndex",
-            "tags", "subjectCodes", "authorBiography", "tableOfContents");
+            "language", "publisher", "publishedDate", "isbn", "identifiers", "rating", "description", "series",
+            "seriesIndex", "tags", "subjectCodes", "authorBiography", "tableOfContents");
     private final DSLContext dsl;
     private final ObjectMapper json;
 
@@ -43,6 +43,7 @@ public class BookMetadataRepository {
                          where ba.book_id = b.id and ba.contributor_role = 'TRANSLATOR' order by ba.position), array[]::text[]) as translators,
                        coalesce(array(select kt.value from book_knowledge_terms bkt join knowledge_terms kt on kt.id = bkt.term_id
                          where bkt.book_id = b.id order by lower(kt.label), kt.id), array[]::text[]) as knowledge_terms,
+                       b.identifiers::text as identifiers_text,
                        b.metadata_sources::text as metadata_sources_text
                   from books b left join series s on s.id = b.series_id where b.id = ?
                 """, bookId).map(record -> {
@@ -51,16 +52,20 @@ public class BookMetadataRepository {
             String[] translators = record.get("translators", String[].class);
             String[] knowledgeTerms = record.get("knowledge_terms", String[].class);
             String[] subjectCodes = record.get("subject_codes", String[].class);
+            String isbn = record.get("isbn", String.class);
+            List<BookIdentifier> identifiers = identifiers(record.get("identifiers_text", String.class), isbn);
+            Integer rating = record.get("rating", Integer.class);
             return new BookMetadata(bookId, record.get("title", String.class), record.get("subtitle", String.class),
                     list(authors, record.get("primary_author", String.class)), list(translators, null),
                     record.get("language", String.class), record.get("publisher", String.class),
-                    record.get("published_date", String.class), record.get("isbn", String.class),
+                    record.get("published_date", String.class), isbn, identifiers, rating,
                     record.get("description", String.class), record.get("series_name", String.class),
                     record.get("series_index", BigDecimal.class), tags == null ? List.of() : Arrays.asList(tags),
                     subjectCodes == null ? List.of() : Arrays.asList(subjectCodes),
                     record.get("cover_cache_key", String.class), "/api/v1/books/" + bookId + "/cover?v="
                             + record.get("updated_at", java.time.OffsetDateTime.class).toInstant().toEpochMilli(),
                     sources(record.get("metadata_sources_text", String.class)), record.get("publicly_visible", Boolean.class),
+                    null, null,
                     record.get("author_biography", String.class), record.get("table_of_contents", String.class),
                     knowledgeTerms == null ? List.of() : Arrays.asList(knowledgeTerms));
         });
@@ -78,6 +83,13 @@ public class BookMetadataRepository {
         if (Arrays.asList(requested).contains("authors") && clean(patch.authors()).isEmpty()) {
             throw ApiException.localizedBadRequest("INVALID_BOOK_AUTHORS", "error.metadata.authors_required");
         }
+        boolean hasIdentifiersRequest = Arrays.asList(requested).contains("identifiers");
+        List<BookIdentifier> normalizedIdentifiers = hasIdentifiersRequest
+                ? BookIdentifier.normalize(patch.identifiers())
+                : null;
+        Integer normalizedRating = Arrays.asList(requested).contains("rating")
+                ? BookIdentifier.normalizeRating(patch.rating())
+                : null;
         dsl.fetchOne("select id from books where id = ? for update", bookId);
         BookMetadata current = find(bookId).orElseThrow(() -> ApiException.localizedNotFound("BOOK_NOT_FOUND", "error.catalog.book_not_found"));
         List<String> changed = Arrays.stream(requested).distinct().filter(field -> differs(field, current, patch)).toList();
@@ -93,7 +105,11 @@ public class BookMetadataRepository {
         if (changed.contains("language")) columns.put("language", optionalText(patch.language()));
         if (changed.contains("publisher")) columns.put("publisher", optionalText(patch.publisher()));
         if (changed.contains("publishedDate")) columns.put("published_date", optionalText(patch.publishedDate()));
-        if (changed.contains("isbn")) columns.put("isbn", optionalText(patch.isbn()));
+        if (hasIdentifiersRequest && changed.contains("identifiers")) {
+            columns.put("isbn", BookIdentifier.extractIsbn(normalizedIdentifiers));
+        } else if (changed.contains("isbn")) {
+            columns.put("isbn", optionalText(patch.isbn()));
+        }
         if (changed.contains("description")) columns.put("description", optionalText(patch.description()));
         if (changed.contains("authorBiography")) columns.put("author_biography", optionalText(patch.authorBiography()));
         if (changed.contains("tableOfContents")) columns.put("table_of_contents", optionalText(patch.tableOfContents()));
@@ -104,6 +120,17 @@ public class BookMetadataRepository {
         for (var entry : columns.entrySet()) {
             sql.append(entry.getKey()).append(" = ?, ");
             values.add(entry.getValue());
+        }
+        if (hasIdentifiersRequest && changed.contains("identifiers")) {
+            sql.append("identifiers = ?::jsonb, ");
+            values.add(writeIdentifiers(normalizedIdentifiers));
+        } else if (!hasIdentifiersRequest && changed.contains("isbn")) {
+            sql.append("identifiers = ?::jsonb, ");
+            values.add(writeIdentifiers(BookIdentifier.syncIsbn(current.identifiers(), patch.isbn())));
+        }
+        if (changed.contains("rating")) {
+            sql.append("rating = ?::smallint, ");
+            values.add(normalizedRating);
         }
         if (changed.contains("subjectCodes")) {
             sql.append("subject_codes = ?::text[], ");
@@ -133,6 +160,8 @@ public class BookMetadataRepository {
             case "publisher" -> !Objects.equals(optionalText(patch.publisher()), optionalText(current.publisher()));
             case "publishedDate" -> !Objects.equals(optionalText(patch.publishedDate()), optionalText(current.publishedDate()));
             case "isbn" -> !Objects.equals(optionalText(patch.isbn()), optionalText(current.isbn()));
+            case "identifiers" -> !BookIdentifier.equalsNormalized(BookIdentifier.normalize(patch.identifiers()), current.identifiers());
+            case "rating" -> !Objects.equals(BookIdentifier.normalizeRating(patch.rating()), current.rating());
             case "description" -> !Objects.equals(optionalText(patch.description()), optionalText(current.description()));
             case "authorBiography" -> !Objects.equals(optionalText(patch.authorBiography()), optionalText(current.authorBiography()));
             case "tableOfContents" -> !Objects.equals(optionalText(patch.tableOfContents()), optionalText(current.tableOfContents()));
@@ -194,6 +223,23 @@ public class BookMetadataRepository {
         catch (Exception ignored) { return Map.of(); }
     }
 
+    private List<BookIdentifier> identifiers(String raw, String fallbackIsbn) {
+        if (raw != null && !raw.isBlank()) {
+            try {
+                List<BookIdentifier> parsed = BookIdentifier.cleanLenient(json.readValue(raw, new TypeReference<>() {}));
+                if (!parsed.isEmpty()) return parsed;
+            } catch (Exception ignored) {
+                // Fall back to legacy isbn column if identifiers JSON cannot be parsed.
+            }
+        }
+        return BookIdentifier.deriveFromIsbn(fallbackIsbn);
+    }
+
+    private String writeIdentifiers(List<BookIdentifier> identifiers) {
+        try { return json.writeValueAsString(identifiers == null ? List.of() : identifiers); }
+        catch (Exception exception) { throw new IllegalStateException(exception); }
+    }
+
     private static List<String> list(String[] values, String fallback) {
         if (values != null && values.length > 0) return Arrays.asList(values);
         return fallback == null || fallback.isBlank() ? List.of() : List.of(fallback);
@@ -204,10 +250,27 @@ public class BookMetadataRepository {
     }
 
     public record BookMetadata(UUID id, String title, String subtitle, List<String> authors, List<String> translators,
-                               String language, String publisher, String publishedDate, String isbn, String description,
-                               String series, BigDecimal seriesIndex, List<String> tags, List<String> subjectCodes, String coverCacheKey,
-                               String coverUrl, Map<String, String> sources, boolean publiclyVisible,
+                               String language, String publisher, String publishedDate, String isbn,
+                               List<BookIdentifier> identifiers, Integer rating, String description,
+                               String series, BigDecimal seriesIndex, List<String> tags, List<String> subjectCodes,
+                               String coverCacheKey, String coverUrl, Map<String, String> sources,
+                               boolean publiclyVisible, Boolean isRead, Boolean archived,
                                String authorBiography, String tableOfContents, List<String> knowledgeTerms) {
+        public BookMetadata {
+            identifiers = identifiers == null ? List.of() : List.copyOf(identifiers);
+            knowledgeTerms = knowledgeTerms == null ? List.of() : List.copyOf(knowledgeTerms);
+        }
+
+        public BookMetadata(UUID id, String title, String subtitle, List<String> authors, List<String> translators,
+                            String language, String publisher, String publishedDate, String isbn, String description,
+                            String series, BigDecimal seriesIndex, List<String> tags, List<String> subjectCodes, String coverCacheKey,
+                            String coverUrl, Map<String, String> sources, boolean publiclyVisible,
+                            String authorBiography, String tableOfContents, List<String> knowledgeTerms) {
+            this(id, title, subtitle, authors, translators, language, publisher, publishedDate, isbn,
+                    BookIdentifier.deriveFromIsbn(isbn), null, description,
+                    series, seriesIndex, tags, subjectCodes, coverCacheKey, coverUrl, sources, publiclyVisible,
+                    null, null, authorBiography, tableOfContents, knowledgeTerms);
+        }
         public BookMetadata(UUID id, String title, String subtitle, List<String> authors, List<String> translators,
                             String language, String publisher, String publishedDate, String isbn, String description,
                             String series, BigDecimal seriesIndex, List<String> tags, List<String> subjectCodes, String coverCacheKey,
@@ -240,13 +303,29 @@ public class BookMetadataRepository {
                     series, seriesIndex, tags, List.of(), coverCacheKey, coverUrl, sources);
         }
 
+        public BookMetadata withUserState(boolean userIsRead, boolean userArchived) {
+            return new BookMetadata(id, title, subtitle, authors, translators, language, publisher, publishedDate, isbn,
+                    identifiers, rating, description, series, seriesIndex, tags, subjectCodes, coverCacheKey, coverUrl,
+                    sources, publiclyVisible, userIsRead, userArchived, authorBiography, tableOfContents, knowledgeTerms);
+        }
+
         public String author() { return String.join(" / ", authors); }
     }
 
     public record MetadataPatch(String title, String subtitle, List<String> authors, List<String> translators,
-                                String language, String publisher, String publishedDate, String isbn, String description,
+                                String language, String publisher, String publishedDate, String isbn,
+                                List<BookIdentifier> identifiers, Integer rating, String description,
                                 String series, BigDecimal seriesIndex, List<String> tags, List<String> subjectCodes,
                                 String[] manualFields, String authorBiography, String tableOfContents) {
+        public MetadataPatch(String title, String subtitle, List<String> authors, List<String> translators,
+                             String language, String publisher, String publishedDate, String isbn, String description,
+                             String series, BigDecimal seriesIndex, List<String> tags, List<String> subjectCodes,
+                             String[] manualFields, String authorBiography, String tableOfContents) {
+            this(title, subtitle, authors, translators, language, publisher, publishedDate, isbn,
+                    BookIdentifier.deriveFromIsbn(isbn), null, description, series, seriesIndex, tags, subjectCodes,
+                    manualFields, authorBiography, tableOfContents);
+        }
+
         public MetadataPatch(String title, String subtitle, List<String> authors, List<String> translators,
                              String language, String publisher, String publishedDate, String isbn, String description,
                              String series, BigDecimal seriesIndex, List<String> tags, List<String> subjectCodes,

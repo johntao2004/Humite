@@ -12,7 +12,7 @@ describe("app-navigation-sections", () => {
   it("preserves backwards-compatible static Chinese exports", () => {
     expect(libraryNavigationSections).toEqual([
       { label: "书库概览", path: "/library/overview", requiresUser: true },
-      { label: "知识图谱", path: "/knowledge-graph", requiresUser: true },
+      { label: "知识图谱", path: "/knowledge-graph", requiresUser: false },
       { label: "3D 书库", path: "/virtual-library", requiresUser: false },
     ]);
     expect(articlesNavigationSections).toEqual([]);
@@ -26,7 +26,7 @@ describe("app-navigation-sections", () => {
     expect(getLibraryNavigationSections("zh-CN")).toEqual(libraryNavigationSections);
     expect(getLibraryNavigationSections("en")).toEqual([
       { label: "Overview", path: "/library/overview", requiresUser: true },
-      { label: "Knowledge Graph", path: "/knowledge-graph", requiresUser: true },
+      { label: "Knowledge Graph", path: "/knowledge-graph", requiresUser: false },
       { label: "3D Library", path: "/virtual-library", requiresUser: false },
     ]);
 

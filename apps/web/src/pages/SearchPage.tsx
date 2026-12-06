@@ -25,15 +25,15 @@ export function SearchPage() {
   const { t, locale } = useI18n();
   const { user, ready } = useAuth();
   const { can } = usePermissions();
-  const canSearch = !user || can("library.search.view");
-  const canQueryPrivateLibrary = !user || can("library.query");
-  const showArticles = Boolean(user) && can("articles.view");
+  const canSearch = can("library.search.view");
+  const canQueryPrivateLibrary = can("library.query");
+  const showArticles = can("articles.view");
   const showArticleCollections = Boolean(user) && can("articles.collections.view");
   const showNotes = Boolean(user) && can("notes.view");
   const showArticleNotes = Boolean(user) && can("notes.articles.view");
   const showPosts = Boolean(user) && can("notes.posts.view");
-  const showBooklists = !user || can("booklists.view");
-  const showKnowledge = Boolean(user) && can("knowledge.view");
+  const showBooklists = can("booklists.view");
+  const showKnowledge = can("knowledge.view");
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
   const audience = user?.id ?? "anonymous";
@@ -114,7 +114,7 @@ export function SearchPage() {
     <PageHeader title={t("catalog.search.title")} />
     {!query ? <Typography color="text.secondary">{t("catalog.search.emptyQueryHint")}</Typography> : <>
       <Typography color="text.secondary">{t("catalog.search.resultsFor", { query })}</Typography>
-      {user && !canQueryPrivateLibrary && <Alert severity="info">{t("catalog.search.noBookPermission")}</Alert>}
+      {!canQueryPrivateLibrary && <Alert severity="info">{t("catalog.search.noBookPermission")}</Alert>}
       {loading && <Typography role="status" sx={{ mt: `${tokens.spacing[4]}px` }}>{t("catalog.search.searching")}</Typography>}
       {failed && <Alert severity="warning" action={<Button onClick={() => { queries.forEach(result => { if (result.isError) void result.refetch(); }); }}>{t("common.retry")}</Button>}>{t("catalog.search.partialError")}</Alert>}
       {!loading && !failed && empty && <EmptyState title={t("catalog.search.emptyTitle")} />}

@@ -160,12 +160,15 @@ class AiBookClassificationServiceTest {
         verify(ai, never()).generateStructured(anyString(), anyMap());
     }
 
-    @Test void uploadRequiresManagerRoleAndCallsOwnedUploadSamplerOnlyAfterAuthorization() throws Exception {
+    @Test void uploadRequiresUploadGrantAndCallsOwnedUploadSamplerOnlyAfterAuthorization() throws Exception {
+        doThrow(ApiException.forbidden("PERMISSION_DENIED", "没有上传权限。"))
+                .when(permissions).require(PRINCIPAL, "library.upload");
         assertThatThrownBy(() -> service.classify(input(AiBookClassificationService.Source.UPLOAD, true), PRINCIPAL))
-                .isInstanceOf(ApiException.class).hasMessageContaining("站点所有者或管理员");
+                .isInstanceOf(ApiException.class).hasMessageContaining("没有上传权限");
         verifyNoInteractions(ai, uploads, books, texts);
 
-        when(permissions.actor(PRINCIPAL)).thenReturn(user(UserRole.ADMIN));
+        org.mockito.Mockito.reset(permissions);
+        when(permissions.actor(PRINCIPAL)).thenReturn(user(UserRole.MEMBER));
         when(uploads.get(ID, PRINCIPAL)).thenReturn(upload());
         when(uploads.sampleText(ID, PRINCIPAL)).thenReturn(sample);
         when(ai.generateStructured(anyString(), anyMap())).thenReturn(

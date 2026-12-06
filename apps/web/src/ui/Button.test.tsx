@@ -79,4 +79,22 @@ describe('shared icon buttons', () => {
     expect(screen.getByRole('button', { name: '刷新' })).toHaveTextContent(/^刷新$/);
     expect(screen.getByRole('button', { name: '恢复' })).toHaveTextContent(/^恢复$/);
   });
+
+  it('applies unified button styling classes across default, small, large, table, and link variants', () => {
+    render(<TestProviders>
+      <Button variant="contained">上传书籍</Button>
+      <Button>高级筛选</Button>
+      <Button size="small">紧凑操作</Button>
+      <Button size="large">主要确认</Button>
+      <Button component={Link} to="/catalog">浏览全部</Button>
+      <TableAction>详情</TableAction>
+    </TestProviders>);
+
+    expect(screen.getByRole('button', { name: '上传书籍' })).toHaveClass('bk-button', 'ant-btn', 'ant-btn-primary');
+    expect(screen.getByRole('button', { name: '高级筛选' })).toHaveClass('bk-button', 'ant-btn', 'ant-btn-default');
+    expect(screen.getByRole('button', { name: '紧凑操作' })).toHaveClass('bk-button', 'ant-btn', 'ant-btn-sm');
+    expect(screen.getByRole('button', { name: '主要确认' })).toHaveClass('bk-button', 'ant-btn', 'ant-btn-lg');
+    expect(screen.getByRole('link', { name: '浏览全部' })).toHaveClass('bk-button', 'bk-button-outlined');
+    expect(screen.getByRole('button', { name: '详情' })).toHaveClass('ant-btn', 'ant-btn-sm');
+  });
 });

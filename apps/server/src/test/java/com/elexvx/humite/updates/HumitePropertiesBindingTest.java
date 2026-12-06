@@ -20,9 +20,11 @@ class HumitePropertiesBindingTest {
                         "humite.updates.github-repo=custom-repo",
                         "humite.updates.github-api-base-url=http://127.0.0.1:18080/",
                         "humite.updates.github-token=ghp_test_token",
+                        "humite.updates.manifest-url=https://updates.example.com/humite.json",
                         "humite.updates.current-version=1.2.3",
                         "humite.updates.docker-image=registry.internal:5000/org/humite:latest",
                         "humite.updates.request-timeout=15s",
+                        "humite.updates.docker-pull-timeout=25m",
                         "humite.updates.auto-check-poll-delay=30m",
                         "humite.updates.upgrade-mode=simulated",
                         "humite.updates.upgrade-command=/opt/humite/upgrade.sh",
@@ -36,10 +38,12 @@ class HumitePropertiesBindingTest {
                     assertThat(updates.githubRepo()).isEqualTo("custom-repo");
                     assertThat(updates.githubApiBaseUrl()).isEqualTo("http://127.0.0.1:18080");
                     assertThat(updates.githubToken()).isEqualTo("ghp_test_token");
+                    assertThat(updates.manifestUrl()).isEqualTo("https://updates.example.com/humite.json");
                     assertThat(updates.currentVersion()).isEqualTo("1.2.3");
                     assertThat(updates.dockerImage()).isEqualTo("registry.internal:5000/org/humite");
                     assertThat(updates.dockerImageWithTag("v1.3.0")).isEqualTo("registry.internal:5000/org/humite:v1.3.0");
                     assertThat(updates.requestTimeout()).isEqualTo(Duration.ofSeconds(15));
+                    assertThat(updates.dockerPullTimeout()).isEqualTo(Duration.ofMinutes(25));
                     assertThat(updates.autoCheckPollDelay()).isEqualTo(Duration.ofMinutes(30));
                     assertThat(updates.upgradeMode()).isEqualTo("simulated");
                     assertThat(updates.upgradeCommand()).isEqualTo("/opt/humite/upgrade.sh");
@@ -56,7 +60,9 @@ class HumitePropertiesBindingTest {
             assertThat(updates.githubRepo()).isEqualTo("Humite");
             assertThat(updates.githubApiBaseUrl()).isEqualTo("https://api.github.com");
             assertThat(updates.dockerImage()).isEqualTo("ghcr.io/johntao2004/humite");
+            assertThat(updates.manifestUrl()).isEmpty();
             assertThat(updates.requestTimeout()).isEqualTo(Duration.ofSeconds(10));
+            assertThat(updates.dockerPullTimeout()).isEqualTo(Duration.ofMinutes(15));
             assertThat(updates.autoCheckPollDelay()).isEqualTo(Duration.ofMinutes(15));
             assertThat(updates.upgradeMode()).isEqualTo("auto");
             assertThat(updates.dockerSocketPath()).isEqualTo("/var/run/docker.sock");

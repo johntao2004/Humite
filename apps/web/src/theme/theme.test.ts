@@ -1,7 +1,7 @@
 // 验证阅读主题映射到整站语义 token，避免颜色模式只影响阅读正文。
 // Checks reader themes map to whole-site semantic tokens rather than only reading content.
 import { tokens } from "./tokens";
-import { createHumiteTheme, getHumiteThemeOptions, getThemeLabel, humiteThemeOptions } from "./theme";
+import { createAntdTheme, createHumiteTheme, getHumiteThemeOptions, getThemeLabel, humiteThemeOptions } from "./theme";
 
 describe("createHumiteTheme", () => {
   it("maps the reader's three visual themes onto the whole-site palette", () => {
@@ -32,5 +32,22 @@ describe("createHumiteTheme", () => {
     expect(enOptions.WHITE.label).toBe("Bright");
     expect(enOptions.NIGHT.label).toBe("Night");
     expect(enOptions.NIGHT.colors).toEqual(humiteThemeOptions.NIGHT.colors);
+  });
+
+  it("aligns Ant Design button label font sizes across all sizes with the Select body baseline", () => {
+    expect(tokens.typography.fontSize.button).toBe(tokens.typography.fontSize.body);
+
+    for (const mode of ["PAPER", "WHITE", "NIGHT"] as const) {
+      const antd = createAntdTheme(mode);
+      const selectFontSize = antd.components.Select.fontSize;
+      expect(antd.components.Button.contentFontSize).toBe(selectFontSize);
+      expect(antd.components.Button.contentFontSizeSM).toBe(selectFontSize);
+      expect(antd.components.Button.contentFontSizeLG).toBe(selectFontSize);
+      expect(antd.components.Button.onlyIconSize).toBe(tokens.layout.iconSize);
+      expect(antd.components.Button.onlyIconSizeSM).toBe(tokens.layout.iconSize);
+      expect(antd.components.Button.onlyIconSizeLG).toBe(tokens.layout.iconSize);
+      expect(antd.components.Select.fontSizeSM).toBe(selectFontSize);
+      expect(antd.components.Select.fontSizeLG).toBe(selectFontSize);
+    }
   });
 });

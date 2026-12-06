@@ -14,13 +14,13 @@ import org.springframework.http.ResponseEntity;
 public class TwoFactorController {
     private final TwoFactorService service;
     public TwoFactorController(TwoFactorService service) { this.service=service; }
-    @GetMapping("/users/vault-policy") @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @GetMapping("/users/vault-policy") @PreAuthorize("isAuthenticated()")
     public TwoFactorService.Policy policy() { return service.policy(); }
-    @PutMapping("/users/vault-policy") @PreAuthorize("hasRole('OWNER')")
+    @PutMapping("/users/vault-policy") @PreAuthorize("isAuthenticated()")
     public TwoFactorService.Policy policy(@Valid @RequestBody Policy input,Principal principal) { return service.savePolicy(input.enabled(),input.revision(),principal); }
-    @GetMapping("/users/login-two-factor-policy") @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @GetMapping("/users/login-two-factor-policy") @PreAuthorize("isAuthenticated()")
     public TwoFactorService.Policy loginPolicy() { return service.loginPolicy(); }
-    @PutMapping("/users/login-two-factor-policy") @PreAuthorize("hasRole('OWNER')")
+    @PutMapping("/users/login-two-factor-policy") @PreAuthorize("isAuthenticated()")
     public TwoFactorService.Policy loginPolicy(@Valid @RequestBody LoginPolicyInput input, Principal principal) {
         return service.saveLoginPolicy(input.enabled(), input.revision(), principal);
     }

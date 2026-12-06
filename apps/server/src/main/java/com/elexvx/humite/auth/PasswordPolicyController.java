@@ -13,6 +13,6 @@ public class PasswordPolicyController {
  private final PasswordPolicyService service;
  public PasswordPolicyController(PasswordPolicyService service) { this.service=service; }
  @GetMapping("/auth/password-policy") public PasswordPolicyService.Policy policy() {return service.policy();}
- @PutMapping("/users/password-policy") @PreAuthorize("hasRole('OWNER')")
+ @PutMapping("/users/password-policy") @PreAuthorize("isAuthenticated()")
  public PasswordPolicyService.Policy save(@Valid @RequestBody PasswordPolicyService.Policy input,Principal principal) {return service.save(principal.getName(),input);}
 }

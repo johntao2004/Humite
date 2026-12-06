@@ -154,7 +154,7 @@ describe("SystemUpdatesPage", () => {
           status: "RATE_LIMITED",
           lastCheckedAt: "2026-11-23T09:00:00Z",
           errorCode: "GITHUB_RATE_LIMITED",
-          errorDetail: "GitHub API rate limit exceeded.",
+          errorDetail: "更新检查服务暂时繁忙，系统将在冷却后自动重试。",
           rateLimitResetAt: "2026-11-23T10:00:00Z",
         },
       }),
@@ -167,9 +167,10 @@ describe("SystemUpdatesPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
     await waitFor(() => expect(checkSpy).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("GitHub API rate limit exceeded.")).toBeInTheDocument();
-    expect(screen.getByText("错误代码：GITHUB_RATE_LIMITED")).toBeInTheDocument();
-    expect(screen.getByText(/限流预计于/)).toBeInTheDocument();
+    expect(await screen.findByText("更新检查服务暂时繁忙，系统将在冷却后自动重试。")).toBeInTheDocument();
+    expect(screen.getByText("暂缓检查")).toBeInTheDocument();
+    expect(screen.queryByText("错误代码：GITHUB_RATE_LIMITED")).not.toBeInTheDocument();
+    expect(screen.getByText(/预计可在/)).toBeInTheDocument();
 
     checkSpy.mockResolvedValueOnce(
       makeStatus({
@@ -548,8 +549,8 @@ describe("SystemUpdatesPage", () => {
           errorCode: "GITHUB_RATE_LIMITED",
           errorDetail:
             activeLocale === "en"
-              ? "GitHub API rate limit reached. Please retry later."
-              : "GitHub API 已触发限流，请稍后再试。",
+              ? "Update service is temporarily busy. Checks will resume automatically after cooldown."
+              : "更新检查服务暂时繁忙，系统将在冷却后自动重试。",
           rateLimitResetAt: null,
         },
       });
@@ -584,14 +585,14 @@ describe("SystemUpdatesPage", () => {
       </TestProviders>,
     );
 
-    expect(await screen.findByText("GitHub API 已触发限流，请稍后再试。")).toBeInTheDocument();
+    expect(await screen.findByText("更新检查服务暂时繁忙，系统将在冷却后自动重试。")).toBeInTheDocument();
     expect(statusSpy).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Switch to English" }));
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("GitHub API rate limit reached. Please retry later.")).toBeInTheDocument();
-    expect(screen.queryByText("GitHub API 已触发限流，请稍后再试。")).not.toBeInTheDocument();
-    expect(screen.getByText("GitHub API rate-limited")).toBeInTheDocument();
+    expect(await screen.findByText("Update service is temporarily busy. Checks will resume automatically after cooldown.")).toBeInTheDocument();
+    expect(screen.queryByText("更新检查服务暂时繁忙，系统将在冷却后自动重试。")).not.toBeInTheDocument();
+    expect(screen.getByText("Check paused")).toBeInTheDocument();
 
     // Mutate check state in English, then switch back to zh-CN: cached zh-CN error must not resurrect
     fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
@@ -600,7 +601,7 @@ describe("SystemUpdatesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Switch to Chinese" }));
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(3));
     expect(await screen.findByText("已是最新版本")).toBeInTheDocument();
-    expect(screen.queryByText("GitHub API 已触发限流，请稍后再试。")).not.toBeInTheDocument();
+    expect(screen.queryByText("更新检查服务暂时繁忙，系统将在冷却后自动重试。")).not.toBeInTheDocument();
   });
 
   it("re-localizes 409 UPGRADE_ENVIRONMENT_RESTRICTED reasonMessage and manualSteps when locale switches live", async () => {

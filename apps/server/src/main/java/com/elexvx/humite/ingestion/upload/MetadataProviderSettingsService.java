@@ -8,7 +8,6 @@ import com.elexvx.humite.common.ApiException;
 import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.config.HumiteProperties;
 import com.elexvx.humite.users.HumiteUser;
-import com.elexvx.humite.users.UserRole;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -114,10 +113,6 @@ public class MetadataProviderSettingsService {
 
     private HumiteUser authorize(Principal principal, String permission) {
         HumiteUser actor = permissions.actor(principal);
-        if (actor.role() != UserRole.OWNER && actor.role() != UserRole.ADMIN) {
-            throw ApiException.localizedForbidden(
-                    "ACCESS_DENIED", "error.metadata_provider.admin_required");
-        }
         permissions.require(principal, permission);
         return actor;
     }

@@ -88,9 +88,11 @@ humite:
     github-repo: ${HUMITE_UPDATES_GITHUB_REPO:Humite}
     github-api-base-url: ${HUMITE_UPDATES_GITHUB_API_BASE_URL:https://api.github.com}
     github-token: ${HUMITE_UPDATES_GITHUB_TOKEN:}
+    manifest-url: ${HUMITE_UPDATES_MANIFEST_URL:}
     current-version: ${HUMITE_UPDATES_CURRENT_VERSION:}
     docker-image: ${HUMITE_IMAGE:ghcr.io/johntao2004/humite}
     request-timeout: ${HUMITE_UPDATES_REQUEST_TIMEOUT:10s}
+    docker-pull-timeout: ${HUMITE_UPDATES_DOCKER_PULL_TIMEOUT:15m}
     auto-check-poll-delay: ${HUMITE_UPDATES_AUTO_CHECK_POLL_DELAY:15m}
     auto-check-initial-delay: ${HUMITE_UPDATES_AUTO_CHECK_INITIAL_DELAY:30s}
     upgrade-mode: ${HUMITE_UPDATES_UPGRADE_MODE:auto}

@@ -27,13 +27,17 @@ class RolePermissionServiceCompatibilityTest {
         assertThat(policy.grants().get(UserRole.MEMBER)).contains("library.query", "library.download").doesNotContain("library.files");
     }
 
-    @Test void versionedPoliciesKeepNewCapabilityRevocationsAndApplyRoleCeilings() {
+    @Test void versionedPoliciesKeepNewCapabilityRevocationsWithoutRoleCeilings() {
         var policy = serviceFor("{\"_permissionModelVersion\":2,\"grants\":{\"ADMIN\":[\"library.view\",\"reader.read\",\"booklists.view\",\"articles.view\",\"notes.view\",\"settings.ai.view\",\"settings.ai.edit\"],\"MEMBER\":[\"library.view\",\"reader.read\",\"library.files\"]}}").policy();
         assertThat(policy.grants().get(UserRole.ADMIN)).doesNotContain("library.query", "library.download");
-        assertThat(policy.grants().get(UserRole.MEMBER)).doesNotContain("library.query", "library.download", "library.files");
+        assertThat(policy.grants().get(UserRole.MEMBER)).doesNotContain("library.query", "library.download")
+            .contains("library.files");
         assertThat(policy.grants().get(UserRole.ADMIN)).contains("library.details.view", "booklists.details.view", "articles.read", "articles.annotate", "articles.collections.view",
             "articles.collections.details.view", "notes.books.view", "notes.articles.view", "notes.posts.view", "settings.metadata.view", "settings.metadata.edit");
         assertThat(policy.grants().get(UserRole.ADMIN)).doesNotContain("library.search.view");
+        assertThat(policy.grants().get(UserRole.GUEST)).containsExactlyInAnyOrder("library.view", "library.query",
+            "library.details.view", "library.search.view", "reader.read", "virtual.view", "booklists.view",
+            "booklists.details.view");
     }
 
     @Test void versionThreeDoesNotRestoreIndependentlyRevokedPageScopes() {
@@ -53,7 +57,7 @@ class RolePermissionServiceCompatibilityTest {
     }
 
     @Test void v4MigratesSystemUpdatesToAdminOnlyAndV5KeepsExplicitRevocations() {
-        var v4 = serviceFor("{\"_permissionModelVersion\":4,\"grants\":{\"ADMIN\":[\"library.view\",\"settings.site.view\"],\"MEMBER\":[\"library.view\",\"settings.updates.view\",\"settings.updates.manage\"]}}").policy();
+        var v4 = serviceFor("{\"_permissionModelVersion\":4,\"grants\":{\"ADMIN\":[\"library.view\",\"settings.site.view\"],\"MEMBER\":[\"library.view\"]}}").policy();
         assertThat(v4.grants().get(UserRole.ADMIN)).contains("settings.updates.view", "settings.updates.manage");
         assertThat(v4.grants().get(UserRole.MEMBER)).doesNotContain("settings.updates.view", "settings.updates.manage");
 
@@ -62,5 +66,16 @@ class RolePermissionServiceCompatibilityTest {
 
         var v5MissingPrerequisite = serviceFor("{\"_permissionModelVersion\":5,\"grants\":{\"ADMIN\":[\"library.view\",\"settings.updates.manage\"]}}").policy();
         assertThat(v5MissingPrerequisite.grants().get(UserRole.ADMIN)).doesNotContain("settings.updates.view", "settings.updates.manage");
+    }
+
+    @Test void v5MigratesMemberUploadWhenLibraryViewIsGrantedAndV6KeepsExplicitRevocations() {
+        var v5 = serviceFor("{\"_permissionModelVersion\":5,\"grants\":{\"ADMIN\":[\"library.view\"],\"MEMBER\":[\"library.view\"]}}").policy();
+        assertThat(v5.grants().get(UserRole.MEMBER)).contains("library.upload");
+
+        var v6Revoked = serviceFor("{\"_permissionModelVersion\":6,\"grants\":{\"ADMIN\":[\"library.view\"],\"MEMBER\":[\"library.view\"]}}").policy();
+        assertThat(v6Revoked.grants().get(UserRole.MEMBER)).doesNotContain("library.upload");
+
+        var v6MissingPrerequisite = serviceFor("{\"_permissionModelVersion\":6,\"grants\":{\"ADMIN\":[\"library.view\"],\"MEMBER\":[\"library.upload\"]}}").policy();
+        assertThat(v6MissingPrerequisite.grants().get(UserRole.MEMBER)).doesNotContain("library.view", "library.upload");
     }
 }

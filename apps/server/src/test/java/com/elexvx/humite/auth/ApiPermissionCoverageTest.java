@@ -16,6 +16,7 @@ class ApiPermissionCoverageTest {
         assertThat(ApiPermissionPolicy.required("PUT", "/api/v1/metadata-providers")).isEqualTo(Set.of("settings.metadata.edit"));
         assertThat(ApiPermissionPolicy.required("GET", "/api/v1/books/example/metadata")).isEqualTo(Set.of("library.details.view"));
         assertThat(ApiPermissionPolicy.required("GET", "/api/v1/books/example/bibliography-source")).isEqualTo(Set.of("library.details.view"));
+        assertThat(ApiPermissionPolicy.required("PATCH", "/api/v1/books/example/status")).isEqualTo(Set.of("library.view"));
         assertThat(ApiPermissionPolicy.required("PUT", "/api/v1/books/example/metadata")).isEqualTo(Set.of("library.edit"));
         assertThat(ApiPermissionPolicy.required("POST", "/api/v1/book-uploads/example/match")).contains("library.upload");
         assertThat(ApiPermissionPolicy.required("GET", "/api/v1/ai/providers")).isEqualTo(Set.of("settings.ai.view"));

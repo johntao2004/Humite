@@ -19,7 +19,7 @@ it("lists each active session without exposing its cookie identifier",async()=>{
  const revoke=vi.spyOn(api,"revokeUserSessions").mockResolvedValue();
  render(<TestProviders><ActiveSessionsPage/></TestProviders>);
  const table=await screen.findByRole("table",{name:"登录会话"});expect(await within(table).findByText("成员（reader）")).toBeInTheDocument();expect(table).not.toHaveTextContent("internal-id");
- expect(screen.getByText("共 1 条")).toBeInTheDocument();
+ expect(screen.queryByText("共 1 条")).not.toBeInTheDocument();
  fireEvent.click(within(table).getByRole("button",{name:"让此用户退出登录"}));expect(await screen.findByText(/确定让“成员”在所有设备上退出登录吗/)).toBeInTheDocument();expect(revoke).not.toHaveBeenCalled();
  sessions.mockRestore();revoke.mockRestore();
 });
@@ -44,7 +44,7 @@ it("paginates active sessions with default pageSize of 5", async () => {
  const table = await screen.findByRole("table", { name: "登录会话" });
  expect(await within(table).findByText("成员 1（user1）")).toBeInTheDocument();
  expect(within(table).queryByText("成员 6（user6）")).not.toBeInTheDocument();
- expect(screen.getByText("共 6 条")).toBeInTheDocument();
+ expect(screen.queryByText("共 6 条")).not.toBeInTheDocument();
  fireEvent.click(screen.getByTitle("2"));
  expect(await within(table).findByText("成员 6（user6）")).toBeInTheDocument();
 });
@@ -74,7 +74,7 @@ it("localizes active sessions table, timestamps, current badge, and revoke dialo
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
  });
  expect(within(table).getByText(expectedDate)).toBeInTheDocument();
- expect(screen.getByText("2 items")).toBeInTheDocument();
+ expect(screen.queryByText("2 items")).not.toBeInTheDocument();
 
  fireEvent.click(within(table).getByRole("button", { name: "Sign Out User" }));
  expect(await screen.findByRole("dialog", { name: "Sign Out All Devices" })).toBeInTheDocument();

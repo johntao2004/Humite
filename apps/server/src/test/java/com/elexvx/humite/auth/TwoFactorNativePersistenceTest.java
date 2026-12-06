@@ -137,6 +137,7 @@ class TwoFactorNativePersistenceTest {
         var memberGrants=new LinkedHashSet<>(currentPolicy.grants().get(UserRole.MEMBER));
         memberGrants.removeIf(code->code.startsWith("vault."));
         grants.put(UserRole.MEMBER,Set.copyOf(memberGrants));
+        grants.put(UserRole.GUEST,currentPolicy.grants().get(UserRole.GUEST));
         permissions.update(new RolePermissionService.Policy(currentPolicy.revision(),grants),owner);
 
         // Vault disabled + no vault.use grant: status, begin, confirm, reset all succeed

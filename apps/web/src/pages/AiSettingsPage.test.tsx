@@ -85,7 +85,8 @@ it("renders unified settings layout with empty initial presets and no hardcoded 
 
   expect(screen.getByRole("combobox", { name: "模型预设" })).toBeInTheDocument();
   expect(screen.getByText("填写凭证后自动获取，或选择自定义模型")).toBeInTheDocument();
-  expect(screen.getByText("填写接口地址与 API 密钥后可自动获取可用模型，或选择自定义模型手动输入。")).toBeInTheDocument();
+  expect(screen.queryByText(/匹配书目信息时会向 AI 平台发送/)).toBeNull();
+  expect(screen.queryByText("填写接口地址与 API 密钥后可自动获取可用模型，或选择自定义模型手动输入。")).toBeNull();
   expect(screen.queryByText("GPT-4o mini")).toBeNull();
   expect(screen.queryByText("deepseek-flash")).toBeNull();
   expect(api.listAiProviderModels).not.toHaveBeenCalled();

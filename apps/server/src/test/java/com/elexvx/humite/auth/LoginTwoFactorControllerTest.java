@@ -272,6 +272,9 @@ class LoginTwoFactorControllerTest {
             var service = mock(RolePermissionService.class);
             when(service.snapshot(any())).thenAnswer(inv -> {
                 java.security.Principal p = inv.getArgument(0);
+                if (p == null) {
+                    return new RolePermissionService.Snapshot(UserRole.GUEST, 0L, Set.of());
+                }
                 if ("owner".equals(p.getName())) {
                     return new RolePermissionService.Snapshot(UserRole.OWNER, 0L, Set.of("settings.security.view", "settings.security.edit"));
                 }

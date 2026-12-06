@@ -210,6 +210,14 @@ it("polls uploads while processing and stops once they are ready for review", as
 
 it("does not request upload drafts for a member without upload permission", async () => {
   sessionStorage.setItem("humite-demo-session", JSON.stringify({ id: "user-member", username: "member", displayName: "读者", role: "MEMBER", mustChangePassword: false }));
+  sessionStorage.setItem("humite-demo-role-permissions", JSON.stringify({
+    revision: 1,
+    grants: {
+      OWNER: permissionHooks.defaultGrants("OWNER"),
+      ADMIN: permissionHooks.defaultGrants("ADMIN"),
+      MEMBER: permissionHooks.defaultGrants("MEMBER").filter((code) => code !== "library.upload"),
+    },
+  }));
   vi.spyOn(api, "listBooks").mockResolvedValue({ items: [] });
   const listUploads = vi.spyOn(api, "listBookUploads");
   render(<TestProviders initialPath="/library"><LibraryPage /></TestProviders>);

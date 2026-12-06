@@ -179,11 +179,76 @@ function resolveColor(color: string | undefined) {
   return colors[color] ?? color;
 }
 
-function createIcon(Component: unknown): HumiteIcon {
+// 归一化不同 Ant Design 图标在 896×896 画框内的墨水占位，避免工具栏与全站图标显得有大有小。
+// Normalizes Ant Design glyph ink-box variance inside the 896×896 viewBox so toolbar and global icons share one visual scale.
+const iconOpticalScale: Partial<Record<keyof typeof ant, number>> = {
+  ArrowDownOutlined: 1.08,
+  ArrowLeftOutlined: 1.08,
+  ArrowRightOutlined: 1.08,
+  ArrowUpOutlined: 1.08,
+  AppstoreOutlined: 1.08,
+  BlockOutlined: 1.08,
+  BookFilled: 0.89,
+  BookOutlined: 0.89,
+  BugOutlined: 0.89,
+  CheckCircleOutlined: 0.89,
+  ClockCircleOutlined: 0.89,
+  CloseOutlined: 1.08,
+  CloudUploadOutlined: 0.9,
+  CopyOutlined: 0.89,
+  CopyrightOutlined: 0.89,
+  DatabaseOutlined: 0.89,
+  DesktopOutlined: 0.9,
+  EnterOutlined: 1.08,
+  ExclamationCircleOutlined: 0.89,
+  FileAddOutlined: 0.89,
+  FileOutlined: 0.89,
+  FileTextOutlined: 0.89,
+  FolderOpenOutlined: 0.9,
+  GithubOutlined: 0.89,
+  GlobalOutlined: 0.89,
+  HomeOutlined: 0.88,
+  InfoCircleOutlined: 0.89,
+  LogoutOutlined: 0.91,
+  MailOutlined: 0.9,
+  PictureOutlined: 0.9,
+  PlayCircleOutlined: 0.89,
+  PlusOutlined: 1.08,
+  ReadOutlined: 0.9,
+  RollbackOutlined: 1.08,
+  SafetyCertificateOutlined: 0.87,
+  ScheduleOutlined: 0.9,
+  SecurityScanOutlined: 0.87,
+  SettingOutlined: 0.89,
+  SunOutlined: 0.89,
+  UnorderedListOutlined: 1.04,
+  UploadOutlined: 1.06,
+  WarningOutlined: 0.88,
+};
+
+function createIcon(Component: unknown, opticalScale?: number): HumiteIcon {
   return forwardRef<HTMLSpanElement, HumiteIconProps>(function HumiteIcon({ sx, fontSize, color, className, style, ...rest }, ref) {
     const size = fontSize === "small" ? 16 : fontSize === "large" ? 24 : fontSize === "medium" ? 20 : typeof fontSize === "string" && fontSize !== "inherit" ? fontSize : undefined;
     const iconProps = { ref, "aria-hidden": rest["aria-label"] ? undefined : true, ...(rest as Record<string, unknown>) };
-    return createElement("span", { className: `bk-icon ${className ?? ""}`.trim(), style: { display: "inline-flex", fontSize: size as CSSProperties["fontSize"], color: resolveColor(color as string | undefined), ...(style as CSSProperties), ...sxToStyle(sx as Record<string, unknown> | undefined) } }, createElement(Component as any, iconProps));
+    const spanStyle: CSSProperties & { "--bk-icon-scale"?: string } = {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontSize: size as CSSProperties["fontSize"],
+      color: resolveColor(color as string | undefined),
+      ...(opticalScale !== undefined && opticalScale !== 1 ? { "--bk-icon-scale": String(opticalScale) } : {}),
+      ...(style as CSSProperties),
+      ...sxToStyle(sx as Record<string, unknown> | undefined),
+    };
+    return createElement(
+      "span",
+      {
+        className: `bk-icon ${className ?? ""}`.trim(),
+        ...(opticalScale !== undefined && opticalScale !== 1 ? { "data-optical-scale": String(opticalScale) } : {}),
+        style: spanStyle,
+      },
+      createElement(Component as any, iconProps),
+    );
   });
 }
 
@@ -199,7 +264,7 @@ const ant = {
   SettingOutlined, SlidersOutlined, StarOutlined, SunOutlined, SyncOutlined, TeamOutlined, UnderlineOutlined,
   UndoOutlined, UnorderedListOutlined, UpOutlined, UploadOutlined, EyeInvisibleOutlined, EyeOutlined, WarningOutlined,
 };
-const icon = (name: keyof typeof ant) => createIcon(ant[name] ?? QuestionOutlined);
+const icon = (name: keyof typeof ant) => createIcon(ant[name] ?? QuestionOutlined, iconOpticalScale[name]);
 
 export const AccessTimeRounded = icon("ClockCircleOutlined");
 export const AddRounded = icon("PlusOutlined");

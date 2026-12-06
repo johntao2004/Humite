@@ -19,8 +19,11 @@ public final class ApiPermissionPolicy {
     private static final Pattern BOOK_CATEGORIES = Pattern.compile("/books/[^/]+/categories");
     private static final Pattern ANNOTATIONS_BOOK_EXPORT = Pattern.compile("/annotations/books/[^/]+/export/[^/]+");
     private static final Pattern READER_BOOK_ACTION = Pattern.compile("/(books|display-books)/[^/]+/(content|position|reading-time|excerpt)");
+    private static final Pattern DISPLAY_BOOK_DOWNLOAD = Pattern.compile("/display-books/[^/]+/download");
+    private static final Pattern DISPLAY_BOOK_COVER = Pattern.compile("/display-books/[^/]+/cover");
     private static final Pattern DISPLAY_BOOK_META = Pattern.compile("/display-books/[^/]+/(metadata|bibliography-source)");
     private static final Pattern BOOK_META = Pattern.compile("/books/[^/]+/(metadata|bibliography-source)");
+    private static final Pattern BOOK_STATUS = Pattern.compile("/books/[^/]+/status");
     private static final Pattern BOOK_ITEM = Pattern.compile("/books/[^/]+");
     private static final Pattern DISPLAY_BOOK_ITEM = Pattern.compile("/display-books/[^/]+");
 
@@ -78,6 +81,7 @@ public final class ApiPermissionPolicy {
             : "articles.collections.edit");
         if (p.equals("/articles/notes")) return Set.of("notes.articles.view");
         if (p.equals("/articles/knowledge")) return Set.of("articles.view");
+        if (p.startsWith("/articles/assets/")) return Set.of("articles.read", "articles.view");
         if (p.startsWith("/articles")) {
             if (ARTICLE_READING.matcher(p).matches()) return Set.of("articles.read");
             if (!read && ARTICLE_KNOWLEDGE.matcher(p).matches()) return Set.of("articles.view");
@@ -93,13 +97,16 @@ public final class ApiPermissionPolicy {
             ? Set.of(hasBookId ? "reader.read" : "notes.view") : Set.of("reader.annotate");
         if (p.startsWith("/reading-posts")) return Set.of(read ? "notes.posts.view" : "notes.edit");
         if (p.equals("/reading-overview")) return Set.of("library.overview");
-        if (p.startsWith("/reader-fonts")) return read ? Set.of("reader.read", "settings.fonts.view") : Set.of("settings.fonts.edit");
+        if (p.startsWith("/reader-fonts")) return read ? Set.of("reader.read", "articles.read", "settings.fonts.view") : Set.of("settings.fonts.edit");
+        if (DISPLAY_BOOK_DOWNLOAD.matcher(p).matches()) return Set.of("library.download");
+        if (DISPLAY_BOOK_COVER.matcher(p).matches()) return Set.of("library.view", "library.details.view", "library.query", "booklists.view", "booklists.details.view", "virtual.view");
         if (READER_BOOK_ACTION.matcher(p).matches()) return Set.of("reader.read");
         if (p.equals("/books") && read) return Set.of("library.query");
         if (p.equals("/books/revision")) return Set.of(read ? "library.query" : "library.edit");
-        if (p.equals("/display-books") && read) return Set.of("library.query"); // Anonymous discovery bypasses role grants in RolePermissionFilter.
+        if (p.equals("/display-books") && read) return Set.of("library.query");
         if (DISPLAY_BOOK_META.matcher(p).matches()) return Set.of(read ? "library.details.view" : "library.edit");
         if (BOOK_META.matcher(p).matches()) return Set.of(read ? "library.details.view" : "library.edit");
+        if (BOOK_STATUS.matcher(p).matches()) return Set.of("library.view");
         if (BOOK_ITEM.matcher(p).matches() || DISPLAY_BOOK_ITEM.matcher(p).matches()) return Set.of(read ? "library.details.view" : "library.edit");
         if (p.startsWith("/display-books")) return Set.of(read ? "library.view" : "library.edit");
         if (p.startsWith("/books")) return Set.of(read ? "library.view" : "library.edit");

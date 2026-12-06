@@ -83,13 +83,58 @@ public class PrivateContentStore {
             }
         });
     }
-    private Path path(String area, UUID owner, UUID id) throws IOException {
+    private Path areaRoot(String area) throws IOException {
         if (!area.equals("articles") && !area.equals("vault")) throw new IOException("Invalid storage area");
-        Path directory = (area.equals("articles") ? articles : vault).resolve(owner.toString());
+        return area.equals("articles") ? articles : vault;
+    }
+    private Path path(String area, UUID owner, UUID id) throws IOException {
+        Path directory = areaRoot(area).resolve(owner.toString());
         createDirectory(directory);
         Path target = directory.resolve(id.toString());
         if (Files.isSymbolicLink(target)) throw new IOException("Symbolic links are forbidden");
         return target;
+    }
+    public void deleteOwnerDirectory(String area, UUID owner) throws IOException {
+        Path directory = areaRoot(area).resolve(owner.toString());
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return;
+        if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Content storage must use real directories without symbolic links");
+        }
+        Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+            @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) throws IOException {
+                if (Files.isSymbolicLink(dir)) throw new IOException("Symbolic links are forbidden");
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                if (Files.isSymbolicLink(file)) throw new IOException("Symbolic links are forbidden");
+                Files.deleteIfExists(file);
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult postVisitDirectory(Path dir, IOException exception) throws IOException {
+                if (exception != null) throw exception;
+                Files.deleteIfExists(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+    public void moveOwnerDirectory(String area, UUID fromOwner, UUID toOwner) throws IOException {
+        if (fromOwner.equals(toOwner)) return;
+        Path source = areaRoot(area).resolve(fromOwner.toString());
+        if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) return;
+        if (Files.isSymbolicLink(source) || !Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Content storage must use real directories without symbolic links");
+        }
+        Path targetDir = areaRoot(area).resolve(toOwner.toString());
+        createDirectory(targetDir);
+        try (var entries = Files.list(source)) {
+            for (Path entry : entries.toList()) {
+                if (Files.isSymbolicLink(entry) || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Unsafe content entry during owner transfer");
+                }
+                Files.move(entry, targetDir.resolve(entry.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        Files.deleteIfExists(source);
     }
     public void create(String area, UUID owner, UUID id, InputStream input, long limit) throws IOException {
         Path target = path(area, owner, id);

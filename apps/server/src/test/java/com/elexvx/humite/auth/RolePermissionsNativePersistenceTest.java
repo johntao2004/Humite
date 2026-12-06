@@ -43,17 +43,19 @@ class RolePermissionsNativePersistenceTest {
     }
     RolePermissionService.Policy without(UserRole role, String code) {
         var current=permissions.policy(); var grants=new EnumMap<UserRole,Set<String>>(UserRole.class);
-        for(var r:List.of(UserRole.ADMIN,UserRole.MEMBER)) grants.put(r,new HashSet<>(current.grants().get(r)));
+        for(var r:List.of(UserRole.ADMIN,UserRole.MEMBER,UserRole.GUEST)) grants.put(r,new HashSet<>(current.grants().get(r)));
         grants.get(role).remove(code); permissions.definitions().stream().filter(d->d.requires().contains(code)).forEach(d->grants.get(role).remove(d.code()));
         return new RolePermissionService.Policy(current.revision(),grants);
     }
     @Test void defaultsPersistRevocationsConflictAndAudit() {
-        assertThat(permissions.snapshot(member).grants()).contains("reader.read","notes.edit").doesNotContain("library.edit","roles.manage");
+        assertThat(permissions.snapshot(null).role()).isEqualTo(UserRole.GUEST);
+        assertThat(permissions.snapshot(null).grants()).contains("library.view","library.query","library.details.view","library.search.view","reader.read","virtual.view","booklists.view","booklists.details.view").doesNotContain("library.download","articles.view");
+        assertThat(permissions.snapshot(member).grants()).contains("reader.read","notes.edit","library.upload").doesNotContain("library.edit","roles.manage");
         assertThat(permissions.snapshot(admin).grants()).contains("library.edit").doesNotContain("settings.recycle.purge","roles.manage");
         var input=without(UserRole.ADMIN,"knowledge.generate"); var saved=permissions.update(input,owner);
         assertThat(saved.revision()).isEqualTo(1);
         assertThat(db.fetchOne("select grants->>'_permissionModelVersion' as version from role_permission_policy where id = 1")
-            .get("version", String.class)).isEqualTo("5");
+            .get("version", String.class)).isEqualTo("7");
         assertThat(new RolePermissionService(db,users,new AuditService(db)).snapshot(admin).grants()).doesNotContain("knowledge.generate");
         assertThat(assertThrows(ApiException.class,()->permissions.update(input,owner)).code()).isEqualTo("ROLE_POLICY_CONFLICT");
         assertThat(db.fetchCount(db.selectFrom("audit_events").where("event_type = 'ROLE_PERMISSIONS_UPDATED'"))).isEqualTo(1);
@@ -70,12 +72,19 @@ class RolePermissionsNativePersistenceTest {
         assertThat(permissions.snapshot(admin).grants()).doesNotContain("library.query", "library.download");
         assertThat(permissions.snapshot(member).grants()).doesNotContain("library.query", "library.download").doesNotContain("library.files");
     }
-    @Test void nonOwnerCannotConfigureAndRoleCeilingsAndDependenciesAreEnforced() {
+    @Test void nonOwnerCannotConfigureAndUncappedGrantsAndDependenciesWork() {
         assertThat(assertThrows(ApiException.class,()->permissions.update(without(UserRole.ADMIN,"knowledge.generate"),admin)).code()).isEqualTo("OWNER_REQUIRED");
-        var escalation=without(UserRole.MEMBER,"notes.edit"); escalation.grants().get(UserRole.MEMBER).add("library.files");
-        assertThat(assertThrows(ApiException.class,()->permissions.update(escalation,owner)).code()).isEqualTo("ROLE_PERMISSION_CEILING");
         var dependency=without(UserRole.ADMIN,"library.view"); dependency.grants().get(UserRole.ADMIN).add("library.edit");
         assertThat(assertThrows(ApiException.class,()->permissions.update(dependency,owner)).code()).isEqualTo("PERMISSION_DEPENDENCY");
+        var uncapped=without(UserRole.MEMBER,"notes.edit");
+        uncapped.grants().get(UserRole.MEMBER).add("library.files");
+        uncapped.grants().get(UserRole.ADMIN).add("roles.manage");
+        uncapped.grants().get(UserRole.GUEST).add("library.download");
+        var updated=permissions.update(uncapped,owner);
+        assertThat(updated.grants().get(UserRole.MEMBER)).contains("library.files");
+        assertThat(updated.grants().get(UserRole.ADMIN)).contains("roles.manage");
+        assertThat(updated.grants().get(UserRole.GUEST)).contains("library.download");
+        assertThat(assertThrows(ApiException.class,()->users.create("guest","访客","pw",UserRole.GUEST,false)).code()).isEqualTo("INVALID_USER_ROLE");
     }
     @Test void assignmentsProtectOwnerAndPreventPrivilegeEscalationAndLostUpdates() {
         assertThat(assertThrows(ApiException.class,()->roles.change(memberId,UserRole.MEMBER,UserRole.ADMIN,admin)).code()).isEqualTo("OWNER_REQUIRED");

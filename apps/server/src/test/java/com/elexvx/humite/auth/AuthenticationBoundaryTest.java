@@ -71,6 +71,9 @@ class AuthenticationBoundaryTest {
             var service = mock(RolePermissionService.class);
             org.mockito.Mockito.when(service.snapshot(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
                 java.security.Principal principal = invocation.getArgument(0);
+                if (principal == null) {
+                    return new RolePermissionService.Snapshot(com.elexvx.humite.users.UserRole.GUEST, 0, java.util.Set.of("library.view", "library.query"));
+                }
                 var role = switch (principal.getName()) { case "owner" -> com.elexvx.humite.users.UserRole.OWNER; case "admin" -> com.elexvx.humite.users.UserRole.ADMIN; default -> com.elexvx.humite.users.UserRole.MEMBER; };
                 return new RolePermissionService.Snapshot(role, 0, role == com.elexvx.humite.users.UserRole.OWNER ? java.util.Set.of("settings.mail.view", "settings.mail.edit", "settings.security.edit", "settings.security.view", "settings.sessions.view", "settings.operations.view") : role == com.elexvx.humite.users.UserRole.ADMIN ? java.util.Set.of("settings.security.view", "settings.sessions.view", "settings.operations.view") : java.util.Set.of());
             });

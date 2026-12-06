@@ -5,5 +5,6 @@ package com.elexvx.humite.users;
 public enum UserRole {
     OWNER,
     ADMIN,
-    MEMBER
+    MEMBER,
+    GUEST
 }

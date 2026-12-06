@@ -18,11 +18,11 @@ public class SessionLifecycleController {
     public SessionLifecycleController(SessionLifecycleService service) {this.service=service;}
     @GetMapping("/auth/session-status")
     public SessionLifecycleService.Status status(HttpServletRequest request) {return service.status(request.getSession());}
-    @GetMapping("/users/active-sessions") @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @GetMapping("/users/active-sessions") @PreAuthorize("isAuthenticated()")
     public List<SessionLifecycleService.ActiveSession> active(HttpServletRequest request) {return service.active(request.getSession().getId());}
-    @GetMapping("/users/session-policy") @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+    @GetMapping("/users/session-policy") @PreAuthorize("isAuthenticated()")
     public Policy policy() {return new Policy(service.maxMinutes());}
-    @PutMapping("/users/session-policy") @PreAuthorize("hasRole('OWNER')")
+    @PutMapping("/users/session-policy") @PreAuthorize("isAuthenticated()")
     public Policy save(@Valid @RequestBody Policy input,Principal actor) {return new Policy(service.savePolicy(actor.getName(),input.maxMinutes()));}
     public record Policy(@Min(5) @Max(43200) int maxMinutes) {}
 }

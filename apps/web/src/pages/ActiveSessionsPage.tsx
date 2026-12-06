@@ -33,7 +33,7 @@ export function ActiveSessionsPage() {
     can("settings.sessions.revoke")
     && session.userId !== user?.id
     && session.role !== "OWNER"
-    && (user?.role === "OWNER" || session.role === "MEMBER");
+    && (user?.role === "OWNER" || can("roles.manage") || session.role === "MEMBER");
   const sessions = query.data ?? [];
   const { pagination, offset, pageSize } = useTablePagination(sessions.length);
   const mobilePagination = paginationControlProps(pagination);

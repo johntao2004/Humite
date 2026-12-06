@@ -1,11 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { TablePaginationConfig } from "antd/es/table";
-import { getActiveLocale } from "../i18n/active-locale";
-import { useI18n } from "../i18n/I18nContext";
-import { translate } from "../i18n/messages";
 import { DEFAULT_LOCALE, type AppLocale } from "../i18n/types";
 
-export function getTablePaginationDefaults(locale: AppLocale = DEFAULT_LOCALE): TablePaginationConfig {
+export function getTablePaginationDefaults(_locale: AppLocale = DEFAULT_LOCALE): TablePaginationConfig {
   return {
     defaultPageSize: 5,
     pageSizeOptions: [5, 10, 20, 50],
@@ -15,19 +12,16 @@ export function getTablePaginationDefaults(locale: AppLocale = DEFAULT_LOCALE): 
     hideOnSinglePage: false,
     responsive: true,
     placement: ["bottomEnd"],
-    showTotal: (total) => translate(locale, "ui.pagination.total", { total }),
   };
 }
 
 /** Shared native Ant Design pager for tables and their mobile card presentations. */
 export const tablePaginationDefaults: TablePaginationConfig = {
   ...getTablePaginationDefaults(DEFAULT_LOCALE),
-  showTotal: (total) => translate(getActiveLocale(), "ui.pagination.total", { total }),
 };
 
 export function useTablePaginationDefaults(): TablePaginationConfig {
-  const { locale } = useI18n();
-  return useMemo(() => getTablePaginationDefaults(locale), [locale]);
+  return useMemo(() => getTablePaginationDefaults(), []);
 }
 
 export function paginationControlProps({ placement: _placement, position: _position, ...props }: TablePaginationConfig) { return props; }

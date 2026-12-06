@@ -130,7 +130,9 @@ describe("LoginPage", () => {
     expect(screen.getByLabelText(/Username/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Password/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to home" })).toHaveAttribute("href", "/library");
-    expect(screen.getByRole("link", { name: "Forgot password?" })).toHaveAttribute("href", "/forgot-password");
+    const forgotPasswordLink = screen.getByRole("link", { name: "Forgot password?" });
+    expect(forgotPasswordLink).toHaveAttribute("href", "/forgot-password");
+    expect(forgotPasswordLink).toHaveClass("bk-auth-link");
     expect(await screen.findByRole("link", { name: "Create site owner account" })).toHaveAttribute("href", "/setup");
     expect(await screen.findByRole("link", { name: "Create account" })).toHaveAttribute("href", "/register");
     expect(screen.getByText("In-memory demo mode: owner / humite-demo")).toBeInTheDocument();

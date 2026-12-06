@@ -77,10 +77,12 @@ class AiBookKnowledgeServiceTest {
     }
 
     @Test
-    void memberCannotGenerateForAnUploadAndConsentIsRequiredBeforeAnyReads() {
+    void uploadPermissionAndConsentAreRequiredBeforeAnyReads() {
         when(permissions.actor(MEMBER)).thenReturn(user(UserRole.MEMBER));
+        doThrow(ApiException.forbidden("PERMISSION_DENIED", "没有上传权限。"))
+                .when(permissions).require(MEMBER, "library.upload");
         assertThatThrownBy(() -> service.generate(input(AiBookClassificationService.Source.UPLOAD, true), MEMBER))
-                .isInstanceOf(ApiException.class).hasMessageContaining("站点所有者或管理员");
+                .isInstanceOf(ApiException.class).hasMessageContaining("没有上传权限");
         verifyNoInteractions(uploads, ai, books, text);
 
         assertThatThrownBy(() -> service.generate(input(AiBookClassificationService.Source.BOOK, false), MEMBER))
@@ -121,8 +123,8 @@ class AiBookKnowledgeServiceTest {
     }
 
     @Test
-    void adminCanPreviewOwnedUploadBodyAndRechecksItAfterProviderCall() throws Exception {
-        when(permissions.actor(MEMBER)).thenReturn(user(UserRole.ADMIN));
+    void memberWithUploadGrantCanPreviewOwnedUploadBodyAndRechecksItAfterProviderCall() throws Exception {
+        when(permissions.actor(MEMBER)).thenReturn(user(UserRole.MEMBER));
         BookUploadModels.BookUpload upload = upload("sha256:upload");
         when(uploads.get(ID, MEMBER)).thenReturn(upload);
         when(uploads.sampleText(ID, MEMBER)).thenReturn(sample, sample);

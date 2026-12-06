@@ -11,8 +11,9 @@ function checkStatusColor(status: UpdateCheckStatus): "success" | "warning" | "e
     case "UP_TO_DATE":
       return "success";
     case "UPDATE_AVAILABLE":
-    case "RATE_LIMITED":
       return "warning";
+    case "RATE_LIMITED":
+      return "default";
     case "TIMEOUT":
     case "UNAVAILABLE":
     case "INVALID_RESPONSE":
@@ -109,13 +110,13 @@ export function UpdateStatusCard(props: {
       </div>
 
       {(showCheckWarning || showCheckError) && (
-        <Alert severity={showCheckWarning ? "warning" : "error"}>
+        <Alert severity={showCheckWarning ? "info" : "error"}>
           <Stack spacing={0.5}>
             <span>
               {status.checkState.errorDetail ||
                 t(`settings.updates.status.checkStatuses.${checkStatus}`)}
             </span>
-            {status.checkState.errorCode && (
+            {showCheckError && status.checkState.errorCode && (
               <Typography variant="caption" color="text.secondary">
                 {t("settings.updates.status.errorCodeLabel", {
                   code: status.checkState.errorCode,

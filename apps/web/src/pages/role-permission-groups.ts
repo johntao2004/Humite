@@ -163,6 +163,15 @@ export const rolePermissionGroups: RolePermissionRouteNode[] = getRolePermission
 
 export interface PermissionPageOperation { label: string; codes: string[] }
 export interface PermissionPageModel { page: RolePermissionRouteNode; accessCodes: string[]; operations: PermissionPageOperation[] }
+export interface PermissionTreeRow {
+  key: string;
+  kind: "group" | "page" | "action";
+  title: string;
+  pageTitle?: string;
+  codes: string[];
+  descendantCodes: string[];
+  children?: PermissionTreeRow[];
+}
 
 function actionsByGroupKey(t: TranslateFn): Partial<Record<PermissionGroupKey, PermissionPageOperation[]>> {
   return {
@@ -300,4 +309,70 @@ export function permissionPageModel(
     operation.codes.every((code) => permissionCatalog.some((permission) => permission.code === code)),
   );
   return { page, accessCodes, operations };
+}
+
+function sameCodeSet(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((code) => right.includes(code));
+}
+
+function uniqueCodes(codes: readonly string[]): string[] {
+  return [...new Set(codes)];
+}
+
+function toPermissionTreeRow(node: RolePermissionRouteNode, locale: AppLocale): PermissionTreeRow | null {
+  const isGroup = !node.groupKey && !node.permissionGroup;
+  if (isGroup) {
+    const children = (node.children ?? [])
+      .map((child) => toPermissionTreeRow(child, locale))
+      .filter((child): child is PermissionTreeRow => child !== null);
+    if (children.length === 0) return null;
+    return {
+      key: node.value,
+      kind: "group",
+      title: node.title,
+      codes: [],
+      descendantCodes: uniqueCodes(children.flatMap((child) => child.descendantCodes)),
+      children,
+    };
+  }
+
+  const model = permissionPageModel(node, locale);
+  const actionRows: PermissionTreeRow[] = model.operations
+    .filter((operation) => !sameCodeSet(operation.codes, model.accessCodes))
+    .map((operation) => ({
+      key: `${node.value}::action:${operation.codes.join("|")}`,
+      kind: "action",
+      title: operation.label,
+      pageTitle: node.title,
+      codes: operation.codes,
+      descendantCodes: uniqueCodes(operation.codes),
+    }));
+  const childPageRows = (node.children ?? [])
+    .map((child) => toPermissionTreeRow(child, locale))
+    .filter((child): child is PermissionTreeRow => child !== null);
+  const children = [...actionRows, ...childPageRows];
+  const descendantCodes = uniqueCodes([
+    ...model.accessCodes,
+    ...children.flatMap((child) => child.descendantCodes),
+  ]);
+  return {
+    key: node.value,
+    kind: "page",
+    title: node.title,
+    codes: model.accessCodes,
+    descendantCodes,
+    ...(children.length > 0 ? { children } : {}),
+  };
+}
+
+export function getRolePermissionTreeRows(locale: AppLocale = DEFAULT_LOCALE): PermissionTreeRow[] {
+  return getRolePermissionGroups(locale)
+    .map((node) => toPermissionTreeRow(node, locale))
+    .filter((node): node is PermissionTreeRow => node !== null);
+}
+
+export function collectExpandablePermissionRowKeys(rows: readonly PermissionTreeRow[]): string[] {
+  return rows.flatMap((row) =>
+    row.children?.length ? [row.key, ...collectExpandablePermissionRowKeys(row.children)] : [],
+  );
 }

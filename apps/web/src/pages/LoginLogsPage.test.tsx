@@ -21,7 +21,7 @@ it('requests server pages and refreshes the selected login-log page', async () =
   render(<TestProviders><LoginLogsPage /></TestProviders>);
   expect(await screen.findByText('account-0')).toBeInTheDocument();
   expect(request).toHaveBeenCalledWith(0, 5);
-  expect(screen.getByText('共 25 条')).toBeInTheDocument();
+  expect(screen.queryByText('共 25 条')).not.toBeInTheDocument();
   expect(screen.queryByText(/第 1–/)).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByTitle('2')[0]);
   expect(await screen.findByText('account-1')).toBeInTheDocument();
@@ -56,6 +56,6 @@ it('localizes login logs table, outcomes, fallback labels, timestamps, and pagin
   expect(within(table).getByText('Not recorded')).toBeInTheDocument();
   const expectedTime = formatDateTime('2026-10-20T00:00:00Z', 'en', { dateStyle: 'medium', timeStyle: 'medium' });
   expect(within(table).getByText(expectedTime)).toBeInTheDocument();
-  expect(screen.getByText('2 items')).toBeInTheDocument();
+  expect(screen.queryByText('2 items')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
 });

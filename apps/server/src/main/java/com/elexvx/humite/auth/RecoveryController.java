@@ -55,11 +55,11 @@ public class RecoveryController {
         this.messages = messages != null ? messages : HumiteMessages.defaultInstance();
     }
 
-    @GetMapping("/mail/settings") @PreAuthorize("hasRole('OWNER')")
+    @GetMapping("/mail/settings") @PreAuthorize("isAuthenticated()")
     MailService.Settings settings() { return mail.settings(); }
-    @PutMapping("/mail/settings") @PreAuthorize("hasRole('OWNER')")
+    @PutMapping("/mail/settings") @PreAuthorize("isAuthenticated()")
     MailService.Settings save(@Valid @RequestBody MailService.Settings input) { return mail.save(input); }
-    @PostMapping("/mail/test") @PreAuthorize("hasRole('OWNER')")
+    @PostMapping("/mail/test") @PreAuthorize("isAuthenticated()")
     void test(@Valid @RequestBody EmailInput input, HttpServletRequest req) {
         limit("test:" + req.getRemoteAddr());
         mail.send(input.email(), messages.get("mail.test.subject"), messages.get("mail.test.body"));

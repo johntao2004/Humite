@@ -7,7 +7,7 @@ import { LoginTwoFactorPolicySettings } from "./LoginTwoFactorPolicySettings";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
+import { usePermissions } from "../auth/permissions";
 import { AutoSaveError, AutoSaveStatus, type AutoSaveState } from "../hooks/useAutoSaveForm";
 import { useI18n } from "../i18n/I18nContext";
 import { Alert } from "../ui/feedback";
@@ -23,7 +23,8 @@ type SecuritySaveError =
 
 export function SecuritySettingsPage() {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { can } = usePermissions();
+  const canEdit = can("settings.security.edit");
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["security-settings"], queryFn: api.securitySettings });
   const [saveState, setSaveState] = useState<AutoSaveState>("idle");
@@ -40,7 +41,7 @@ export function SecuritySettingsPage() {
             <AutoSaveStatus state={saveState} />
             <Switch
               checked={query.data.registrationEnabled}
-              disabled={saveState === "saving" || user?.role !== "OWNER"}
+              disabled={saveState === "saving" || !canEdit}
               slotProps={{ input: { "aria-label": t("settings.security.registration.ariaLabel") } }}
               onChange={async (_, enabled) => {
                 setSaveState("saving");
@@ -69,7 +70,7 @@ export function SecuritySettingsPage() {
       <VaultPolicySettings />
       <LoginTwoFactorPolicySettings />
       <PasswordPolicySettings />
-      {user?.role !== "OWNER" && <Typography color="text.secondary">{t("settings.security.ownerOnlyNotice")}</Typography>}
+      {!canEdit && <Typography color="text.secondary">{t("settings.security.ownerOnlyNotice")}</Typography>}
     </Stack>
   );
 }

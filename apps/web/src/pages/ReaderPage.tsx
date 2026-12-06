@@ -56,7 +56,7 @@ import { useAuth } from "../auth/AuthContext";
 import { READER_SHELL_HEIGHT, readerShellHeight } from "../components/readers/reader-layout";
 import { PageTurnShade } from "../components/readers/PageTurnShade";
 import { ReaderTopBar } from "../components/readers/ReaderTopBar";
-import { classifyReaderTapZone, hasReaderTextSelection, isEditableReaderTarget, isReaderHorizontalSwipe, isReaderInteractiveTapTarget } from "../components/readers/reader-navigation";
+import { hasReaderTextSelection, isEditableReaderTarget, isReaderHorizontalSwipe } from "../components/readers/reader-navigation";
 import { readerSelectionFromRect, type ReaderSelection, type TocItem } from "../components/readers/types";
 import { useReaderPageLayout } from "../components/readers/use-reader-page-layout";
 import { useReaderVisibleHeight } from "../components/readers/use-reader-visible-height";
@@ -71,7 +71,7 @@ import { translate } from "../i18n/messages";
 import { tokens } from "../theme/tokens";
 import { useHumiteTheme } from "../theme/HumiteThemeProvider";
 import { getThemeLabel, humiteThemeOptions } from "../theme/theme";
-import { DEFAULT_READER_SETTINGS, PRESET_READER_FONTS, readReaderSettings, readerFontFamily, type ReaderSettings, type ReaderTheme } from "../components/readers/reader-fonts";
+import { DEFAULT_READER_SETTINGS, PRESET_READER_FONTS, readReaderSettings, readerFontDisplayName, readerFontFamily, type ReaderSettings, type ReaderTheme } from "../components/readers/reader-fonts";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
 import { removeLocalPreference, saveLocalPreference } from "../utils/local-preferences";
 import { readReaderNoteDraft } from "../components/readers/reader-note-draft";
@@ -123,7 +123,7 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
   const annotationQueryKey = ["annotations", bookId] as const;
   const annotationsQuery = useQuery({ queryKey: annotationQueryKey, queryFn: () => api.listAnnotations(bookId), enabled: Boolean(user) && !source });
   const readerSettingsKey = `humite-reader-settings:${user?.id ?? "anonymous"}`;
-  const readerFontsQuery = useQuery({ queryKey: ["reader-fonts"], queryFn: api.listReaderFonts, staleTime: 5 * 60_000, enabled: Boolean(user) });
+  const readerFontsQuery = useQuery({ queryKey: ["reader-fonts"], queryFn: api.listReaderFonts, staleTime: 5 * 60_000, enabled: Boolean(user) || can("reader.read") || can("articles.read") });
   const availableFonts = readerFontsQuery.data ?? PRESET_READER_FONTS;
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(() => readReaderSettings(readerSettingsKey));
   const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null);
@@ -159,8 +159,6 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
   const [readerProgress, setReaderProgress] = useState<number | null>(null);
   const visibleHeight = useReaderVisibleHeight();
   const isMobile = useIsMobileViewport();
-  const [chromeVisible, setChromeVisible] = useState(true);
-  const toggleChrome = useCallback(() => setChromeVisible((visible) => !visible), []);
   const currentFont = availableFonts.find((font) => font.id === readerSettings.fontId && font.status === "ENABLED") ?? PRESET_READER_FONTS[0];
   const currentTheme = humiteThemeOptions[readerTheme].reader;
   const fontSize = readerSettings.fontSize;
@@ -363,8 +361,6 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
   const privateBook = !source && bookQuery.data && isPrivateBook(bookQuery.data) ? bookQuery.data : undefined;
   const savedProgress = source?.progress ?? (privateBook ? privateBook.progress / 100 : 0);
   const progressPercent = source ? Math.round((readerProgress ?? savedProgress) * 100) : privateBook ? (demo ? savedProgress * 100 : Math.round((readerProgress ?? savedProgress) * 100)) : 0;
-  const readerStatus = privateBook && demo ? t("reader.demo.chapterLabel") : guest ? t("reader.status.readOnly") : t("reader.status.progress", { percent: progressPercent });
-  const readerSubtitle = [book.author, source?.label, readerStatus].filter(Boolean).join(" · ");
   const showAnnotationToolbar = Boolean(canAnnotate && user && selection) && !noteComposerOpen;
   const annotationToolbarBorder = `1px solid ${readerTheme === "NIGHT" ? "rgba(255,255,255,.14)" : "rgba(42,39,34,.12)"}`;
   const annotationToolbarContent = (
@@ -391,7 +387,6 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
     <Box data-reader-visible-height={visibleHeight || undefined} sx={{ height: readerShellHeight(visibleHeight, !isMobile), minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "background.default", color: "text.primary", transition: "background-color 180ms ease" }}>
       <ReaderTopBar
         title={book.title}
-        subtitle={readerSubtitle}
         format={source ? "ARTICLE" : book.format}
         notesLabel={notesTitle}
         notesAvailable={Boolean(source) || !guest}
@@ -401,7 +396,6 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
         bookmarked={Boolean(bookmark)}
         bookmarkBusy={bookmarkBusy || !currentLocator || (!source && annotationsQuery.isPending)}
         privateActions={!guest && canAnnotate}
-        collapsed={isMobile && !chromeVisible}
         onBack={returnToLibrary}
         backLabel={source?.backLabel ?? (libraryReturnState ? t("reader.back.virtualLibrary") : user ? t("reader.back.allBooks") : t("reader.back.library"))}
         onOpenTableOfContents={() => setTocOpen(true)}
@@ -415,10 +409,10 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
         {!demo ? (
           <Suspense fallback={<Stack sx={{ height: "100%", alignItems: "center", justifyContent: "center" }}><CircularProgress /></Stack>}>
             {book.format === "PDF"
-              ? <PdfDocumentReader bookId={bookId} annotations={annotations} onAnnotationActivate={openAnnotationNotes} onToggleChrome={isMobile ? toggleChrome : undefined} theme={currentTheme} fontSize={fontSize} fontFamily={fontFamily} pageTurnEnabled={readerSettings.pageTurnEnabled} fontSourceUrl={!guest && currentFont.source === "CUSTOM" ? `/api/v1/reader-fonts/${currentFont.id}/content` : undefined} contentUrl={source?.contentUrl ?? (guest ? `/api/v1/display-books/${bookId}/content` : undefined)} readOnly={Boolean(source) || guest} target={readerTarget} targetRevision={targetRevision} onNavigation={handleNavigation} onSelect={handleReaderSelection} onPosition={handlePosition} />
-              : <EpubDocumentReader onAnnotationDismiss={dismissAnnotationTools} onToggleChrome={isMobile ? toggleChrome : undefined} flow={source?.flow} contentLabel={source?.label} bookId={bookId} annotations={annotations} onAnnotationActivate={openAnnotationNotes} theme={currentTheme} fontSize={fontSize} fontFamily={fontFamily} pageTurnEnabled={readerSettings.pageTurnEnabled} fontSourceUrl={!guest && currentFont.source === "CUSTOM" ? `/api/v1/reader-fonts/${currentFont.id}/content` : undefined} contentUrl={source?.contentUrl ?? (guest ? `/api/v1/display-books/${bookId}/content` : undefined)} readOnly={Boolean(source) || guest} target={readerTarget} targetRevision={targetRevision} onNavigation={handleNavigation} onSelect={handleReaderSelection} onPosition={handlePosition} />}
+              ? <PdfDocumentReader bookId={bookId} annotations={annotations} onAnnotationActivate={openAnnotationNotes} theme={currentTheme} fontSize={fontSize} fontFamily={fontFamily} pageTurnEnabled={readerSettings.pageTurnEnabled} fontSourceUrl={!guest && currentFont.source === "CUSTOM" ? `/api/v1/reader-fonts/${currentFont.id}/content` : undefined} contentUrl={source?.contentUrl ?? (guest ? `/api/v1/display-books/${bookId}/content` : undefined)} readOnly={Boolean(source) || guest} target={readerTarget} targetRevision={targetRevision} onNavigation={handleNavigation} onSelect={handleReaderSelection} onPosition={handlePosition} />
+              : <EpubDocumentReader onAnnotationDismiss={dismissAnnotationTools} flow={source?.flow} contentLabel={source?.label} bookId={bookId} annotations={annotations} onAnnotationActivate={openAnnotationNotes} theme={currentTheme} fontSize={fontSize} fontFamily={fontFamily} pageTurnEnabled={readerSettings.pageTurnEnabled} fontSourceUrl={!guest && currentFont.source === "CUSTOM" ? `/api/v1/reader-fonts/${currentFont.id}/content` : undefined} contentUrl={source?.contentUrl ?? (guest ? `/api/v1/display-books/${bookId}/content` : undefined)} readOnly={Boolean(source) || guest} target={readerTarget} targetRevision={targetRevision} onNavigation={handleNavigation} onSelect={handleReaderSelection} onPosition={handlePosition} />}
           </Suspense>
-        ) : <DemoPagedSurface bookTitle={book.title} format={book.format} theme={currentTheme} night={readerTheme === "NIGHT"} fontFamily={fontFamily} fontSize={fontSize} pageTurnEnabled={readerSettings.pageTurnEnabled} paragraphs={getDemoChapter(locale)} annotations={annotations} hasSelection={Boolean(selection)} onToggleChrome={isMobile ? toggleChrome : undefined} onAnnotationActivate={openAnnotationNotes} onMouseUp={captureSelection} />}
+        ) : <DemoPagedSurface bookTitle={book.title} format={book.format} theme={currentTheme} night={readerTheme === "NIGHT"} fontFamily={fontFamily} fontSize={fontSize} pageTurnEnabled={readerSettings.pageTurnEnabled} paragraphs={getDemoChapter(locale)} annotations={annotations} hasSelection={Boolean(selection)} onAnnotationActivate={openAnnotationNotes} onMouseUp={captureSelection} />}
       </Box>
 
       {!isMobile ? (
@@ -462,7 +456,7 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
                 “{selection?.quote}”
               </Typography>
               <IconButton aria-label={t("reader.annotations.closeToolbarAriaLabel")} onClick={closeSelection} size="small">
-                <CloseRounded fontSize="small" />
+                <CloseRounded />
               </IconButton>
             </Stack>
             {annotationToolbarContent}
@@ -496,7 +490,7 @@ export function ReaderWorkspace({ source }: { source?: IndependentReaderSource }
           <Typography variant="caption" color="text.secondary">{t("reader.settings.fontSection")}</Typography>
           <Stack spacing={0.5} sx={{ mt: 0.75 }}>
             {availableFonts.map((font) => {
-              const displayName = font.source === "PRESET" && font.id === "source-han-sans-sc" ? t("settings.fonts.presetSourceHanSans") : font.displayName;
+              const displayName = readerFontDisplayName(font, t);
               return <MenuItem key={font.id} selected={readerSettings.fontId === font.id} onClick={() => setReaderSettings((current) => ({ ...current, fontId: font.id }))} sx={{ borderRadius: 1.5, display: "block", py: 1 }}>
                 <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}><Typography sx={{ fontFamily: readerFontFamily(font), fontSize: tokens.typography.fontSize.titleSm }}>{displayName}</Typography><Chip size="small" variant="outlined" label={font.kind === "SERIF" ? t("reader.settings.fontKindSerif") : t("reader.settings.fontKindSans")} sx={{ ml: "auto" }} />{readerSettings.fontId === font.id && <CheckRounded fontSize="small" color="primary" />}</Stack>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25, fontFamily: readerFontFamily(font) }}>{t("reader.settings.fontPreview")}</Typography>
@@ -650,7 +644,7 @@ function AnnotationColorSwatches({ value, onChange, disabled, compact = false, a
               "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
             }}
           >
-            {!applyImmediately && value === preset.value && <CheckRounded sx={{ fontSize: 17 }} />}
+            {!applyImmediately && value === preset.value && <CheckRounded fontSize="small" />}
           </ButtonBase>
         </Tooltip>
       ))}
@@ -707,7 +701,7 @@ function renderAnnotatedText(paragraph: string, annotations: Annotation[], theme
   return pieces;
 }
 
-function DemoPagedSurface({ bookTitle, format, theme, night, fontFamily, fontSize, pageTurnEnabled, paragraphs, annotations, hasSelection = false, onToggleChrome, onMouseUp, onAnnotationActivate }: { bookTitle: string; format: "EPUB" | "PDF"; theme: { background: string; foreground: string; muted: string }; night: boolean; fontFamily: string; fontSize: number; pageTurnEnabled: boolean; paragraphs: string[]; annotations: Annotation[]; hasSelection?: boolean; onToggleChrome?: () => void; onMouseUp: () => void; onAnnotationActivate: (id: string, rect?: DOMRect) => void }) {
+function DemoPagedSurface({ bookTitle, format, theme, night, fontFamily, fontSize, pageTurnEnabled, paragraphs, annotations, hasSelection = false, onMouseUp, onAnnotationActivate }: { bookTitle: string; format: "EPUB" | "PDF"; theme: { background: string; foreground: string; muted: string }; night: boolean; fontFamily: string; fontSize: number; pageTurnEnabled: boolean; paragraphs: string[]; annotations: Annotation[]; hasSelection?: boolean; onMouseUp: () => void; onAnnotationActivate: (id: string, rect?: DOMRect) => void }) {
   const { t } = useI18n();
   const frameRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -718,16 +712,13 @@ function DemoPagedSurface({ bookTitle, format, theme, night, fontFamily, fontSiz
   const [pageCount, setPageCount] = useState(1);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const touchHadSelectionRef = useRef(false);
-  const lastTouchEndAtRef = useRef(0);
-  const mouseStartRef = useRef<{ x: number; y: number } | null>(null);
-  const mouseHadSelectionRef = useRef(false);
   const pageSurfaceRef = useRef<HTMLDivElement | null>(null);
   const pageLayout = useReaderPageLayout(pageSurfaceRef);
   const wideSpread = pageLayout?.spread ?? false;
   const columnWidth = pageLayout?.columnWidth ?? null;
   const columnGap = pageLayout?.columnGap ?? tokens.layout.readerPageGap;
   const pageStride = pageLayout?.pageStride ?? 0;
-  const pagePadding = pageLayout?.pagePadding ?? tokens.spacing[5];
+  const pagePadding = pageLayout?.pagePadding ?? 0;
   const annotationRevision = useMemo(
     () => annotations.map((annotation) => `${annotation.id}:${annotation.updatedAt ?? annotation.createdAt}:${annotation.style}:${annotation.color ?? ""}`).join(","),
     [annotations],
@@ -775,28 +766,6 @@ function DemoPagedSurface({ bookTitle, format, theme, night, fontFamily, fontSiz
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [goNext, goPrevious]);
 
-  const resolveTapZone = (clientX: number, fallbackElement: EventTarget | null) => {
-    const surface = pageSurfaceRef.current;
-    const surfaceRect = surface?.getBoundingClientRect();
-    if (surfaceRect && surfaceRect.width > 0) return classifyReaderTapZone(clientX, surfaceRect.left, surfaceRect.width);
-    const fallbackRect = fallbackElement instanceof Element ? fallbackElement.getBoundingClientRect() : undefined;
-    if (fallbackRect && fallbackRect.width > 0) return classifyReaderTapZone(clientX, fallbackRect.left, fallbackRect.width);
-    return classifyReaderTapZone(clientX, 0, 0);
-  };
-  const isReadingSurfaceTap = (target: EventTarget | null, currentTarget: EventTarget | null) => {
-    const surface = pageSurfaceRef.current;
-    if (!surface || target === currentTarget) return true;
-    const node = target as Node | null;
-    return Boolean(node && surface.contains(node));
-  };
-  const triggerTapZone = (clientX: number, target: EventTarget | null, currentTarget: EventTarget | null) => {
-    if (!onToggleChrome) return;
-    if (!isReadingSurfaceTap(target, currentTarget) || isReaderInteractiveTapTarget(target)) return;
-    const zone = resolveTapZone(clientX, currentTarget);
-    if (zone === "PREVIOUS") goPrevious();
-    else if (zone === "NEXT") goNext();
-    else onToggleChrome();
-  };
   const handleTouchStart = (event: TouchEvent) => {
     if (event.touches && event.touches.length > 1) {
       touchStartRef.current = null;
@@ -814,38 +783,16 @@ function DemoPagedSurface({ bookTitle, format, theme, night, fontFamily, fontSiz
     touchHadSelectionRef.current = false;
     const touch = event.changedTouches[0];
     if (!start || !touch) return;
-    lastTouchEndAtRef.current = Date.now();
     const endX = touch.clientX;
     const endY = touch.clientY;
     if (isReaderHorizontalSwipe({ startX: start.x, startY: start.y, endX, endY, hasSelection: activeSelection })) {
       if (endX < start.x) goNext();
       else goPrevious();
-      return;
     }
-    if (onToggleChrome && Math.hypot(endX - start.x, endY - start.y) < 10 && !activeSelection) {
-      triggerTapZone(endX, event.target, event.currentTarget);
-    }
-  };
-  const handleMouseDown = (event: MouseEvent) => {
-    if (!onToggleChrome || event.button !== 0) return;
-    mouseStartRef.current = { x: event.clientX, y: event.clientY };
-    mouseHadSelectionRef.current = hasSelection || hasReaderTextSelection();
-  };
-  const handleClick = (event: MouseEvent) => {
-    const start = mouseStartRef.current;
-    mouseStartRef.current = null;
-    const activeSelection = hasSelection || mouseHadSelectionRef.current || hasReaderTextSelection();
-    mouseHadSelectionRef.current = false;
-    if (!onToggleChrome) return;
-    if (Date.now() - lastTouchEndAtRef.current < 700) return;
-    if (event.defaultPrevented || event.button !== 0) return;
-    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 10) return;
-    if (activeSelection) return;
-    triggerTapZone(event.clientX, event.target, event.currentTarget);
   };
 
   return (
-    <Stack className="reader-viewport" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} onMouseDown={onToggleChrome ? handleMouseDown : undefined} onClick={onToggleChrome ? handleClick : undefined} sx={{ height: "100%", minHeight: 0, overflow: "hidden", bgcolor: theme.background, color: theme.foreground }}>
+    <Stack className="reader-viewport" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} sx={{ height: "100%", minHeight: 0, overflow: "hidden", bgcolor: theme.background, color: theme.foreground }}>
       <Stack direction="row" sx={{ ...readerWidthSx, flex: `0 0 ${tokens.layout.readerControlHeight}px`, minHeight: tokens.layout.readerControlHeight, alignItems: "center", justifyContent: "center", gap: 1, overflowX: "auto", borderBottom: 1, borderColor: "divider" }}>
         <Button color="inherit" startIcon={<NavigateBeforeRounded />} disabled={turning || pageIndex <= 0} onClick={goPrevious}>{t("reader.demo.prevPage")}</Button>
         <Typography variant="body2" sx={{ minWidth: 0, flex: "1 1 auto", textAlign: "center", whiteSpace: "nowrap", color: theme.muted }}>{t("reader.demo.pageIndicator", { current: pageIndex + 1, total: pageCount })}</Typography>

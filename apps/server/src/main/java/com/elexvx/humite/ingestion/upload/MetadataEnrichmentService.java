@@ -3,6 +3,7 @@ package com.elexvx.humite.ingestion.upload;
 import static com.elexvx.humite.ingestion.upload.BookUploadModels.*;
 
 import com.elexvx.humite.ai.AiMetadataService;
+import com.elexvx.humite.catalog.BookIdentifier;
 import com.elexvx.humite.common.HumiteMessages;
 import com.elexvx.humite.common.LocalizedIllegalArgumentException;
 import com.elexvx.humite.common.LocalizedIllegalStateException;
@@ -270,9 +271,16 @@ public class MetadataEnrichmentService {
             if (sources.get("description") != MetadataSource.MANUAL && blank(description) && !blank(candidate.description())) { description = candidate.description(); sources.put("description", candidate.provider()); }
             if (sources.get("tags") != MetadataSource.MANUAL && tags.isEmpty() && candidate.tags() != null && !candidate.tags().isEmpty()) { tags = candidate.tags(); sources.put("tags", candidate.provider()); }
         }
-        return new MetadataDraft(title, subtitle, authors.isEmpty() ? local.authors() : authors, local.translators(), local.language(), publisher, date, isbn,
-                description, local.series(), local.seriesIndex(), tags, local.pageCount(), local.wordCount(), sources, local.targetPath(), local.publiclyVisible(),
-                local.subjectCodes(), local.authorBiography(), local.tableOfContents(), local.knowledgeDraft(), local.knowledgeTerms());
+        List<BookIdentifier> identifiers = local.identifiers();
+        if ((identifiers == null || identifiers.isEmpty()) && !blank(isbn)) {
+            identifiers = BookIdentifier.deriveFromIsbn(isbn);
+            sources.putIfAbsent("identifiers", sources.getOrDefault("isbn", MetadataSource.OPEN_LIBRARY));
+        }
+        return new MetadataDraft(title, subtitle, authors.isEmpty() ? local.authors() : authors, local.translators(),
+                local.language(), publisher, date, isbn, identifiers, local.rating(), description, local.series(),
+                local.seriesIndex(), tags, local.pageCount(), local.wordCount(), sources, local.targetPath(),
+                local.publiclyVisible(), local.subjectCodes(), local.authorBiography(), local.tableOfContents(),
+                local.knowledgeDraft(), local.knowledgeTerms());
     }
 
     private boolean needsAiHelp(MetadataDraft local, List<MetadataCandidate> candidates) {

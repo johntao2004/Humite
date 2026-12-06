@@ -97,12 +97,14 @@ class MetadataProviderSettingsServiceTest {
     }
 
     @Test
-    void memberCannotReadOrWriteEvenIfAServiceCallReachesTheBoundary() {
+    void rejectsCallersWithoutMetadataProviderPermissionAtServiceBoundary() {
         var repository = mock(MetadataProviderSettingsRepository.class);
         var permissions = mock(RolePermissionService.class);
         var member = new HumiteUser(UUID.randomUUID(), "member", "成员", "hash", UserRole.MEMBER,
                 UserStatus.ACTIVE, false, OffsetDateTime.now(), null);
         when(permissions.actor(OWNER)).thenReturn(member);
+        org.mockito.Mockito.doThrow(ApiException.localizedForbidden("PERMISSION_DENIED", "error.security.permission_denied"))
+                .when(permissions).require(org.mockito.ArgumentMatchers.eq(OWNER), org.mockito.ArgumentMatchers.anyString());
         var service = service(repository, permissions, true);
 
         assertThatThrownBy(() -> service.view(OWNER)).isInstanceOf(ApiException.class);

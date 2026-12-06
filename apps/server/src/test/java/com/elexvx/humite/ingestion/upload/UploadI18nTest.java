@@ -112,6 +112,8 @@ class UploadI18nTest {
                 UserStatus.ACTIVE, false, OffsetDateTime.now(), null);
         when(permissions.actor(OWNER)).thenReturn(owner);
         when(permissions.actor(MEMBER)).thenReturn(member);
+        org.mockito.Mockito.doThrow(ApiException.localizedForbidden("PERMISSION_DENIED", "error.security.permission_denied"))
+                .when(permissions).require(org.mockito.ArgumentMatchers.eq(MEMBER), org.mockito.ArgumentMatchers.anyString());
 
         MetadataProviderSettingsService service = new MetadataProviderSettingsService(
                 props, repo, permissions, mock(AuditService.class));
@@ -147,8 +149,8 @@ class UploadI18nTest {
                 messages.get(Locale.ENGLISH, dup.messageKey(), dup.messageArgs()));
 
         ApiException denied = assertThrows(ApiException.class, () -> service.view(MEMBER));
-        assertEquals("ACCESS_DENIED", denied.code());
-        assertEquals("Only the site owner or administrators can manage metadata sources.",
+        assertEquals("PERMISSION_DENIED", denied.code());
+        assertEquals("Your current role does not have permission for this feature.",
                 messages.get(Locale.ENGLISH, denied.messageKey(), denied.messageArgs()));
     }
 

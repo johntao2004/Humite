@@ -81,6 +81,7 @@ export function ProfilePage() {
     OWNER: t("profile.roles.OWNER"),
     ADMIN: t("profile.roles.ADMIN"),
     MEMBER: t("profile.roles.MEMBER"),
+    GUEST: t("profile.roles.GUEST"),
   }[user.role];
   const currentPreference = normalizeAppLocale(user.preferredLanguage) ?? AUTO_LANGUAGE_SENTINEL;
 

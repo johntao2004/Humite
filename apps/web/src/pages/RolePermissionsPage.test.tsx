@@ -13,6 +13,24 @@ const loginOwner = () => {
   );
 };
 
+async function expandTreeRow(label: string) {
+  const cellText = await screen.findByText(label, { exact: true });
+  const row = cellText.closest("tr");
+  if (!row) throw new Error(`Missing row for ${label}`);
+  const expandButton = row.querySelector<HTMLButtonElement>("button.ant-table-row-expand-icon");
+  if (!expandButton) throw new Error(`Missing expand icon for ${label}`);
+  if (expandButton.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(expandButton);
+  }
+  return row;
+}
+
+function rowCheckbox(rowLabel: string, checkboxAriaLabel: string) {
+  const row = screen.getByText(rowLabel, { exact: true }).closest("tr");
+  if (!row) throw new Error(`Missing row for ${rowLabel}`);
+  return within(row).getByRole("checkbox", { name: checkboxAriaLabel }) as HTMLInputElement;
+}
+
 describe("RolePermissionsPage", () => {
   beforeEach(() => {
     sessionStorage.clear();
@@ -24,33 +42,64 @@ describe("RolePermissionsPage", () => {
     vi.restoreAllMocks();
   });
 
-  it("exposes 书单 and 合集 under 发现 in the permission tree and saves updated grants", async () => {
+  it("renders unified tree table without selectors, pagination, or disabled checkboxes and saves ADMIN/MEMBER/GUEST grants", async () => {
     loginOwner();
     const saveSpy = vi.spyOn(rolePermissionApi, "save");
-    render(<TestProviders><RolePermissionsPage /></TestProviders>);
+    const { container } = render(<TestProviders><RolePermissionsPage /></TestProviders>);
 
-    expect(await screen.findByRole("checkbox", { name: "管理员 · 页面访问" })).toBeInTheDocument();
+    expect(await screen.findByText("全部藏书", { exact: true })).toBeInTheDocument();
+    expect(rowCheckbox("全部藏书", "管理员 · 全部藏书")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(document.querySelector(".ant-pagination")).not.toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "管理员" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "成员" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "访客" })).toBeInTheDocument();
 
-    const selector = screen.getByRole("combobox", { name: "选择权限页面" });
-    fireEvent.mouseDown(selector);
-    expect(await screen.findByText("发现", { exact: true })).toBeInTheDocument();
-    fireEvent.click(await screen.findByText("书单", { exact: true }));
+    // Every checkbox across the entire expanded tree table must be enabled (DOM check avoids JSDOM aria-name O(N^2)).
+    fireEvent.click(screen.getByRole("button", { name: "展开全部" }));
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(checkboxes.length).toBeGreaterThan(100);
+    expect(checkboxes.every((checkbox) => !checkbox.disabled)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "收起全部" }));
+    await expandTreeRow("藏书楼");
+    await expandTreeRow("发现");
+    await expandTreeRow("管理设置");
+    await expandTreeRow("全部藏书");
+    await expandTreeRow("书单");
+    await expandTreeRow("合集");
+    await expandTreeRow("用户权限");
 
-    expect(screen.getByRole("heading", { name: "书单" })).toBeInTheDocument();
-    const memberBooklistsEdit = screen.getByRole("checkbox", { name: "成员 · 管理书单" });
+    // Page row itself must never show indeterminate even when child actions are toggled independently.
+    const memberAllBooks = rowCheckbox("全部藏书", "成员 · 全部藏书");
+    expect(memberAllBooks).toBeChecked();
+    expect(memberAllBooks.indeterminate).toBe(false);
+
+    const memberBooklistsEdit = rowCheckbox("管理书单", "成员 · 书单 · 管理书单");
     expect(memberBooklistsEdit).toBeChecked();
     fireEvent.click(memberBooklistsEdit);
     expect(memberBooklistsEdit).not.toBeChecked();
 
-    fireEvent.mouseDown(selector);
-    fireEvent.change(selector, { target: { value: "合集" } });
-    fireEvent.click(await screen.findByText("合集", { exact: true }));
-    expect(screen.getByRole("heading", { name: "合集" })).toBeInTheDocument();
-    const memberCollectionView = screen.getByRole("checkbox", { name: "成员 · 页面访问" });
-    expect(memberCollectionView).toBeChecked();
-    fireEvent.click(memberCollectionView);
-    expect(memberCollectionView).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "成员 · 管理合集" })).not.toBeChecked();
+    const memberCollections = rowCheckbox("合集", "成员 · 合集");
+    expect(memberCollections).toBeChecked();
+    fireEvent.click(memberCollections);
+    expect(memberCollections).not.toBeChecked();
+    expect(rowCheckbox("管理合集", "成员 · 合集 · 管理合集")).not.toBeChecked();
+
+    // Grant previously restricted capabilities cleanly across GUEST, MEMBER, and ADMIN.
+    const guestArticles = rowCheckbox("文章", "访客 · 文章");
+    expect(guestArticles).not.toBeChecked();
+    fireEvent.click(guestArticles);
+    expect(guestArticles).toBeChecked();
+
+    const memberUpdate = rowCheckbox("更新", "成员 · 全部藏书 · 更新");
+    expect(memberUpdate).not.toBeChecked();
+    fireEvent.click(memberUpdate);
+    expect(memberUpdate).toBeChecked();
+
+    const adminRoles = rowCheckbox("角色权限", "管理员 · 角色权限");
+    expect(adminRoles).not.toBeChecked();
+    fireEvent.click(adminRoles);
+    expect(adminRoles).toBeChecked();
 
     fireEvent.click(screen.getByRole("button", { name: "保存权限" }));
     const confirmDialog = await screen.findByRole("dialog");
@@ -61,11 +110,14 @@ describe("RolePermissionsPage", () => {
     expect(saved.grants.MEMBER).not.toContain("booklists.edit");
     expect(saved.grants.MEMBER).not.toContain("articles.collections.view");
     expect(saved.grants.MEMBER).not.toContain("articles.collections.edit");
+    expect(saved.grants.MEMBER).toContain("library.files");
+    expect(saved.grants.ADMIN).toContain("roles.manage");
+    expect(saved.grants.GUEST).toContain("articles.view");
     expect(saved.grants.OWNER).toEqual(defaultGrants("OWNER"));
     expect(await screen.findByText("角色权限已保存，对后续请求立即生效。")).toBeInTheDocument();
   });
 
-  it("localizes permission tree, matrix columns, confirmation modal, and preserves drafts across live locale switch", async () => {
+  it("localizes tree table columns, rows, confirmation modal, and preserves drafts across live locale switch", async () => {
     loginOwner();
     const saveSpy = vi.spyOn(rolePermissionApi, "save");
     render(
@@ -75,34 +127,33 @@ describe("RolePermissionsPage", () => {
       </TestProviders>,
     );
 
-    expect(await screen.findByRole("checkbox", { name: "Administrator · Page access" })).toBeInTheDocument();
+    expect(await screen.findByText("All Books", { exact: true })).toBeInTheDocument();
+    expect(rowCheckbox("All Books", "Administrator · All Books")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Page & Action" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Administrator" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Member" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Guest" })).toBeInTheDocument();
 
-    const selector = screen.getByRole("combobox", { name: "Select permission page" });
-    fireEvent.mouseDown(selector);
-    expect(await screen.findByText("Discover", { exact: true })).toBeInTheDocument();
-    fireEvent.click(await screen.findByText("Booklists", { exact: true }));
-
-    expect(screen.getByRole("heading", { name: "Booklists" })).toBeInTheDocument();
-    const memberManageBooklists = screen.getByRole("checkbox", { name: "Member · Manage booklists" });
+    await expandTreeRow("Booklists");
+    const memberManageBooklists = rowCheckbox("Manage booklists", "Member · Booklists · Manage booklists");
     expect(memberManageBooklists).toBeChecked();
     fireEvent.click(memberManageBooklists);
     expect(memberManageBooklists).not.toBeChecked();
-    expect(screen.getByRole("status")).toHaveTextContent("1 pending permission changes; edits are preserved when switching pages.");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
-    // Live switch to zh-CN preserves draft changes!
+    // Live switch to zh-CN preserves draft & expanded rows.
     fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "简体中文" }));
-    expect(await screen.findByRole("heading", { name: "书单" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "成员 · 管理书单" })).not.toBeChecked();
-    expect(screen.getByRole("status")).toHaveTextContent("共 1 项权限待保存，切换页面会保留更改。");
+    expect(await screen.findByText("管理书单", { exact: true })).toBeInTheDocument();
+    expect(rowCheckbox("管理书单", "成员 · 书单 · 管理书单")).not.toBeChecked();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "保存权限" })).toBeEnabled();
 
     // Switch back to English and save.
     fireEvent.click(screen.getByRole("button", { name: "切换界面语言" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "English" }));
-    expect(await screen.findByRole("heading", { name: "Booklists" })).toBeInTheDocument();
+    expect(await screen.findByText("Manage booklists", { exact: true })).toBeInTheDocument();
+    expect(rowCheckbox("Manage booklists", "Member · Booklists · Manage booklists")).not.toBeChecked();
 
     fireEvent.click(screen.getByRole("button", { name: "Save Permissions" }));
     const confirmDialog = await screen.findByRole("dialog");
@@ -129,7 +180,8 @@ describe("RolePermissionsPage", () => {
       </TestProviders>,
     );
 
-    const checkbox = await screen.findByRole("checkbox", { name: "成员 · 页面访问" });
+    expect(await screen.findByText("全部藏书", { exact: true })).toBeInTheDocument();
+    const checkbox = rowCheckbox("全部藏书", "成员 · 全部藏书");
     fireEvent.click(checkbox);
     fireEvent.click(screen.getByRole("button", { name: "保存权限" }));
 

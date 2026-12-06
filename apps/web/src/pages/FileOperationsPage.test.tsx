@@ -57,7 +57,7 @@ describe("FileOperationsPage", () => {
     render(<TestProviders><FileOperationsPage /></TestProviders>);
     await screen.findByText("声之来信");
     expect(api.listFileTaskHistoryPage).toHaveBeenCalledWith(0, 5);
-    expect(screen.getByText("共 4 条")).toBeInTheDocument();
+    expect(screen.queryByText("共 4 条")).not.toBeInTheDocument();
     expect(screen.queryByText(/第 1–/)).not.toBeInTheDocument();
     vi.mocked(api.listFileTaskHistoryPage).mockRejectedValueOnce(new Error("offline"));
     // Refresh query through the page action to exercise the visible failure state.
@@ -102,7 +102,7 @@ describe("FileOperationsPage", () => {
       hour12: false,
     });
     expect(within(table).getByText(expectedTime)).toBeInTheDocument();
-    expect(screen.getByText("4 items")).toBeInTheDocument();
+    expect(screen.queryByText("4 items")).not.toBeInTheDocument();
 
     vi.mocked(api.listFileTaskHistoryPage).mockRejectedValueOnce(new Error("offline"));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));

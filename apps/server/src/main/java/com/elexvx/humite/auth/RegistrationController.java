@@ -18,10 +18,10 @@ public class RegistrationController {
  @GetMapping("/auth/registration-status")
  public Policy status() { return new Policy(service.enabled()); }
  @GetMapping("/users/security-settings")
- @PreAuthorize("hasAnyRole('OWNER','ADMIN')")
+ @PreAuthorize("isAuthenticated()")
  public Policy settings() { return status(); }
  @PutMapping("/users/security-settings")
- @PreAuthorize("hasRole('OWNER')")
+ @PreAuthorize("isAuthenticated()")
  public Policy configure(@Valid @RequestBody Policy input, Principal principal) { service.configure(principal.getName(),input.registrationEnabled()); return status(); }
  @PostMapping("/auth/register")
  public Registered register(@Valid @RequestBody Registration input, HttpServletRequest request) {
