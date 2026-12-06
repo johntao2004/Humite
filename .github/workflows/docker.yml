@@ -177,8 +177,35 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > /tmp/raw-releases.json
+          for attempt in 1 2 3 4 5; do
+            if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > /tmp/current-release.json 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > /tmp/listed-releases.json
+          node -e '
+            const fs = require("node:fs");
+            const cur = JSON.parse(fs.readFileSync("/tmp/current-release.json", "utf8"));
+            const list = JSON.parse(fs.readFileSync("/tmp/listed-releases.json", "utf8"));
+            const byTag = new Map();
+            if (cur && cur.tag_name) byTag.set(cur.tag_name, cur);
+            for (const item of Array.isArray(list) ? list : []) {
+              if (item && item.tag_name && !byTag.has(item.tag_name)) {
+                byTag.set(item.tag_name, item);
+              }
+            }
+            fs.writeFileSync("/tmp/raw-releases.json", JSON.stringify([...byTag.values()]));
+          '
           node .github/scripts/build-updates-manifest.mjs /tmp/raw-releases.json /tmp/updates.json "${GITHUB_REPOSITORY}"
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.argv[1];
+            const manifest = JSON.parse(fs.readFileSync("/tmp/updates.json", "utf8"));
+            if (!Array.isArray(manifest.releases) || !manifest.releases.some((r) => r.tagName === tag)) {
+              throw new Error("Generated updates.json is missing tag " + tag);
+            }
+          ' "${GITHUB_REF_NAME}"
           gh release upload "${GITHUB_REF_NAME}" /tmp/updates.json --clobber
 
           MANIFEST_DIR="$(mktemp -d)"
